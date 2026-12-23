@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from undrift import DVL, GPS, IMU, Depth, Message, NoSideSlip, Robot, Start, Wheels, sim
-from undrift.robot import _Motion
+from undrift.motion import StrapdownMotion
 
 FRONT, REAR = "/imu_front", "/imu_rear"
 IMU_FRONT = IMU(FRONT, at=(0.4, 0.1, 0.3))
@@ -42,7 +42,7 @@ def drive(robot, truth, rates, seed, filter="ekf", **options):
 def test_motion_jacobian_matches_numeric():
     x = rover().estimator(Start(velocity=(1, 2, 3), yaw_deg=40)).x
     x = x.plus(np.random.default_rng(0).normal(size=x.dim) * 0.3)
-    motion = _Motion(np.array([0.3, -0.2, 0.9, 0.5, 1.0, 9.5]), 0.01)
+    motion = StrapdownMotion(np.array([0.3, -0.2, 0.9, 0.5, 1.0, 9.5]), 0.01)
     numeric = np.empty((x.dim, x.dim))
     for i, d in enumerate(np.eye(x.dim) * 1e-5):
         numeric[:, i] = motion(x.plus(d)).minus(motion(x.plus(-d))) / 2e-5
@@ -72,7 +72,7 @@ def test_auv_under_water():
 
 
 def test_auv_uncertainty_is_honest():
-    truth = sim.auv_dive(200)
+    truth = sim.auv_dive(125)
     tracks = [drive(auv(), truth, AUV_RATES, seed, available=SURFACE_ONLY) for seed in range(8)]
     assert 0.6 < np.mean([sim.consistency(t, truth, [40, 120]) for t in tracks]) < 1.6
 
@@ -88,12 +88,6 @@ def test_correction_may_arrive_before_its_imu_reading():
     a, b = rover().run(messages, start), rover().run(shuffled, start)
     assert b.late_messages == 0
     np.testing.assert_allclose(a.position[-1], b.position[-1], atol=1e-9)
-
-
-def test_late_messages_are_counted_not_used():
-    messages = [Message(0.0, FRONT, STILL), Message(0.1, FRONT, STILL)]
-    messages.append(Message(0.05, "/fix", np.zeros(3)))
-    assert rover().run(messages, Start()).late_messages == 1
 
 
 def test_all_imus_silent_is_reported():

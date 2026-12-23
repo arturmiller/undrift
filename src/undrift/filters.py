@@ -12,10 +12,10 @@ class EKF:
         F = motion.jacobian(x)
         return motion(x), F @ P @ F.T + Q
 
-    def update(self, x, P, sensor, z):
+    def update(self, x, P, sensor, z, R):
         H = sensor.jacobian(x)
         r = z - sensor.expected(x)
-        S = H @ P @ H.T + sensor.R
+        S = H @ P @ H.T + R
         K = np.linalg.solve(S, H @ P).T
         x_new = x.plus(K @ r)
         P_new = P - K @ S @ K.T
@@ -43,12 +43,12 @@ class UKF:
         E = np.array([s.minus(mean) for s in samples])
         return mean, w * E.T @ E + Q
 
-    def update(self, x, P, sensor, z):
+    def update(self, x, P, sensor, z, R):
         D, w = self._deviations(P)
         Z = np.array([sensor.expected(x.plus(d)) for d in D])
         z_mean = Z.mean(axis=0)
         E = Z - z_mean
-        S = w * E.T @ E + sensor.R
+        S = w * E.T @ E + R
         K = np.linalg.solve(S, w * E.T @ D).T
         x_new = x.plus(K @ (z - z_mean))
         P_new = P - K @ S @ K.T
