@@ -49,18 +49,20 @@ auv.add(depth("/my_depth"))
 
 ## Results
 
-Mean of 8 simulated drives each. Consistency compares the real error with the uncertainty the
+Mean of 8 simulated drives each, with one IMU. Consistency compares the real error with the uncertainty the
 filter states: 1 is ideal, above 1 means too confident.
 
 | Robot | Filter | Position error (RMS) | Consistency | Time per IMU step |
 |---|---|---|---|---|
-| Rover | EKF | 0.21 m | 0.71 | 0.13 ms |
-| Rover | UKF | 0.22 m | 0.72 | 2.20 ms |
-| AUV | EKF | 0.47 m | 0.98 | 0.10 ms |
-| AUV | UKF | 0.48 m | 0.98 | 2.49 ms |
+| Rover | EKF | 0.26 m | 0.79 | 0.14 ms |
+| Rover | UKF | 0.26 m | 0.80 | 1.98 ms |
+| AUV | EKF | 0.67 m | 1.12 | 0.15 ms |
+| AUV | UKF | 0.68 m | 1.15 | 1.85 ms |
 
 The error is 3D and leaves out the first 20 seconds. The simulated GPS alone is off by 1.2 m. At
 200 IMU readings per second, 5 ms per step is the limit. Times are from a 2.1 GHz server CPU.
+Eight drives compare the filters on the same data, but the AUV error itself varies a lot from dive
+to dive: over 48 dives the EKF averages 0.57 m.
 
 | Rover, 40 s without GPS | AUV, GPS only at the surface |
 |---|---|
