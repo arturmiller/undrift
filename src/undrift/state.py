@@ -1,0 +1,117 @@
+"""The robot state and its two operators, plus and minus.
+
+An orientation is not a vector, so adding to it or averaging it like one breaks
+near singularities. The filters therefore only use ``plus`` (state + small
+vector) and ``minus`` (difference of two states as a small vector). See
+Hertzberg et al., https://arxiv.org/abs/1107.1119.
+
+World frame: x east, y north, z up. Body frame: x forward, y left, z up.
+Units: metres, seconds, radians.
+"""
+
+from __future__ import annotations
+
+from math import atan2, cos, sin, sqrt
+
+import numpy as np
+
+
+def skew(w) -> np.ndarray:
+    """Matrix K such that ``K @ r == cross(w, r)``."""
+    x, y, z = w
+    return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+
+
+def so3_exp(w) -> np.ndarray:
+    """Rotation matrix for a rotation vector."""
+    angle = sqrt(float(w @ w))
+    K = skew(w)
+    if angle < 1e-6:
+        return np.eye(3) + K + 0.5 * K @ K
+    return np.eye(3) + sin(angle) / angle * K + (1.0 - cos(angle)) / angle**2 * (K @ K)
+
+
+def so3_log(R) -> np.ndarray:
+    """Rotation vector for a rotation matrix, inverse of :func:`so3_exp`."""
+    c = 0.5 * (R[0, 0] + R[1, 1] + R[2, 2] - 1.0)
+    v = 0.5 * np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
+    s = sqrt(float(v @ v))
+    angle = atan2(s, c)
+    if angle < 1e-6:
+        return v
+    if np.pi - angle < 1e-3:  # v vanishes, so read the axis from the symmetric part
+        B = 0.5 * (R + R.T) - c * np.eye(3)
+        axis = B[:, np.argmax(np.diag(B))]
+        axis = axis / np.linalg.norm(axis)
+        return angle * (axis if axis @ v >= 0 else -axis)
+    return angle / s * v
+
+
+def rotation_from_rpy(roll, pitch, yaw) -> np.ndarray:
+    """Body-to-world rotation from roll, pitch and yaw in radians."""
+    cr, sr, cp, sp, cy, sy = cos(roll), sin(roll), cos(pitch), sin(pitch), cos(yaw), sin(yaw)
+    return np.array(
+        [
+            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+            [-sp, cp * sr, cp * cr],
+        ]
+    )
+
+
+class State:
+    """Orientation, velocity and position, plus whatever the sensors add.
+
+    The error vector used by ``plus`` and ``minus`` is ordered: rotation (body
+    frame), velocity, position, then the extra blocks. ``layout`` maps names to
+    slices of that vector.
+    """
+
+    __slots__ = ("R", "vector", "layout", "gyro")
+
+    def __init__(self, R, vector, layout, gyro=None):
+        self.R = R
+        self.vector = vector  # everything except the rotation
+        self.layout = layout
+        self.gyro = np.zeros(3) if gyro is None else gyro  # last raw gyro reading
+
+    @property
+    def dim(self) -> int:
+        return 3 + len(self.vector)
+
+    def __getitem__(self, name) -> np.ndarray:
+        s = self.layout[name]
+        return self.vector[s.start - 3 : s.stop - 3]
+
+    @property
+    def velocity(self) -> np.ndarray:
+        """Velocity in the world frame."""
+        return self.vector[0:3]
+
+    @property
+    def position(self) -> np.ndarray:
+        """Position in the world frame."""
+        return self.vector[3:6]
+
+    @property
+    def yaw(self) -> float:
+        return float(np.arctan2(self.R[1, 0], self.R[0, 0]))
+
+    @property
+    def angular_velocity(self) -> np.ndarray:
+        """Angular velocity in the body frame, with the gyro bias removed."""
+        return self.gyro - self["gyro_bias"] if "gyro_bias" in self.layout else self.gyro
+
+    def position_at(self, offset) -> np.ndarray:
+        """World position of a point fixed to the body."""
+        return self.position + self.R @ offset
+
+    def velocity_at(self, offset) -> np.ndarray:
+        """Body-frame velocity of a point fixed to the body."""
+        return self.R.T @ self.velocity + skew(self.angular_velocity) @ offset
+
+    def plus(self, d) -> State:
+        return State(self.R @ so3_exp(d[:3]), self.vector + d[3:], self.layout, self.gyro)
+
+    def minus(self, other) -> np.ndarray:
+        return np.concatenate([so3_log(other.R.T @ self.R), self.vector - other.vector])

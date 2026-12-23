@@ -1,0 +1,135 @@
+"""Sensors: each one says what it should measure in a given state."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .state import rotation_from_rpy, skew
+
+
+class MissingMountError(ValueError):
+    """A sensor was used without saying where it is mounted."""
+
+
+class Sensor:
+    """Base class. Subclasses set ``dim`` and implement :meth:`expected`.
+
+    ``at`` is the mounting position in metres and ``rpy_deg`` the mounting
+    orientation in degrees, both relative to the IMU.
+    """
+
+    dim = 0
+    noise = 1.0
+    needs_mount = True
+
+    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
+        self.topic = topic
+        self.at = None if at is None else np.asarray(at, dtype=float)
+        self.R_mount = rotation_from_rpy(*np.radians(rpy_deg))
+        std = self.noise if noise is None else noise
+        self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
+
+    def check(self):
+        if self.needs_mount and self.at is None:
+            raise MissingMountError(
+                f"{type(self).__name__} '{self.topic}' has no mounting position. "
+                "Add at=(x, y, z) in metres, relative to the IMU."
+            )
+
+    def expected(self, x) -> np.ndarray:
+        """The noise-free measurement in state ``x``."""
+        raise NotImplementedError
+
+    def jacobian(self, x) -> np.ndarray:
+        """Derivative of :meth:`expected`. Numeric unless overridden."""
+        step = 1e-6
+        J = np.empty((self.dim, x.dim))
+        d = np.zeros(x.dim)
+        for i in range(x.dim):
+            d[i] = step
+            J[:, i] = (self.expected(x.plus(d)) - self.expected(x.plus(-d))) / (2 * step)
+            d[i] = 0.0
+        return J
+
+
+class IMU:
+    """Gyroscope and accelerometer. It drives the prediction and defines the body frame.
+
+    Noise densities are per square root of hertz. ``gyro_bias`` and
+    ``accel_bias`` are how large the biases may be at the start.
+    """
+
+    def __init__(
+        self,
+        topic,
+        gyro_noise=2e-4,
+        accel_noise=1.5e-3,
+        gyro_bias=2e-3,
+        accel_bias=5e-2,
+        gyro_bias_walk=1e-5,
+        accel_bias_walk=1e-4,
+    ):
+        self.topic = topic
+        self.gyro_noise, self.accel_noise = gyro_noise, accel_noise
+        # name: (standard deviation at the start, random walk)
+        self.states = {
+            "gyro_bias": (gyro_bias, gyro_bias_walk),
+            "accel_bias": (accel_bias, accel_bias_walk),
+        }
+
+
+class GPS(Sensor):
+    """Position of the antenna in the local world frame, in metres."""
+
+    dim = 3
+    noise = (0.5, 0.5, 1.0)
+
+    def expected(self, x):
+        return x.position_at(self.at)
+
+    def jacobian(self, x):
+        J = np.zeros((3, x.dim))
+        J[:, 0:3] = -x.R @ skew(self.at)
+        J[:, x.layout["position"]] = np.eye(3)
+        return J
+
+
+class _BodyVelocity(Sensor):
+    """Velocity of the mounting point along some axes of the sensor frame."""
+
+    axes = (0, 1, 2)
+
+    def expected(self, x):
+        return (self.R_mount.T @ x.velocity_at(self.at))[list(self.axes)]
+
+    def jacobian(self, x):
+        J = np.zeros((3, x.dim))
+        J[:, 0:3] = skew(x.R.T @ x.velocity)
+        J[:, x.layout["velocity"]] = x.R.T
+        if "gyro_bias" in x.layout:
+            J[:, x.layout["gyro_bias"]] = skew(self.at)
+        return (self.R_mount.T @ J)[list(self.axes)]
+
+
+class Wheels(_BodyVelocity):
+    """Forward speed from wheel encoders."""
+
+    dim = 1
+    axes = (0,)
+    noise = 0.03
+
+
+class NoSideSlip(_BodyVelocity):
+    """The robot moves neither sideways nor up at this point, usually the rear axle.
+
+    This is knowledge rather than a device, so it is applied every ``every`` seconds.
+    """
+
+    dim = 2
+    axes = (1, 2)
+    noise = 0.03
+
+    def __init__(self, at=None, noise=None, every=0.1):
+        super().__init__("no_side_slip", at=at, noise=noise)
+        self.every = every
+        self.value = np.zeros(self.dim)
