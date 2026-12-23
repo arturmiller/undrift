@@ -33,4 +33,4 @@ jobs:
           colcon build --base-paths ros
           source install/setup.bash
           export PYTHONPATH=$PWD/src:$PYTHONPATH
-          python3 -m pytest ros/undrift_ros/test
+          cd ros/undrift_ros && python3 -m pytest
