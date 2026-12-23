@@ -110,6 +110,14 @@ to dive: over 48 dives the EKF averages 0.57 m.
 Reproduce with `uv run examples/rover.py`, `uv run examples/auv.py` and
 `uv run examples/compare.py 8`.
 
+### RexROV in Gazebo
+
+A dive in POSIM, a simulator that shares no code with undrift: 153 m, 173 seconds of it without
+GPS, with a start heading that is 10 degrees off and no compass. The EKF is off by 1.74 m RMS and by
+5.16 m at most, just before surfacing. See [examples/rexrov](examples/rexrov/README.md).
+
+![RexROV](docs/rexrov_ekf.png)
+
 ### Several IMUs
 
 Add as many as you like, at different rates. The AUV dives for 3.5 minutes without GPS, and in the
@@ -158,13 +166,14 @@ Without an IMU the state has 12 values: the turn rate takes the place of the bia
 - A failing IMU is noticed only when it goes silent. One that sends wrong values is not.
 - After a gap in all IMUs the estimate goes on, but it cannot know what happened in between.
 - The start yaw must be known to roughly 10 degrees. At 30 degrees the EKF gets overconfident.
-- The simulation draws measurements from the same sensor models the filter uses. Real sensors have
+- Except for the RexROV, the simulation draws measurements from the same sensor models the filter
+  uses. Real sensors have
   outliers, delays and mounting errors that are not simulated yet.
 - Late messages are inserted in time, but estimates that were already returned do not change.
 
 ## Next
 
-A more independent simulator, outlier test, real recordings, and Rust for the parts
+A compass, outlier test, real recordings, and Rust for the parts
 that profiling shows to be slow.
 
 ## Development
