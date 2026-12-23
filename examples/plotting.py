@@ -12,7 +12,7 @@ def rms(track, truth, after=20.0):
     return float(np.sqrt(np.mean(e**2)))
 
 
-def figure(truth, tracks, fixes, no_gps, title, path):
+def figure(truth, tracks, fixes, no_gps, title, path, legend=(0.55, 0.5)):
     """``tracks`` maps labels to tracks, ``no_gps`` is the (start, end) without GPS."""
     plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED})
     fig, (top, err) = plt.subplots(
@@ -37,6 +37,6 @@ def figure(truth, tracks, fixes, no_gps, title, path):
         ax.set_axisbelow(True)
         ax.spines[:].set_visible(False)
         ax.tick_params(colors=MUTED, length=0)
-    top.legend(frameon=False, loc="center", bbox_to_anchor=(0.55, 0.5))
+    top.legend(frameon=False, loc="center", bbox_to_anchor=legend)
     fig.savefig(path, dpi=150)
     print(f"Saved {path}")

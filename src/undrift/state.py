@@ -62,9 +62,14 @@ def rotation_from_rpy(roll, pitch, yaw) -> np.ndarray:
 class State:
     """Orientation, velocity and position, plus whatever the sensors add.
 
-    The error vector used by ``plus`` and ``minus`` is ordered: rotation (body
+    The error vector used by ``plus`` and ``minus`` is ordered: rotation (world
     frame), velocity, position, then the extra blocks. ``layout`` maps names to
     slices of that vector.
+
+    Turning the state also turns its velocity. A velocity sensor on the robot
+    cannot see that joint turn, so its Jacobian for the rotation is exactly zero
+    and the filter does not gain confidence in a yaw it never measured. With
+    separate errors an EKF does, and ends up far too sure of itself.
     """
 
     __slots__ = ("R", "vector", "layout", "gyro")
@@ -111,7 +116,13 @@ class State:
         return self.R.T @ self.velocity + skew(self.angular_velocity) @ offset
 
     def plus(self, d) -> State:
-        return State(self.R @ so3_exp(d[:3]), self.vector + d[3:], self.layout, self.gyro)
+        turn = so3_exp(d[:3])
+        vector = self.vector + d[3:]
+        vector[0:3] = turn @ self.velocity + d[3:6]
+        return State(turn @ self.R, vector, self.layout, self.gyro)
 
     def minus(self, other) -> np.ndarray:
-        return np.concatenate([so3_log(other.R.T @ self.R), self.vector - other.vector])
+        turn = self.R @ other.R.T
+        d = np.concatenate([so3_log(turn), self.vector - other.vector])
+        d[3:6] = self.velocity - turn @ other.velocity
+        return d

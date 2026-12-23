@@ -1,10 +1,24 @@
 import numpy as np
 import pytest
 
-from undrift import GPS, IMU, MissingMountError, NoSideSlip, Robot, Sensor, Start, Wheels, sim
+from undrift import (
+    DVL,
+    GPS,
+    IMU,
+    Depth,
+    MissingMountError,
+    NoSideSlip,
+    Robot,
+    Sensor,
+    Start,
+    Wheels,
+    sensor,
+    sim,
+)
 
 AT, RPY = (0.3, -0.2, 0.5), (10, -20, 35)
 SENSORS = [GPS("/a", at=AT), Wheels("/b", at=AT, rpy_deg=RPY), NoSideSlip(at=AT)]
+SENSORS += [DVL("/c", at=AT, rpy_deg=RPY), Depth("/d", at=AT)]
 
 
 def busy_state():
@@ -45,3 +59,21 @@ def test_exactly_one_imu():
 def test_topic_used_twice():
     with pytest.raises(ValueError, match="twice"):
         Robot(IMU("/imu"), GPS("/fix", at=AT), GPS("/fix", at=AT))
+
+
+def test_dvl_in_its_own_frame():
+    # Mounted upside down: forward stays forward, left and up swap sign.
+    x = Robot(IMU("/imu")).estimator(Start(velocity=(1.0, 0.2, 0.3))).x
+    dvl = DVL("/dvl", at=(0, 0, 0), rpy_deg=(180, 0, 0))
+    np.testing.assert_allclose(dvl.expected(x), [1.0, -0.2, -0.3], atol=1e-12)
+
+
+def test_own_sensor_from_a_function():
+    @sensor(dim=1, noise=0.05)
+    def depth(x):
+        return -x.position[2]
+
+    x = busy_state()
+    own, builtin = depth("/own"), Depth("/depth", at=(0, 0, 0))
+    np.testing.assert_allclose(own.expected(x), builtin.expected(x))
+    np.testing.assert_allclose(own.jacobian(x), builtin.jacobian(x), atol=1e-8)

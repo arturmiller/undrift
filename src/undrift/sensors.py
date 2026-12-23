@@ -89,7 +89,7 @@ class GPS(Sensor):
 
     def jacobian(self, x):
         J = np.zeros((3, x.dim))
-        J[:, 0:3] = -x.R @ skew(self.at)
+        J[:, 0:3] = -skew(x.R @ self.at)
         J[:, x.layout["position"]] = np.eye(3)
         return J
 
@@ -103,8 +103,7 @@ class _BodyVelocity(Sensor):
         return (self.R_mount.T @ x.velocity_at(self.at))[list(self.axes)]
 
     def jacobian(self, x):
-        J = np.zeros((3, x.dim))
-        J[:, 0:3] = skew(x.R.T @ x.velocity)
+        J = np.zeros((3, x.dim))  # zero for the rotation, see State
         J[:, x.layout["velocity"]] = x.R.T
         if "gyro_bias" in x.layout:
             J[:, x.layout["gyro_bias"]] = skew(self.at)
@@ -133,3 +132,58 @@ class NoSideSlip(_BodyVelocity):
         super().__init__("no_side_slip", at=at, noise=noise)
         self.every = every
         self.value = np.zeros(self.dim)
+
+
+class DVL(_BodyVelocity):
+    """Velocity over the sea floor in the sensor frame, from a Doppler velocity log."""
+
+    dim = 3
+    axes = (0, 1, 2)
+    noise = 0.02
+
+
+class Depth(Sensor):
+    """Depth of the pressure sensor below the surface, in metres. Positive when under water."""
+
+    dim = 1
+    noise = 0.05
+
+    def expected(self, x):
+        return -x.position_at(self.at)[2:]
+
+    def jacobian(self, x):
+        J = np.zeros((1, x.dim))
+        J[:, 0:3] = skew(x.R @ self.at)[2:]
+        J[0, x.layout["position"].stop - 1] = -1.0
+        return J
+
+
+def sensor(dim, noise):
+    """Turn a function into a sensor type.
+
+    The function gets the state and returns what the sensor should measure::
+
+        @sensor(dim=1, noise=0.05)
+        def depth(x):
+            return -x.position[2]
+
+        robot.add(depth("/my_depth"))
+    """
+
+    def wrap(function):
+        def expected(self, x):
+            return np.atleast_1d(function(x))
+
+        return type(
+            function.__name__,
+            (Sensor,),
+            {
+                "dim": dim,
+                "noise": noise,
+                "needs_mount": False,
+                "expected": expected,
+                "__doc__": function.__doc__,
+            },
+        )
+
+    return wrap

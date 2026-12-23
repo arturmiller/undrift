@@ -110,3 +110,17 @@ def rover_drive(duration=180.0, axle=(-0.4, 0.0, -0.3)) -> Truth:
     rpy = np.column_stack([roll, pitch, yaw])
     body_velocity = np.column_stack([speed, 0 * t, 0 * t])
     return truth_from_motion(t, rpy, body_velocity, reference=axle)
+
+
+def auv_dive(duration=300.0) -> Truth:
+    """Start at the surface, dive to about 12 m, survey a few lanes and come back up."""
+    t = np.arange(0, duration, 1 / RATE)
+    dive = _smooth_steps(t, [(60, 1), (100, -1), (duration - 70, -1), (duration - 30, 1)], 3)
+    pitch = np.radians(17) * dive
+    roll = np.radians(1.5) * np.sin(2 * np.pi * t / 13)
+    turns = [(30, 90)] + [(95 + 30 * i, 180 * (-1) ** i) for i in range(4)] + [(255, 90)]
+    yaw = np.radians(_smooth_steps(t, turns, 4))
+    speed = 1.0 + 0.2 * np.sin(2 * np.pi * t / 50)
+    drift = 0.15 * np.sin(2 * np.pi * t / 80)  # the current pushes it sideways
+    rpy = np.column_stack([roll, pitch, yaw])
+    return truth_from_motion(t, rpy, np.column_stack([speed, drift, 0 * t]), start=(0, 0, -0.1))

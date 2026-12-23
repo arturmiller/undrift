@@ -110,17 +110,29 @@ class _Motion:
     def jacobian(self, x):
         dt, L, eye = self.dt, x.layout, np.eye(3)
         rot, vel, pos = slice(0, 3), L["velocity"], L["position"]
-        dv_drot = -x.R @ skew(self.accel - x["accel_bias"]) * dt
-        F = np.eye(x.dim)
+        acc = x.R @ (self.accel - x["accel_bias"])
         turn = (self.gyro - x["gyro_bias"]) * dt
-        F[rot, rot] = so3_exp(turn).T
-        F[rot, L["gyro_bias"]] = -(eye - 0.5 * skew(turn)) * dt
-        F[vel, rot] = dv_drot
+        after = self(x)
+        F = np.eye(x.dim)
+        F[rot, L["gyro_bias"]] = -after.R @ (eye - 0.5 * skew(turn)) * dt
+        F[vel, rot] = skew(GRAVITY) * dt
+        F[vel, L["gyro_bias"]] = skew(after.velocity) @ F[rot, L["gyro_bias"]]
         F[vel, L["accel_bias"]] = -x.R * dt
-        F[pos, rot] = 0.5 * dt * dv_drot
+        F[pos, rot] = -skew(x.velocity) * dt - 0.5 * skew(acc) * dt**2
         F[pos, vel] = eye * dt
         F[pos, L["accel_bias"]] = -0.5 * x.R * dt**2
         return F
+
+
+def _covariance(x, variances):
+    """Covariance for independent errors, as a covariance of ``x.plus``.
+
+    A rotation error alone, with the velocity left as it is, counts as a turn
+    of both plus a velocity error.
+    """
+    T = np.eye(x.dim)
+    T[x.layout["velocity"], 0:3] = skew(x.velocity)
+    return T * variances @ T.T
 
 
 class Estimator:
@@ -149,7 +161,7 @@ class Estimator:
         vector[0:3], vector[3:6] = start.velocity, start.position
         R = rotation_from_rpy(0.0, 0.0, np.radians(start.yaw_deg))
         self.x = State(R, vector, layout)
-        self.P = np.diag(std**2)
+        self.P = _covariance(self.x, std**2)
 
     def process(self, message):
         if self.t is not None and message.t < self.t - 1e-9:
@@ -179,7 +191,7 @@ class Estimator:
         q[p["rotation"]] = n.gyro_noise**2 * dt
         q[p["velocity"]] = n.accel_noise**2 * dt
         motion = _Motion(imu[:3], imu[3:], dt)
-        self.x, self.P = self.filter.predict(self.x, self.P, motion, np.diag(q))
+        self.x, self.P = self.filter.predict(self.x, self.P, motion, _covariance(self.x, q))
         self.t = t
 
     def _update(self, sensor, z):

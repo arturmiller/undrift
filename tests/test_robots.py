@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from undrift import GPS, IMU, Message, NoSideSlip, Robot, Start, State, Wheels, sim
+from undrift import DVL, GPS, IMU, Depth, Message, NoSideSlip, Robot, Start, State, Wheels, sim
 from undrift.robot import _Motion
 
 AXLE = (-0.4, 0.0, -0.3)
@@ -16,6 +16,19 @@ def rover():
         Wheels("/odom", at=AXLE),
         NoSideSlip(at=AXLE),
     )
+
+
+def auv():
+    return Robot(
+        IMU("/imu"),
+        DVL("/dvl", at=(0.0, 0.0, -0.2), rpy_deg=(180, 0, 0)),
+        Depth("/depth", at=(-0.3, 0.0, 0.1)),
+        GPS("/fix", at=(0.0, 0.0, 0.3)),
+    )
+
+
+AUV_RATES = {"/fix": 1, "/dvl": 5, "/depth": 10}
+SURFACE_ONLY = {"/fix": lambda t, x: x.position[2] > -0.5}
 
 
 def nees(track, truth, i):
@@ -64,3 +77,21 @@ def test_late_messages_are_counted_not_used():
     messages = [Message(0.0, "/imu", imu), Message(0.1, "/imu", imu)]
     messages.append(Message(0.05, "/fix", np.zeros(3)))
     assert robot.run(messages, Start()).late_messages == 1
+
+
+def test_auv_under_water():
+    truth = sim.auv_dive(200)
+    track = drive(auv(), truth, AUV_RATES, seed=0, available=SURFACE_ONLY)
+    error = track.position - truth.position
+    assert truth.position[:, 2].min() < -8
+    assert np.abs(error[4000:, 2]).max() < 0.2  # depth is measured
+    assert np.linalg.norm(error[4000:, :2], axis=1).max() < 3.0  # this can only drift
+
+
+def test_auv_uncertainty_is_honest():
+    truth = sim.auv_dive(200)
+    values = []
+    for seed in range(8):
+        track = drive(auv(), truth, AUV_RATES, seed, available=SURFACE_ONLY)
+        values += [nees(track, truth, i) for i in (8000, 24000)]
+    assert 0.6 < np.mean(values) / 9 < 1.6
