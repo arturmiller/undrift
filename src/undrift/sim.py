@@ -1,7 +1,8 @@
 """Simulated drives with known truth.
 
-The true path is integrated at 2 kHz and the IMU is sampled from it, so the
-filter never sees data made with its own motion equations.
+The true path is integrated at 2 kHz and every IMU is sampled from the path of
+its own mounting point, so the filter never sees data made with its own motion
+equations or with the averaging of several IMUs.
 """
 
 from __future__ import annotations
@@ -11,77 +12,91 @@ from dataclasses import dataclass
 import numpy as np
 
 from .robot import GRAVITY, Message, Start
-from .state import State, rotation_from_rpy, so3_log
+from .state import State, move_origin, rotation_from_rpy, so3_log
 
 RATE = 2000  # Hz, truth
-IMU_RATE = 200  # Hz
+IMU_RATE = 200  # Hz, unless given
+LAYOUT = {"rotation": slice(0, 3), "velocity": slice(3, 6), "position": slice(6, 9)}
 
 
 @dataclass
 class Truth:
-    """The true motion of the IMU, sampled at the IMU rate."""
+    """The true motion of ``base_link``, sampled at ``RATE``."""
 
     t: np.ndarray
     R: np.ndarray
     velocity: np.ndarray
     position: np.ndarray
     gyro: np.ndarray
-    accel: np.ndarray  # what a perfect accelerometer measures
 
-    def state(self, i) -> State:
-        layout = {
-            "rotation": slice(0, 3),
-            "velocity": slice(3, 6),
-            "position": slice(6, 9),
-        }
+    def index(self, t):
+        return np.rint(np.asarray(t) * RATE).astype(int)
+
+    def state(self, t, origin=(0.0, 0.0, 0.0)) -> State:
+        i = self.index(t)
         vector = np.concatenate([self.velocity[i], self.position[i]])
-        return State(self.R[i], vector, layout, self.gyro[i])
+        x = State(self.R[i], vector, LAYOUT, self.gyro[i])
+        return move_origin(x, np.zeros((9, 9)), origin)[0]
+
+    def imu(self, at, R_mount):
+        """What a perfect IMU would measure there, from the path of that very point."""
+        p = self.position + self.R @ at
+        a = np.gradient(np.gradient(p, 1 / RATE, axis=0), 1 / RATE, axis=0)
+        accel = np.einsum("nji,nj->ni", self.R, a - GRAVITY)
+        return np.hstack([self.gyro @ R_mount, accel @ R_mount])
 
 
-def truth_from_motion(t, rpy, body_velocity, reference=(0.0, 0.0, 0.0), start=(0.0, 0.0, 0.0)):
-    """Integrate attitude and body velocity of the point ``reference`` into the IMU's motion."""
-    dt = t[1] - t[0]
+def truth_from_motion(t, rpy, body_velocity, start=(0.0, 0.0, 0.0)):
+    """Integrate the attitude and body velocity of ``base_link``."""
+    dt = 1 / RATE
     R = np.array([rotation_from_rpy(*a) for a in rpy])
     v = np.einsum("nij,nj->ni", R, body_velocity)
     p = np.zeros_like(v)
     p[1:] = np.cumsum(0.5 * (v[1:] + v[:-1]) * dt, axis=0)
-    p = p + np.asarray(start) - R @ np.asarray(reference)  # reference point to IMU
-    v = np.gradient(p, dt, axis=0)
-    a = np.gradient(v, dt, axis=0)
+    p = p + np.asarray(start)
     gyro = np.zeros_like(v)
     gyro[1:-1] = [so3_log(R[i - 1].T @ R[i + 1]) / (2 * dt) for i in range(1, len(t) - 1)]
-    accel = np.einsum("nji,nj->ni", R, a - GRAVITY)
-    k = slice(4, -4, RATE // IMU_RATE)  # skip the ends, where the derivatives are one-sided
-    return Truth(t[k] - t[4], R[k], v[k], p[k], gyro[k], accel[k])
+    gyro[0], gyro[-1] = gyro[1], gyro[-2]
+    return Truth(t, R, v, p, gyro)
 
 
-def record(robot, truth, rates, seed=0, available=None) -> list[Message]:
+def record(robot, truth, rates, seed=0, available=None, delays=None) -> list[Message]:
     """Noisy messages from a robot that moves like ``truth``.
 
-    ``rates`` maps topics to hertz. ``available`` maps topics to a function
-    ``(t, state) -> bool`` that says when the sensor works.
+    ``rates`` maps topics to hertz, IMUs default to 200. ``available`` maps
+    topics to a function ``(t, state) -> bool`` that says when the sensor works.
+    ``delays`` maps topics to seconds by which their readings are offset.
     """
-    rng = np.random.default_rng(seed)
-    imu, dt = robot.imu, 1.0 / IMU_RATE
+    available, delays = available or {}, delays or {}
     messages = []
-    noise = np.repeat([imu.gyro_noise, imu.accel_noise], 3) / np.sqrt(dt)
-    start = np.concatenate([np.full(3, s) for s, _ in imu.states.values()])
-    walk = np.concatenate([np.full(3, w) for _, w in imu.states.values()]) * np.sqrt(dt)
-    steps = rng.normal(size=(len(truth.t), 6)) * walk
-    bias = rng.normal(size=6) * start + np.cumsum(steps, axis=0)
-    clean = np.hstack([truth.gyro, truth.accel])
-    readings = clean + bias + rng.normal(size=clean.shape) * noise
-    messages += [Message(t, imu.topic, r) for t, r in zip(truth.t, readings, strict=True)]
-    for topic, rate in rates.items():
-        sensor = robot.sensors[topic]
-        works = (available or {}).get(topic, lambda t, x: True)
+    for number, (topic, imu) in enumerate(robot.imus.items()):
+        rng = np.random.default_rng([seed, 2, number])
+        rate = rates.get(topic, IMU_RATE)
+        k = np.arange(round(delays.get(topic, 0) * RATE), len(truth.t), round(RATE / rate))
+        noise, start, walk = (np.repeat(v, 3) for v in (imu.noise, imu.bias, imu.bias_walk))
+        bias = rng.normal(size=6) * start
+        bias = bias + np.cumsum(rng.normal(size=(len(k), 6)) * walk / np.sqrt(rate), axis=0)
+        z = truth.imu(imu.at, imu.R_mount)[k] + bias
+        z += rng.normal(size=z.shape) * noise * np.sqrt(rate)
+        works = available.get(topic, lambda t, x: True)
+        messages += [
+            Message(truth.t[i], topic, v)
+            for i, v in zip(k, z, strict=True)
+            if works(truth.t[i], None)
+        ]
+    rng = np.random.default_rng([seed, 3])
+    for topic, sensor in robot.sensors.items():
+        if topic not in rates:
+            continue
+        works = available.get(topic, lambda t, x: True)
         std = np.sqrt(np.diag(sensor.R))
-        for i in range(0, len(truth.t), round(IMU_RATE / rate)):
-            x = truth.state(i)
+        first = round(delays.get(topic, 0) * RATE)
+        for i in range(first, len(truth.t), round(RATE / rates[topic])):
+            x = truth.state(truth.t[i])
             if works(truth.t[i], x):
                 z = sensor.expected(x) + rng.normal(size=sensor.dim) * std
                 messages.append(Message(truth.t[i], topic, z))
-    return sorted(messages, key=lambda m: m.t)  # stable: the IMU comes first
+    return sorted(messages, key=lambda m: m.t)  # stable: IMUs come first
 
 
 def uncertain_start(truth, seed=0, **std) -> Start:
@@ -95,13 +110,32 @@ def uncertain_start(truth, seed=0, **std) -> Start:
     return s
 
 
+def position_error(track, truth) -> np.ndarray:
+    """Distance between the estimated and the true position, for every estimate."""
+    return np.linalg.norm(track.position - truth.position[truth.index(track.t)], axis=1)
+
+
+def rms(track, truth, after=20.0) -> float:
+    return float(np.sqrt(np.mean(position_error(track, truth)[track.t > after] ** 2)))
+
+
+def consistency(track, truth, times) -> float:
+    """Squared error relative to the stated uncertainty. 1 is ideal, above 1 is too confident."""
+    values = []
+    for i in np.searchsorted(track.t, times):
+        e = track.estimates[i]
+        d = State(e.x.R, e.x.vector[:6], LAYOUT).minus(truth.state(e.t, e.x.origin))
+        values.append(d @ np.linalg.solve(e.P[:9, :9], d) / 9)
+    return float(np.mean(values))
+
+
 def _smooth_steps(t, steps, width):
     """Sum of smooth steps, given as (time, height)."""
     return sum(h * 0.5 * (1 + np.tanh((t - at) / width)) for at, h in steps)
 
 
-def rover_drive(duration=180.0, axle=(-0.4, 0.0, -0.3)) -> Truth:
-    """A lap over gently uneven ground. The axle moves only forward."""
+def rover_drive(duration=180.0) -> Truth:
+    """A lap over gently uneven ground. ``base_link`` is on the axle and moves only forward."""
     t = np.arange(0, duration, 1 / RATE)
     speed = 0.6 * np.sin(2 * np.pi * t / 45) + 1.6
     yaw = 2 * np.pi * t / duration + 0.7 * np.sin(2 * np.pi * t / 60)
@@ -109,7 +143,7 @@ def rover_drive(duration=180.0, axle=(-0.4, 0.0, -0.3)) -> Truth:
     roll = np.radians(2.0) * np.sin(2 * np.pi * t / 11 + 1)
     rpy = np.column_stack([roll, pitch, yaw])
     body_velocity = np.column_stack([speed, 0 * t, 0 * t])
-    return truth_from_motion(t, rpy, body_velocity, reference=axle)
+    return truth_from_motion(t, rpy, body_velocity)
 
 
 def auv_dive(duration=300.0) -> Truth:

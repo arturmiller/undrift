@@ -22,7 +22,7 @@ SENSORS += [DVL("/c", at=AT, rpy_deg=RPY), Depth("/d", at=AT)]
 
 
 def busy_state():
-    x = Robot(IMU("/imu")).estimator(Start()).x
+    x = Robot(IMU("/imu", at=(0.1, 0.2, -0.3))).estimator(Start()).x
     rng = np.random.default_rng(3)
     x = x.plus(rng.normal(size=x.dim) * 0.5)
     x.gyro = np.array([0.3, -0.5, 0.8])
@@ -38,32 +38,27 @@ def test_jacobian_matches_numeric(sensor):
 def test_velocity_at_is_the_derivative_of_position_at():
     # The simulator uses the sensor models too, so check them against the path itself.
     truth = sim.rover_drive(duration=20)
-    offset = np.array(AT)
-    points = np.array([truth.state(i).position_at(offset) for i in range(len(truth.t))])
-    velocity = np.gradient(points, truth.t, axis=0)
-    for i in range(10, len(truth.t) - 10, 500):
-        x = truth.state(i)
-        np.testing.assert_allclose(x.velocity_at(offset), x.R.T @ velocity[i], atol=1e-3)
+    point = np.array(AT)
+    velocity = np.gradient(truth.position + truth.R @ point, truth.t, axis=0)
+    for t in range(1, 20, 3):
+        x = truth.state(t, origin=(0.5, 0.1, -0.2))
+        np.testing.assert_allclose(x.velocity_at(point), x.R.T @ velocity[t * 2000], atol=1e-3)
 
 
-def test_missing_mount_is_an_error():
-    with pytest.raises(MissingMountError, match="/fix"):
-        Robot(IMU("/imu"), GPS("/fix"))
-
-
-def test_exactly_one_imu():
-    with pytest.raises(ValueError, match="exactly one IMU"):
-        Robot(GPS("/fix", at=(0, 0, 0)))
+@pytest.mark.parametrize("make", [lambda: GPS("/fix"), lambda: IMU("/imu")])
+def test_missing_mount_is_an_error(make):
+    with pytest.raises(MissingMountError, match="base_link"):
+        Robot(make())
 
 
 def test_topic_used_twice():
     with pytest.raises(ValueError, match="twice"):
-        Robot(IMU("/imu"), GPS("/fix", at=AT), GPS("/fix", at=AT))
+        Robot(GPS("/fix", at=AT), GPS("/fix", at=AT))
 
 
 def test_dvl_in_its_own_frame():
     # Mounted upside down: forward stays forward, left and up swap sign.
-    x = Robot(IMU("/imu")).estimator(Start(velocity=(1.0, 0.2, 0.3))).x
+    x = Robot(IMU("/imu", at=(0, 0, 0))).estimator(Start(velocity=(1.0, 0.2, 0.3))).x
     dvl = DVL("/dvl", at=(0, 0, 0), rpy_deg=(180, 0, 0))
     np.testing.assert_allclose(dvl.expected(x), [1.0, -0.2, -0.3], atol=1e-12)
 

@@ -11,30 +11,38 @@ class MissingMountError(ValueError):
     """A sensor was used without saying where it is mounted."""
 
 
-class Sensor:
-    """Base class. Subclasses set ``dim`` and implement :meth:`expected`.
+class Mounted:
+    """Something fixed to the robot.
 
     ``at`` is the mounting position in metres and ``rpy_deg`` the mounting
-    orientation in degrees, both relative to the IMU.
+    orientation in degrees, both relative to ``base_link``.
     """
 
-    dim = 0
-    noise = 1.0
     needs_mount = True
 
-    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
+    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0)):
         self.topic = topic
         self.at = None if at is None else np.asarray(at, dtype=float)
         self.R_mount = rotation_from_rpy(*np.radians(rpy_deg))
-        std = self.noise if noise is None else noise
-        self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
 
     def check(self):
         if self.needs_mount and self.at is None:
             raise MissingMountError(
                 f"{type(self).__name__} '{self.topic}' has no mounting position. "
-                "Add at=(x, y, z) in metres, relative to the IMU."
+                "Add at=(x, y, z) in metres, relative to base_link."
             )
+
+
+class Sensor(Mounted):
+    """Base class for corrections. Subclasses set ``dim`` and implement :meth:`expected`."""
+
+    dim = 0
+    noise = 1.0
+
+    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
+        super().__init__(topic, at, rpy_deg)
+        std = self.noise if noise is None else noise
+        self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
 
     def expected(self, x) -> np.ndarray:
         """The noise-free measurement in state ``x``."""
@@ -52,8 +60,8 @@ class Sensor:
         return J
 
 
-class IMU:
-    """Gyroscope and accelerometer. It drives the prediction and defines the body frame.
+class IMU(Mounted):
+    """Gyroscope and accelerometer. IMUs drive the prediction, see :mod:`undrift.imu`.
 
     Noise densities are per square root of hertz. ``gyro_bias`` and
     ``accel_bias`` are how large the biases may be at the start.
@@ -62,6 +70,8 @@ class IMU:
     def __init__(
         self,
         topic,
+        at=None,
+        rpy_deg=(0.0, 0.0, 0.0),
         gyro_noise=2e-4,
         accel_noise=1.5e-3,
         gyro_bias=2e-3,
@@ -69,13 +79,11 @@ class IMU:
         gyro_bias_walk=1e-5,
         accel_bias_walk=1e-4,
     ):
-        self.topic = topic
-        self.gyro_noise, self.accel_noise = gyro_noise, accel_noise
-        # name: (standard deviation at the start, random walk)
-        self.states = {
-            "gyro_bias": (gyro_bias, gyro_bias_walk),
-            "accel_bias": (accel_bias, accel_bias_walk),
-        }
+        super().__init__(topic, at, rpy_deg)
+        # Gyro first, then accelerometer.
+        self.noise = np.array([gyro_noise, accel_noise])
+        self.bias = np.array([gyro_bias, accel_bias])
+        self.bias_walk = np.array([gyro_bias_walk, accel_bias_walk])
 
 
 class GPS(Sensor):
@@ -89,7 +97,7 @@ class GPS(Sensor):
 
     def jacobian(self, x):
         J = np.zeros((3, x.dim))
-        J[:, 0:3] = -skew(x.R @ self.at)
+        J[:, 0:3] = -skew(x.R @ (self.at - x.origin))
         J[:, x.layout["position"]] = np.eye(3)
         return J
 
@@ -103,10 +111,8 @@ class _BodyVelocity(Sensor):
         return (self.R_mount.T @ x.velocity_at(self.at))[list(self.axes)]
 
     def jacobian(self, x):
-        J = np.zeros((3, x.dim))  # zero for the rotation, see State
-        J[:, x.layout["velocity"]] = x.R.T
-        if "gyro_bias" in x.layout:
-            J[:, x.layout["gyro_bias"]] = skew(self.at)
+        J = -skew(self.at - x.origin) @ x.angular_velocity_jacobian()
+        J[:, x.layout["velocity"]] = x.R.T  # zero for the rotation, see State
         return (self.R_mount.T @ J)[list(self.axes)]
 
 
@@ -153,7 +159,7 @@ class Depth(Sensor):
 
     def jacobian(self, x):
         J = np.zeros((1, x.dim))
-        J[:, 0:3] = skew(x.R @ self.at)[2:]
+        J[:, 0:3] = skew(x.R @ (self.at - x.origin))[2:]
         J[0, x.layout["position"].stop - 1] = -1.0
         return J
 

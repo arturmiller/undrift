@@ -6,14 +6,15 @@ Describe a robot by its sensors and get a localization filter.
 from undrift import DVL, GPS, IMU, Depth, NoSideSlip, Robot, Wheels
 
 rover = Robot(
-    IMU("/imu"),
-    GPS("/fix", at=(0.2, 0.0, 0.5)),
-    Wheels("/odom", at=(-0.4, 0.0, -0.3)),
-    NoSideSlip(at=(-0.4, 0.0, -0.3)),
+    IMU("/imu", at=(0.4, 0.0, 0.3)),
+    GPS("/fix", at=(0.6, 0.0, 0.8)),
+    Wheels("/odom", at=(0, 0, 0)),
+    NoSideSlip(at=(0, 0, 0)),
 )
 
 auv = Robot(
-    IMU("/imu"),
+    IMU("/imu_front", at=(0.4, 0.1, 0.0)),
+    IMU("/imu_rear", at=(-0.5, -0.1, 0.0), rpy_deg=(0, 0, 180)),
     DVL("/dvl", at=(0.0, 0.0, -0.2), rpy_deg=(180, 0, 0)),
     Depth("/depth", at=(-0.3, 0.0, 0.1)),
     GPS("/fix", at=(0.0, 0.0, 0.3)),
@@ -44,7 +45,7 @@ auv.add(depth("/my_depth"))
 
 - Metres, seconds, radians. Names of angles in degrees end in `_deg`.
 - World: x east, y north, z up. Robot: x forward, y left, z up.
-- `at` and `rpy_deg` are relative to the IMU. A sensor without `at` is an error, not a zero.
+- `at` and `rpy_deg` are relative to `base_link`, and so are the results. A sensor without `at` is an error, not a zero.
 
 ## Results
 
@@ -68,6 +69,19 @@ The error is 3D and leaves out the first 20 seconds. The simulated GPS alone is 
 Reproduce with `uv run examples/rover.py`, `uv run examples/auv.py` and
 `uv run examples/compare.py 8`.
 
+### Several IMUs
+
+Add as many as you like, at different rates. The AUV dives for 3.5 minutes without GPS, and in the
+last row one IMU fails halfway. Mean of 24 simulated dives, EKF.
+
+| IMUs | Position error just before surfacing (RMS) | Consistency |
+|---|---|---|
+| One | 2.20 m | 1.10 |
+| Two | 1.43 m | 1.06 |
+| Two, one fails | 1.48 m | 1.04 |
+
+Reproduce with `uv run examples/several_imus.py 24`.
+
 ## How it works
 
 Orientations are not vectors, so the state has its own plus and minus. The filters use only those
@@ -76,9 +90,16 @@ two and never see a sensor type, which is why they can be swapped. The idea is f
 and turns the velocity along with the orientation. Without that, the EKF became far too confident
 in its yaw as soon as a DVL was added.
 
+Several IMUs are turned into the same frame and averaged. The result is what one IMU at their
+weighted centre would measure, because the lever-arm terms cancel there. So the state stays at 15
+values. The offset between the IMUs is tracked all along, so when one fails, the bias of the
+others is already known.
+
 ## Known limits
 
-- Exactly one IMU is required, and it defines the robot's origin.
+- At least one IMU is required.
+- A failing IMU is noticed only when it goes silent. One that sends wrong values is not.
+- After a gap in all IMUs the estimate goes on, but it cannot know what happened in between.
 - The start yaw must be known to roughly 10 degrees. At 30 degrees the EKF gets overconfident.
 - GPS is expected as local metres, not latitude and longitude.
 - The simulation draws measurements from the same sensor models the filter uses. Real sensors have
