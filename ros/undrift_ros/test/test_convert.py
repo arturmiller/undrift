@@ -1,0 +1,96 @@
+"""Conversions between ROS messages and undrift."""
+
+import numpy as np
+import pytest
+from geometry_msgs.msg import TwistWithCovarianceStamped
+from sensor_msgs.msg import FluidPressure, Imu, NavSatFix
+from undrift_ros.convert import converter, quaternion, rotation, to_message, to_odometry
+
+from undrift import DVL, GPS, IMU, Depth, Pressure, Robot, Start, Wheels
+from undrift.state import rotation_from_rpy, so3_exp
+
+
+class Q:
+    def __init__(self, q):
+        self.x, self.y, self.z, self.w = q
+
+
+def test_quaternion_there_and_back():
+    for w in np.random.default_rng(0).normal(size=(200, 3)) * 2:
+        R = so3_exp(w)
+        np.testing.assert_allclose(rotation(Q(quaternion(R))), R, atol=1e-12)
+    # A quarter turn to the left.
+    q = quaternion(rotation_from_rpy(0, 0, np.pi / 2))
+    np.testing.assert_allclose(q, [0, 0, np.sqrt(0.5), np.sqrt(0.5)], atol=1e-12)
+
+
+def test_imu():
+    msg = Imu()
+    msg.header.stamp.sec, msg.header.stamp.nanosec = 12, 500_000_000
+    msg.angular_velocity.z, msg.linear_acceleration.x = 0.3, 1.5
+    m = to_message("/imu", "sensor_msgs/msg/Imu", msg, IMU("/imu", at=(0, 0, 0)))
+    assert m.t == 12.5
+    np.testing.assert_allclose(m.value, [0, 0, 0.3, 1.5, 0, 0])
+
+
+def test_gps_without_a_fix_is_no_measurement():
+    gps = GPS("/fix", at=(0, 0, 0))
+    msg = NavSatFix(latitude=54.0, longitude=8.0, altitude=1.0)
+    msg.status.status = -1
+    m = to_message("/fix", "sensor_msgs/msg/NavSatFix", msg, gps)
+    assert gps.read(m.value, m.covariance) is None
+    msg.status.status = 0
+    msg.position_covariance = np.diag([4.0, 4.0, 9.0]).ravel()
+    msg.position_covariance_type = NavSatFix.COVARIANCE_TYPE_DIAGONAL_KNOWN
+    m = to_message("/fix", "sensor_msgs/msg/NavSatFix", msg, gps)
+    np.testing.assert_allclose(m.value, [54, 8, 1])
+    np.testing.assert_allclose(m.covariance, np.diag([4, 4, 9]))
+
+
+def test_zero_covariance_means_unknown():
+    msg = FluidPressure(fluid_pressure=2e5, variance=0.0)
+    args = ("/p", "sensor_msgs/msg/FluidPressure", msg, Pressure("/p", at=(0, 0, 0)))
+    assert to_message(*args).covariance is None
+    msg.variance = 100.0
+    assert to_message(*args).covariance == 100.0
+
+
+def test_twist_for_wheels_and_dvl():
+    msg = TwistWithCovarianceStamped()
+    msg.twist.twist.linear.x, msg.twist.twist.angular.z = 1.0, 0.2
+    msg.twist.covariance = np.diag([1.0, 2, 3, 4, 5, 6]).ravel()
+    name = "geometry_msgs/msg/TwistWithCovarianceStamped"
+    at = (0, 0, 0)
+    wheels = to_message("/o", name, msg, Wheels("/o", at=at, yaw_rate=True))
+    np.testing.assert_allclose(wheels.value, [1.0, 0.2])
+    np.testing.assert_allclose(wheels.covariance, np.diag([1, 6]))
+    dvl = to_message("/o", name, msg, DVL("/o", at=at))
+    np.testing.assert_allclose(dvl.value, [1, 0, 0])
+    np.testing.assert_allclose(dvl.covariance, np.diag([1, 2, 3]))
+
+
+def test_unknown_type_and_own_converter():
+    class Altitude:
+        altitude = 7.0
+
+    sensor = Depth("/a", at=(0, 0, 0))
+    with pytest.raises(TypeError, match="converter"):
+        to_message("/a", "my_msgs/msg/Altitude", Altitude(), sensor)
+    converter("my_msgs/msg/Altitude")(lambda msg, sensor: ([msg.altitude], None))
+    assert to_message("/a", "my_msgs/msg/Altitude", Altitude(), sensor, now=3.0).t == 3.0
+
+
+def test_odometry_is_that_of_base_link():
+    robot = Robot(IMU("/imu", at=(1.0, 0.0, 0.0)))
+    start = Start(position=(5, 6, 7), yaw_deg=90, velocity=(0, 2, 0), yaw_std_deg=10)
+    e = robot.estimator(start)
+    from undrift import Estimate
+
+    msg = to_odometry(Estimate(0.0, e.x, e.P), Imu().header.stamp)
+    p, v = msg.pose.pose.position, msg.twist.twist.linear
+    np.testing.assert_allclose([p.x, p.y, p.z], [5, 6, 7], atol=1e-9)
+    np.testing.assert_allclose([v.x, v.y, v.z], [2, 0, 0], atol=1e-9)  # it drives forward
+    P = np.reshape(msg.pose.covariance, (6, 6))
+    np.testing.assert_allclose(P[:3, :3], np.eye(3), atol=1e-9)
+    assert np.degrees(np.sqrt(P[5, 5])) == pytest.approx(10)
+    np.testing.assert_allclose(P, P.T, atol=1e-12)

@@ -76,3 +76,13 @@ def test_own_sensor_from_a_function():
     own, builtin = depth("/own"), Depth("/depth", at=(0, 0, 0))
     np.testing.assert_allclose(own.expected(x), builtin.expected(x))
     np.testing.assert_allclose(own.jacobian(x), builtin.jacobian(x), atol=1e-8)
+
+
+def test_mounting_position_from_tf():
+    robot = Robot(IMU("/imu", at="tf"))
+    with pytest.raises(MissingMountError, match="TF: /imu"):
+        robot.estimator(Start())
+    robot.imus["/imu"].mount((1, 2, 3), np.eye(3))
+    np.testing.assert_allclose(robot.estimator(Start()).x.origin, (1, 2, 3))
+    with pytest.raises(MissingMountError):  # it has no messages that could name a frame
+        Robot(NoSideSlip(at="tf"))

@@ -23,7 +23,8 @@ auv = Robot(
 track = auv.run(messages, start, filter="ekf")  # or "ukf"
 ```
 
-**Status: early prototype, tested in simulation only.** There is no ROS 2 wrapper yet.
+**Status: early prototype, tested in simulation only.** For ROS 2 there is
+[undrift_ros](ros/undrift_ros/README.md).
 
 ## Without an IMU
 
@@ -163,7 +164,7 @@ Without an IMU the state has 12 values: the turn rate takes the place of the bia
 
 ## Next
 
-ROS 2 wrapper, a more independent simulator, outlier test, real recordings, and Rust for the parts
+A more independent simulator, outlier test, real recordings, and Rust for the parts
 that profiling shows to be slow.
 
 ## Development

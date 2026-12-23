@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>undrift_ros</name>
+  <version>0.0.1</version>
+  <description>ROS 2 node for undrift: describe a robot by its sensors and get its odometry.</description>
+  <maintainer email="noreply@github.com">Artur Miller</maintainer>
+  <license>MIT</license>
+  <url type="repository">https://github.com/arturmiller/undrift</url>
+
+  <!-- undrift itself is a Python package without ROS, install it with pip. -->
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>rosbag2_py</exec_depend>
+  <exec_depend>rosidl_runtime_py</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
