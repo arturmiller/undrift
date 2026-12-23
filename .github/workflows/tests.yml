@@ -17,3 +17,20 @@ jobs:
       - run: uv sync
       - run: uv run ruff check
       - run: uv run pytest
+  ros:
+    runs-on: ubuntu-latest
+    container: ros:${{ matrix.image }}
+    strategy:
+      matrix:
+        image: [jazzy-ros-base, lyrical-ros-base]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          source /opt/ros/*/setup.bash
+          colcon build --base-paths ros
+          source install/setup.bash
+          export PYTHONPATH=$PWD/src:$PYTHONPATH
+          cd ros/undrift_ros && python3 -m pytest

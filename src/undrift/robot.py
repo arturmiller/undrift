@@ -8,7 +8,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .estimator import CoastingEstimator, Estimate, Estimator
-from .sensors import IMU, Sensor
+from .sensors import IMU, MissingMountError, Sensor
 
 
 class Message(NamedTuple):
@@ -97,6 +97,9 @@ class Robot:
         return self
 
     def estimator(self, start: Start, filter="ekf") -> Estimator:
+        waiting = [s.topic for s in [*self.imus.values(), *self.sensors.values()] if s.at_tf]
+        if waiting:
+            raise MissingMountError(f"Still waiting for TF: {', '.join(waiting)}")
         kind = Estimator if self.imus else CoastingEstimator
         return kind(self, start, filter, self.max_delay)
 

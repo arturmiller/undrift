@@ -15,17 +15,26 @@ class Mounted:
     """Something fixed to the robot.
 
     ``at`` is the mounting position in metres and ``rpy_deg`` the mounting
-    orientation in degrees, both relative to ``base_link``.
+    orientation in degrees, both relative to ``base_link``. With ``at="tf"``
+    both are given later with :meth:`mount`, which the ROS node does from TF.
     """
 
     needs_mount = True
 
     def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0)):
         self.topic = topic
-        self.at = None if at is None else np.asarray(at, dtype=float)
+        self.at_tf = isinstance(at, str) and at == "tf"
+        self.at = None if at is None or self.at_tf else np.asarray(at, dtype=float)
         self.R_mount = rotation_from_rpy(*np.radians(rpy_deg))
 
+    def mount(self, at, rotation):
+        """Set the mounting position and the rotation from sensor to body frame."""
+        self.at_tf = False
+        self.at, self.R_mount = np.asarray(at, dtype=float), np.asarray(rotation, dtype=float)
+
     def check(self):
+        if self.at_tf and not hasattr(self, "every"):
+            return  # knowledge like NoSideSlip has no messages, so no frame to look up
         if self.needs_mount and self.at is None:
             raise MissingMountError(
                 f"{type(self).__name__} '{self.topic}' has no mounting position. "
