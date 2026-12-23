@@ -19,6 +19,15 @@ import numpy as np
 from .state import skew
 
 
+class Setup(NamedTuple):
+    """What the virtual IMU is like with the IMUs in use. Gyro first, then accelerometer."""
+
+    center: np.ndarray  # relative to base_link
+    noise: np.ndarray
+    bias: np.ndarray
+    bias_walk: np.ndarray
+
+
 class Reading(NamedTuple):
     """Gyro (3) and accelerometer (3) of the virtual IMU, in the body frame."""
 
@@ -33,6 +42,7 @@ class Change(NamedTuple):
     value: np.ndarray  # the last reading again, from the new set
     bias_step: np.ndarray
     bias_variance: np.ndarray
+    setup: Setup
     text: str
 
 
@@ -104,15 +114,13 @@ class VirtualIMU:
         self.used = streams
         noise = np.array([s.imu.noise for s in streams])
         self.weights = 1.0 / noise**2 / np.sum(1.0 / noise**2, axis=0)  # (IMU, gyro/accel)
-        self.center = self.weights[:, 1] @ np.array([s.imu.at for s in streams])
+        center = self.weights[:, 1] @ np.array([s.imu.at for s in streams])
 
         def combined(name):
             values = np.array([getattr(s.imu, name) for s in streams])
             return np.sqrt(np.sum((self.weights * values) ** 2, axis=0))
 
-        self.noise = combined("noise")
-        self.bias = combined("bias")
-        self.bias_walk = combined("bias_walk")
+        self.setup = Setup(center, combined("noise"), combined("bias"), combined("bias_walk"))
 
     @property
     def topics(self) -> list[str]:
@@ -169,7 +177,7 @@ class VirtualIMU:
         for s in self.streams.values():
             if len(self.streams) > 1 and s.last >= t - self.timeout:
                 sample = s.at(t) - value
-                sample[3:] -= lever_term @ (s.imu.at - self.center)
+                sample[3:] -= lever_term @ (s.imu.at - self.setup.center)
                 s.learn_offset(sample, dt)
 
     def _join(self, now):
@@ -208,5 +216,6 @@ class VirtualIMU:
             self._previous,
             np.sum(weights * difference, axis=0),
             np.sum(weights**2 * variance, axis=0),
+            self.setup,
             text,
         )

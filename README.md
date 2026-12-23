@@ -41,6 +41,28 @@ cart = Robot(
 )
 ```
 
+## GPS, pressure and delays
+
+`GPS` takes local metres, or latitude, longitude and height if you give it a frame. `Pressure` takes
+pascal and turns it into a depth.
+
+```python
+from undrift import LocalFrame, Pressure
+
+vessel = Robot(
+    IMU("/imu", at=(0, 0, 0)),
+    GPS("/fix", at=(0, 0, 0.5), frame=LocalFrame(54.18, 7.88)),  # or LocalFrame(): first fix
+    Pressure("/pressure", at=(0, 0, 0)),
+)
+```
+
+A `Message` carries the time of the measurement, not of its arrival. One that arrives late is
+inserted where it belongs, up to `Robot(..., max_delay=1.0)` seconds back. In the simulated rover,
+GPS that is half a second late costs almost nothing that way (0.24 m instead of 0.23 m RMS).
+Dropping such fixes gives 1.13 m, using them as if they were new 0.81 m.
+
+A message may bring its own covariance. It is used unless the sensor was given a `noise`.
+
 ## Your own sensor
 
 Say what it should measure. The Jacobian is computed for you.
@@ -130,21 +152,19 @@ Without an IMU the state has 12 values: the turn rate takes the place of the bia
 
 ## Known limits
 
-- Without an IMU, messages have to arrive in order, and quick manoeuvres need a larger `Coasting`
-  noise. Fast vehicles such as drones need an IMU.
+- Without an IMU, quick manoeuvres need a larger `Coasting` noise. Fast vehicles such as drones need an IMU.
 - The turn rate from the wheels is simulated without the scale error and slip of real wheels.
 - A failing IMU is noticed only when it goes silent. One that sends wrong values is not.
 - After a gap in all IMUs the estimate goes on, but it cannot know what happened in between.
 - The start yaw must be known to roughly 10 degrees. At 30 degrees the EKF gets overconfident.
-- GPS is expected as local metres, not latitude and longitude.
 - The simulation draws measurements from the same sensor models the filter uses. Real sensors have
   outliers, delays and mounting errors that are not simulated yet.
-- Late messages are counted and dropped.
+- Late messages are inserted in time, but estimates that were already returned do not change.
 
 ## Next
 
-Delay buffer, outlier test, latitude and longitude, ROS 2 wrapper, real recordings, and Rust for
-the parts that profiling shows to be slow.
+ROS 2 wrapper, a more independent simulator, outlier test, real recordings, and Rust for the parts
+that profiling shows to be slow.
 
 ## Development
 

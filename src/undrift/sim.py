@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .robot import GRAVITY, Message, Start
+from .motion import GRAVITY
+from .robot import Message, Start
 from .state import State, move_origin, rotation_from_rpy, so3_log
 
 RATE = 2000  # Hz, truth
@@ -60,12 +61,13 @@ def truth_from_motion(t, rpy, body_velocity, start=(0.0, 0.0, 0.0)):
     return Truth(t, R, v, p, gyro)
 
 
-def record(robot, truth, rates, seed=0, available=None, delays=None) -> list[Message]:
+def record(robot, truth, rates, seed=0, available=None, delays=None, latency=None) -> list[Message]:
     """Noisy messages from a robot that moves like ``truth``.
 
     ``rates`` maps topics to hertz, IMUs default to 200. ``available`` maps
     topics to a function ``(t, state) -> bool`` that says when the sensor works.
-    ``delays`` maps topics to seconds by which their readings are offset.
+    ``delays`` maps topics to seconds by which their measurements are offset,
+    ``latency`` to seconds that pass before a measurement arrives.
     """
     available, delays = available or {}, delays or {}
     messages = []
@@ -96,7 +98,8 @@ def record(robot, truth, rates, seed=0, available=None, delays=None) -> list[Mes
             if works(truth.t[i], x):
                 z = sensor.expected(x) + rng.normal(size=sensor.dim) * std
                 messages.append(Message(truth.t[i], topic, z))
-    return sorted(messages, key=lambda m: m.t)  # stable: IMUs come first
+    latency = latency or {}
+    return sorted(messages, key=lambda m: m.t + latency.get(m.topic, 0))  # stable: IMUs first
 
 
 def uncertain_start(truth, seed=0, **std) -> Start:

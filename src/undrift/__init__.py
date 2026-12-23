@@ -1,7 +1,9 @@
 """Describe a robot by its sensors and get a localization filter."""
 
+from .estimator import Estimate, Estimator
 from .filters import EKF, UKF
-from .robot import Coasting, Estimator, Message, Robot, Start, Track
+from .geo import LocalFrame
+from .robot import Coasting, Message, Robot, Start, Track
 from .sensors import (
     DVL,
     GPS,
@@ -10,6 +12,7 @@ from .sensors import (
     FlatGround,
     MissingMountError,
     NoSideSlip,
+    Pressure,
     Sensor,
     Wheels,
     sensor,
@@ -26,11 +29,14 @@ __all__ = [
     "UKF",
     "Coasting",
     "Depth",
+    "Estimate",
     "Estimator",
     "FlatGround",
+    "LocalFrame",
     "Message",
     "MissingMountError",
     "NoSideSlip",
+    "Pressure",
     "Robot",
     "Sensor",
     "Start",

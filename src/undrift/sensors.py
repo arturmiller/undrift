@@ -42,8 +42,18 @@ class Sensor(Mounted):
 
     def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
         super().__init__(topic, at, rpy_deg)
+        self.fixed_noise = noise is not None
         std = self.noise if noise is None else noise
         self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
+
+    def read(self, value, covariance=None):
+        """Measurement and covariance from a message, or None if it holds no measurement."""
+        z = np.atleast_1d(np.asarray(value, dtype=float))
+        if not np.all(np.isfinite(z)):
+            return None
+        if covariance is None or self.fixed_noise:
+            return z, self.R
+        return z, np.atleast_2d(np.asarray(covariance, dtype=float))
 
     def expected(self, x) -> np.ndarray:
         """The noise-free measurement in state ``x``."""
@@ -88,10 +98,23 @@ class IMU(Mounted):
 
 
 class GPS(Sensor):
-    """Position of the antenna in the local world frame, in metres."""
+    """Position of the antenna, in metres in the local world frame.
+
+    With a ``frame`` the message is latitude and longitude in degrees and the
+    height in metres instead, see :class:`undrift.LocalFrame`.
+    """
 
     dim = 3
     noise = (0.5, 0.5, 1.0)
+
+    def __init__(self, topic, at=None, noise=None, frame=None):
+        super().__init__(topic, at, noise=noise)
+        self.frame = frame
+
+    def read(self, value, covariance=None):
+        if self.frame is None or not np.all(np.isfinite(value)):
+            return super().read(value, covariance)
+        return super().read(self.frame.from_latlon(*value), covariance)
 
     def expected(self, x):
         return x.position_at(self.at)
@@ -210,6 +233,23 @@ class Depth(Sensor):
         J[:, 0:3] = skew(x.R @ (self.at - x.origin))[2:]
         J[0, x.layout["position"].stop - 1] = -1.0
         return J
+
+
+class Pressure(Depth):
+    """Water pressure in pascal. ``surface`` is the pressure at the surface."""
+
+    noise = 500.0  # pascal, like the message, about 5 cm
+
+    def __init__(self, topic, at=None, noise=None, surface=101325.0, density=1025.0):
+        super().__init__(topic, at, noise=noise)
+        self.surface, self.per_metre = surface, density * 9.80665
+        self.R = self.R / self.per_metre**2
+
+    def read(self, value, covariance=None):
+        if covariance is not None:
+            covariance = np.asarray(covariance, dtype=float) / self.per_metre**2
+        depth = (np.asarray(value, dtype=float) - self.surface) / self.per_metre
+        return super().read(depth, covariance)
 
 
 def sensor(dim, noise, gives_level=False):
