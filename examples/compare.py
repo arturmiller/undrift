@@ -10,9 +10,8 @@ from concurrent.futures import ProcessPoolExecutor
 import auv
 import numpy as np
 import rover
-from plotting import rms
 
-from undrift import State, sim
+from undrift import sim
 
 CASES = {
     "rover": (
@@ -33,12 +32,8 @@ def one_run(job):
     begin = time.perf_counter()
     track = robot.run(messages, sim.uncertain_start(truth, seed), filter)
     seconds = time.perf_counter() - begin
-    nees = []  # squared error relative to the stated uncertainty, 1 is ideal
-    for i in range(4000, len(truth.t), 2000):
-        x, estimate = truth.state(i), track.states[i]
-        d = State(estimate.R, estimate.vector[:6], x.layout).minus(x)
-        nees.append(d @ np.linalg.solve(track.covariances[i][:9, :9], d) / 9)
-    return rms(track, truth), np.mean(nees), 1e3 * seconds / len(truth.t)
+    honest = sim.consistency(track, truth, np.arange(20, truth.t[-1], 10))
+    return sim.rms(track, truth), honest, 1e3 * seconds / len(track.t)
 
 
 if __name__ == "__main__":
@@ -48,5 +43,5 @@ if __name__ == "__main__":
         for name in CASES:
             for filter in ("ekf", "ukf"):
                 jobs = [(name, filter, seed) for seed in range(runs)]
-                error, nees, ms = np.mean(list(pool.map(one_run, jobs)), axis=0)
-                print(f"{name:6} {filter:7} {error:13.2f} {nees:12.2f} {ms:16.2f}", flush=True)
+                error, honest, ms = np.mean(list(pool.map(one_run, jobs)), axis=0)
+                print(f"{name:6} {filter:7} {error:13.2f} {honest:12.2f} {ms:16.2f}", flush=True)

@@ -11,7 +11,7 @@ from plotting import figure
 from undrift import DVL, GPS, IMU, Depth, Robot, sim
 
 auv = Robot(
-    IMU("/imu"),
+    IMU("/imu", at=(0.4, 0.1, 0.0)),
     DVL("/dvl", at=(0.0, 0.0, -0.2), rpy_deg=(180, 0, 0)),
     Depth("/depth", at=(-0.3, 0.0, 0.1)),
     GPS("/fix", at=(0.0, 0.0, 0.3)),

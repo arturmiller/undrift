@@ -3,13 +3,10 @@
 import matplotlib.pyplot as plt
 import numpy as np
 
+from undrift import sim
+
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 TRUTH, COLORS, SHADE = "#191919", ["#257de0", "#f47230", "#00b894"], "#f1f1f1"
-
-
-def rms(track, truth, after=20.0):
-    e = np.linalg.norm(track.position - truth.position, axis=1)[truth.t > after]
-    return float(np.sqrt(np.mean(e**2)))
 
 
 def figure(truth, tracks, fixes, no_gps, title, path, legend=(0.55, 0.5)):
@@ -22,10 +19,9 @@ def figure(truth, tracks, fixes, no_gps, title, path, legend=(0.55, 0.5)):
     top.plot(*fixes.T[:2], "o", ms=3.5, color="#b5b5b5", mew=0, label="GPS readings")
     top.plot(*truth.position.T[:2], color=TRUTH, lw=4, alpha=0.25, label="True path")
     for (name, track), color in zip(tracks.items(), COLORS, strict=False):
-        label = f"{name} ({rms(track, truth):.2f} m RMS)"
+        label = f"{name} ({sim.rms(track, truth):.2f} m RMS)"
         top.plot(*track.position.T[:2], color=color, lw=1.8, label=label)
-        e = np.linalg.norm(track.position - truth.position, axis=1)
-        err.plot(truth.t, e, color=color, lw=1.8, label=name)
+        err.plot(track.t, sim.position_error(track, truth), color=color, lw=1.8, label=name)
     top.set(aspect="equal", xlabel="East (m)", ylabel="North (m)")
     err.set(xlabel="Time (s)", ylabel="Position error (m)", xlim=(0, truth.t[-1]))
     err.set_ylim(0, None)

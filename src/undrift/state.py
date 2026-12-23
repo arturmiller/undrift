@@ -5,7 +5,8 @@ near singularities. The filters therefore only use ``plus`` (state + small
 vector) and ``minus`` (difference of two states as a small vector). See
 Hertzberg et al., https://arxiv.org/abs/1107.1119.
 
-World frame: x east, y north, z up. Body frame: x forward, y left, z up.
+World frame: x east, y north, z up. Body frame: x forward, y left, z up, with
+its zero point at ``base_link``.
 Units: metres, seconds, radians.
 """
 
@@ -62,6 +63,10 @@ def rotation_from_rpy(roll, pitch, yaw) -> np.ndarray:
 class State:
     """Orientation, velocity and position, plus whatever the sensors add.
 
+    From the outside, position and velocity are those of ``base_link``. Inside,
+    ``vector`` holds them for ``origin``, a point fixed to the body that suits
+    the filter better (with IMUs: their weighted centre).
+
     The error vector used by ``plus`` and ``minus`` is ordered: rotation (world
     frame), velocity, position, then the extra blocks. ``layout`` maps names to
     slices of that vector.
@@ -72,13 +77,14 @@ class State:
     separate errors an EKF does, and ends up far too sure of itself.
     """
 
-    __slots__ = ("R", "vector", "layout", "gyro")
+    __slots__ = ("R", "vector", "layout", "gyro", "origin")
 
-    def __init__(self, R, vector, layout, gyro=None):
+    def __init__(self, R, vector, layout, gyro=None, origin=None):
         self.R = R
         self.vector = vector  # everything except the rotation
         self.layout = layout
         self.gyro = np.zeros(3) if gyro is None else gyro  # last raw gyro reading
+        self.origin = np.zeros(3) if origin is None else origin
 
     @property
     def dim(self) -> int:
@@ -90,13 +96,13 @@ class State:
 
     @property
     def velocity(self) -> np.ndarray:
-        """Velocity in the world frame."""
-        return self.vector[0:3]
+        """Velocity of ``base_link`` in the world frame."""
+        return self.R @ self.velocity_at(np.zeros(3))
 
     @property
     def position(self) -> np.ndarray:
-        """Position in the world frame."""
-        return self.vector[3:6]
+        """Position of ``base_link`` in the world frame."""
+        return self.position_at(np.zeros(3))
 
     @property
     def yaw(self) -> float:
@@ -107,22 +113,41 @@ class State:
         """Angular velocity in the body frame, with the gyro bias removed."""
         return self.gyro - self["gyro_bias"] if "gyro_bias" in self.layout else self.gyro
 
-    def position_at(self, offset) -> np.ndarray:
-        """World position of a point fixed to the body."""
-        return self.position + self.R @ offset
+    def angular_velocity_jacobian(self) -> np.ndarray:
+        J = np.zeros((3, self.dim))
+        if "gyro_bias" in self.layout:
+            J[:, self.layout["gyro_bias"]] = -np.eye(3)
+        return J
 
-    def velocity_at(self, offset) -> np.ndarray:
+    def position_at(self, point) -> np.ndarray:
+        """World position of a point fixed to the body, given relative to ``base_link``."""
+        return self["position"] + self.R @ (point - self.origin)
+
+    def velocity_at(self, point) -> np.ndarray:
         """Body-frame velocity of a point fixed to the body."""
-        return self.R.T @ self.velocity + skew(self.angular_velocity) @ offset
+        return self.R.T @ self["velocity"] + skew(self.angular_velocity) @ (point - self.origin)
 
     def plus(self, d) -> State:
         turn = so3_exp(d[:3])
         vector = self.vector + d[3:]
-        vector[0:3] = turn @ self.velocity + d[3:6]
-        return State(turn @ self.R, vector, self.layout, self.gyro)
+        vector[0:3] = turn @ self.vector[0:3] + d[3:6]
+        return State(turn @ self.R, vector, self.layout, self.gyro, self.origin)
 
     def minus(self, other) -> np.ndarray:
         turn = self.R @ other.R.T
         d = np.concatenate([so3_log(turn), self.vector - other.vector])
-        d[3:6] = self.velocity - turn @ other.velocity
+        d[3:6] = self.vector[0:3] - turn @ other.vector[0:3]
         return d
+
+
+def move_origin(x, P, origin):
+    """The same estimate, expressed for another point of the body."""
+    origin = np.asarray(origin, dtype=float)
+    offset = origin - x.origin
+    vector = x.vector.copy()
+    vector[0:3] = x.R @ x.velocity_at(origin)
+    vector[3:6] = x.position_at(origin)
+    T = np.eye(x.dim)
+    T[3:6] -= x.R @ skew(offset) @ x.angular_velocity_jacobian()
+    T[6:9, 0:3] = -skew(x.R @ offset)
+    return State(x.R, vector, x.layout, x.gyro, origin), T @ P @ T.T

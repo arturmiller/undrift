@@ -9,7 +9,7 @@ from undrift import Start
 def test_readme_code_runs():
     text = (Path(__file__).parent.parent / "README.md").read_text()
     blocks = re.findall(r"```python\n(.*?)```", text, re.S)
-    assert len(blocks) == 2
+    assert len(blocks) >= 2
     names = {"messages": [], "start": Start()}
     for block in blocks:
         exec(block, names)

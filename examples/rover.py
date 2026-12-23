@@ -10,19 +10,17 @@ from plotting import figure
 
 from undrift import GPS, IMU, NoSideSlip, Robot, Wheels, sim
 
-AXLE = (-0.4, 0.0, -0.3)
-
 rover = Robot(
-    IMU("/imu"),
-    GPS("/fix", at=(0.2, 0.0, 0.5)),
-    Wheels("/odom", at=AXLE),
-    NoSideSlip(at=AXLE),
+    IMU("/imu", at=(0.4, 0.0, 0.3)),
+    GPS("/fix", at=(0.6, 0.0, 0.8)),
+    Wheels("/odom", at=(0, 0, 0)),  # base_link is on the rear axle
+    NoSideSlip(at=(0, 0, 0)),
 )
 
 if __name__ == "__main__":
     filter = sys.argv[1] if len(sys.argv) > 1 else "ekf"
     outage = (70, 110)
-    truth = sim.rover_drive(axle=AXLE)
+    truth = sim.rover_drive()
     messages = sim.record(
         rover,
         truth,
