@@ -110,12 +110,16 @@ class State:
 
     @property
     def angular_velocity(self) -> np.ndarray:
-        """Angular velocity in the body frame, with the gyro bias removed."""
+        """Angular velocity in the body frame, estimated or from the gyro without its bias."""
+        if "angular_velocity" in self.layout:
+            return self["angular_velocity"]
         return self.gyro - self["gyro_bias"] if "gyro_bias" in self.layout else self.gyro
 
     def angular_velocity_jacobian(self) -> np.ndarray:
         J = np.zeros((3, self.dim))
-        if "gyro_bias" in self.layout:
+        if "angular_velocity" in self.layout:
+            J[:, self.layout["angular_velocity"]] = np.eye(3)
+        elif "gyro_bias" in self.layout:
             J[:, self.layout["gyro_bias"]] = -np.eye(3)
         return J
 

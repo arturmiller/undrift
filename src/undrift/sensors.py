@@ -38,6 +38,7 @@ class Sensor(Mounted):
 
     dim = 0
     noise = 1.0
+    gives_level = False  # does it tell roll and pitch? Needed if there is no IMU
 
     def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
         super().__init__(topic, at, rpy_deg)
@@ -117,11 +118,32 @@ class _BodyVelocity(Sensor):
 
 
 class Wheels(_BodyVelocity):
-    """Forward speed from wheel encoders."""
+    """Forward speed from wheel encoders, and with ``yaw_rate=True`` the turn rate too.
+
+    The message is the speed in m/s, then the turn rate in rad/s, positive to the left.
+    """
 
     dim = 1
     axes = (0,)
     noise = 0.03
+
+    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None, yaw_rate=False):
+        self.yaw_rate = yaw_rate
+        if yaw_rate:
+            self.dim, self.noise = 2, (0.03, 0.02)
+        super().__init__(topic, at, rpy_deg, noise)
+
+    def expected(self, x):
+        speed = super().expected(x)
+        if not self.yaw_rate:
+            return speed
+        return np.append(speed, self.R_mount[:, 2] @ x.angular_velocity)
+
+    def jacobian(self, x):
+        J = super().jacobian(x)
+        if not self.yaw_rate:
+            return J
+        return np.vstack([J, self.R_mount[:, 2] @ x.angular_velocity_jacobian()])
 
 
 class NoSideSlip(_BodyVelocity):
@@ -138,6 +160,32 @@ class NoSideSlip(_BodyVelocity):
         super().__init__("no_side_slip", at=at, noise=noise)
         self.every = every
         self.value = np.zeros(self.dim)
+
+
+class FlatGround(Sensor):
+    """The ground is roughly level, so roll and pitch are about zero.
+
+    ``noise`` is how much they really vary, in radians. Like :class:`NoSideSlip`
+    this is knowledge and is applied every ``every`` seconds.
+    """
+
+    dim = 2
+    noise = 0.04
+    needs_mount = False
+    gives_level = True
+
+    def __init__(self, noise=None, every=0.5):
+        super().__init__("flat_ground", noise=noise)
+        self.every = every
+        self.value = np.zeros(self.dim)
+
+    def expected(self, x):
+        return x.R[2, :2]  # the forward and left axes point neither up nor down
+
+    def jacobian(self, x):
+        J = np.zeros((2, x.dim))
+        J[:, 0:3] = (x.R.T @ skew((0.0, 0.0, 1.0)))[:2]
+        return J
 
 
 class DVL(_BodyVelocity):
@@ -164,7 +212,7 @@ class Depth(Sensor):
         return J
 
 
-def sensor(dim, noise):
+def sensor(dim, noise, gives_level=False):
     """Turn a function into a sensor type.
 
     The function gets the state and returns what the sensor should measure::
@@ -174,6 +222,8 @@ def sensor(dim, noise):
             return -x.position[2]
 
         robot.add(depth("/my_depth"))
+
+    ``gives_level`` says that it tells roll and pitch, which a robot without an IMU needs.
     """
 
     def wrap(function):
@@ -187,6 +237,7 @@ def sensor(dim, noise):
                 "dim": dim,
                 "noise": noise,
                 "needs_mount": False,
+                "gives_level": gives_level,
                 "expected": expected,
                 "__doc__": function.__doc__,
             },
