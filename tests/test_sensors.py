@@ -6,6 +6,7 @@ from undrift import (
     GPS,
     IMU,
     Depth,
+    FlatGround,
     MissingMountError,
     NoSideSlip,
     Robot,
@@ -18,20 +19,23 @@ from undrift import (
 
 AT, RPY = (0.3, -0.2, 0.5), (10, -20, 35)
 SENSORS = [GPS("/a", at=AT), Wheels("/b", at=AT, rpy_deg=RPY), NoSideSlip(at=AT)]
-SENSORS += [DVL("/c", at=AT, rpy_deg=RPY), Depth("/d", at=AT)]
+SENSORS += [DVL("/c", at=AT, rpy_deg=RPY), Depth("/d", at=AT), FlatGround()]
+SENSORS += [Wheels("/e", at=AT, rpy_deg=RPY, yaw_rate=True)]
 
 
-def busy_state():
-    x = Robot(IMU("/imu", at=(0.1, 0.2, -0.3))).estimator(Start()).x
+def busy_state(*sensors):
+    robot = Robot(*(sensors or [IMU("/imu", at=(0.1, 0.2, -0.3))]))
+    x = robot.estimator(Start()).x
     rng = np.random.default_rng(3)
     x = x.plus(rng.normal(size=x.dim) * 0.5)
     x.gyro = np.array([0.3, -0.5, 0.8])
     return x
 
 
+@pytest.mark.parametrize("without_imu", [False, True])
 @pytest.mark.parametrize("sensor", SENSORS, ids=lambda s: type(s).__name__)
-def test_jacobian_matches_numeric(sensor):
-    x = busy_state()
+def test_jacobian_matches_numeric(sensor, without_imu):
+    x = busy_state(FlatGround()) if without_imu else busy_state()
     np.testing.assert_allclose(sensor.jacobian(x), Sensor.jacobian(sensor, x), atol=1e-7)
 
 

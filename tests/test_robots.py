@@ -77,11 +77,6 @@ def test_auv_uncertainty_is_honest():
     assert 0.6 < np.mean([sim.consistency(t, truth, [40, 120]) for t in tracks]) < 1.6
 
 
-def test_needs_an_imu():
-    with pytest.raises(ValueError, match="at least one IMU"):
-        Robot(GPS("/fix", at=(0, 0, 0))).run([], Start())
-
-
 STILL = np.array([0, 0, 0, 0, 0, 9.81])
 
 

@@ -25,6 +25,22 @@ track = auv.run(messages, start, filter="ekf")  # or "ukf"
 
 **Status: early prototype, tested in simulation only.** There is no ROS 2 wrapper yet.
 
+## Without an IMU
+
+The robot is then assumed to carry on as before between messages. Something else has to say what
+is level, on the ground usually `FlatGround`.
+
+```python
+from undrift import FlatGround
+
+cart = Robot(
+    GPS("/fix", at=(0.6, 0.0, 0.8)),
+    Wheels("/odom", at=(0, 0, 0), yaw_rate=True),
+    NoSideSlip(at=(0, 0, 0)),
+    FlatGround(),
+)
+```
+
 ## Your own sensor
 
 Say what it should measure. The Jacobian is computed for you.
@@ -84,6 +100,19 @@ last row one IMU fails halfway. Mean of 24 simulated dives, EKF.
 
 Reproduce with `uv run examples/several_imus.py 24`.
 
+### Without an IMU
+
+The rover again, with 40 seconds without GPS. Mean of 24 simulated drives, EKF.
+
+| Rover | Error with GPS (RMS) | Error after 40 s without GPS | Consistency |
+|---|---|---|---|
+| IMU | 0.23 m | 0.90 m | 0.80 |
+| No IMU, wheels give the turn rate | 0.31 m | 1.66 m | 0.65 |
+| No IMU, wheels give only the speed | 0.82 m | 65.5 m | 1.96 |
+
+In the last row nothing measures turns once GPS is gone, so the position is lost and so is an honest
+uncertainty. Reproduce with `uv run examples/no_imu.py 24`.
+
 ## How it works
 
 Orientations are not vectors, so the state has its own plus and minus. The filters use only those
@@ -97,9 +126,13 @@ weighted centre would measure, because the lever-arm terms cancel there. So the 
 values. The offset between the IMUs is tracked all along, so when one fails, the bias of the
 others is already known.
 
+Without an IMU the state has 12 values: the turn rate takes the place of the biases.
+
 ## Known limits
 
-- At least one IMU is required.
+- Without an IMU, messages have to arrive in order, and quick manoeuvres need a larger `Coasting`
+  noise. Fast vehicles such as drones need an IMU.
+- The turn rate from the wheels is simulated without the scale error and slip of real wheels.
 - A failing IMU is noticed only when it goes silent. One that sends wrong values is not.
 - After a gap in all IMUs the estimate goes on, but it cannot know what happened in between.
 - The start yaw must be known to roughly 10 degrees. At 30 degrees the EKF gets overconfident.
