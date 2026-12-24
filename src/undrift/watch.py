@@ -7,8 +7,9 @@ tell which, so it is left out at first. If the sensor goes on like that, it is
 - ignored, if its readings do not fit each other, if it keeps repeating the same
   value, or if another sensor would have noticed were it right,
 - followed otherwise, because then the filter was wrong. That happens after
-  ``patience`` seconds. A sensor that jumped from one reading to the next has to
-  insist longer, because filters drift away and sensors jump.
+  ``patience`` seconds, or after ``LONG`` times that if the sensor is the more
+  likely culprit: it jumped from one reading to the next, or it gives another
+  position although the IMU and a sensor of the velocity agree on the way so far.
 
 Without an IMU, that the robot carries on as before is no more than a guess. So three
 readings in a row are enough to overrule it.
@@ -28,7 +29,7 @@ LIMIT = 4.5  # as rare as this many standard deviations of a single value
 MIN_READINGS = 4  # before a sensor may overrule the filter
 SCATTER = 9.0  # how much its readings may differ, relative to what the filter expects
 BACK = 3  # readings in a row have to fit before the dispute is over
-SUDDEN = 6  # times the patience for a sensor that jumped
+LONG = 12  # times the patience, a minute. Reflected GPS signals can last that long
 
 
 @cache
@@ -68,14 +69,52 @@ class Dispute(NamedTuple):
     same_since: float
     sudden: bool
     fitted: float | None  # when it was last believed
+    first: np.ndarray  # the first error
     errors: tuple = ()  # normalized by what the filter expects
     verdict: str = ""  # why it is ignored, already reported
     fits: int = 0  # readings in a row that fit
+    moved: float = -np.inf  # when the filter last gave in
+
+
+class Quality(NamedTuple):
+    """How well a sensor fits to what the filter expects of it."""
+
+    used: int = 0
+    left_out: int = 0
+    squares: float = 0.0  # sum of the squared, normalized errors per value
+    products: float = 0.0  # the same for each error times the one before
+    last: np.ndarray | None = None
+
+    @property
+    def error(self) -> float:
+        """Size of the errors compared with the stated uncertainty. 1 is ideal."""
+        return sqrt(self.squares / self.used) if self.used else float("nan")
+
+    @property
+    def alike(self) -> float:
+        """How much successive errors are alike: 0 for pure noise, 1 for an error that stays."""
+        return self.products / self.squares if self.squares else float("nan")
+
+    def add(self, error, S):
+        e = np.linalg.solve(np.linalg.cholesky(S), error)
+        product = 0.0 if self.last is None else float(e @ self.last)
+        n = len(e)
+        return Quality(
+            self.used + 1,
+            self.left_out,
+            self.squares + float(e @ e) / n,
+            self.products + product / n,
+            e,
+        )
 
 
 def _sensitivity(P, expected):
     """The Jacobian of the sensor. Filters without one have it in their covariances."""
     return np.linalg.solve(P, expected.cross).T
+
+
+def _seen_parts(x, H) -> list[str]:
+    return [n for n, part in x.layout.items() if np.any(np.abs(H[:, part]) > 1e-6)]
 
 
 def _explained(x, P, expected, error):
@@ -85,7 +124,7 @@ def _explained(x, P, expected, error):
     large error would otherwise turn into an absurd tilt or bias.
     """
     H = _sensitivity(P, expected)
-    parts = [n for n, part in x.layout.items() if np.any(np.abs(H[:, part]) > 1e-6)]
+    parts = _seen_parts(x, H)
     if "position" in parts:
         parts = ["position"]
     elif "velocity" in parts:
@@ -113,8 +152,21 @@ class Watch:
     def __init__(self, sensors, patience, report):
         self.sensors, self.patience, self.report = sensors, patience, report
         self.state = {}  # topic -> Fit or Dispute
+        self.quality = {}  # topic -> Quality
+        self.moving = {}  # topic -> whether it measures the velocity
 
     def judge(self, t, sensor, x, P, z, R, expect):
+        """Like :meth:`_judge`, and keeps count of the errors."""
+        judged = self._judge(t, sensor, x, P, z, R, expect)
+        quality = self.quality.get(sensor.topic, Quality())
+        if judged is None:
+            quality = quality._replace(left_out=quality.left_out + 1)
+        else:
+            quality = quality.add(z - judged[1].z, judged[1].spread + R)
+        self.quality = {**self.quality, sensor.topic: quality}
+        return judged
+
+    def _judge(self, t, sensor, x, P, z, R, expect):
         """Returns P, larger if the filter was wrong, and what to expect from the sensor.
 
         Returns None if the reading is to be left out.
@@ -130,16 +182,20 @@ class Watch:
         same = before is not None and not known and np.array_equal(before.z, z)
         same_since = (before.since if isinstance(before, Fit) else before.same_since) if same else t
         if d <= limit(len(z)):
-            fits = self._fits(t, topic, before, Fit(t, z, same_since))
+            moved = before.moved if before is not None else -np.inf
+            fits = self._fits(t, topic, before, Fit(t, z, same_since, moved))
             return (P, expected) if fits else None
         if isinstance(before, Dispute) and t - before.last <= self.patience:
             dispute = before
             if before.verdict == REPEATS and not same:  # no longer stuck, so a new start
                 dispute = before._replace(since=t, errors=())
         else:
-            sudden = isinstance(before, Fit) and before.moved < before.t >= t - self.patience
-            fitted = before.t if isinstance(before, Fit) else None
-            dispute = Dispute(t, t, z, same_since, sudden and d > 4 * limit(len(z)), fitted)
+            sudden = isinstance(before, Fit) and before.t >= t - self.patience
+            sudden = sudden and t - before.moved > LONG * self.patience
+            fitted = before.t if isinstance(before, Fit) else before.fitted if before else None
+            sudden = sudden and d > 4 * limit(len(z))
+            moved = before.moved if before is not None else -np.inf
+            dispute = Dispute(t, t, z, same_since, sudden, fitted, error, moved=moved)
         errors = (*dispute.errors, np.linalg.solve(np.linalg.cholesky(S), error))[-self.KEEP :]
         dispute = dispute._replace(last=t, z=z, same_since=same_since, errors=errors, fits=0)
         if self._manoeuvre(x, P, expected, errors):
@@ -153,7 +209,9 @@ class Watch:
         if other := self._stuck(t, topic, dispute):
             seen = self.state[other]
             self.report(t, f"{other} is ignored, {REPEATS}")
-            self._remember(other, Dispute(t, t, seen.z, seen.since, False, t, verdict=REPEATS))
+            self._remember(
+                other, Dispute(t, t, seen.z, seen.since, False, t, 0 * seen.z, verdict=REPEATS)
+            )
             # It has misled the filter, so nothing is known any more about what it measures.
             wrong = expect(x, P, self.sensors[other])
             misled = _explained(x, P, wrong, np.eye(len(seen.z)))
@@ -165,11 +223,13 @@ class Watch:
         if P_new is not None:
             # After that, others may disagree at once without having jumped.
             self.state = {
-                k: v._replace(sudden=False) if isinstance(v, Dispute) else v._replace(moved=t)
+                k: v._replace(sudden=False, moved=t)
+                if isinstance(v, Dispute)
+                else v._replace(moved=t)
                 for k, v in self.state.items()
             }
             self.report(t, f"{topic} has disagreed for {t - dispute.since:.0f} s, following it now")
-            self._remember(topic, Fit(t, z, same_since))
+            self._remember(topic, Fit(t, z, same_since, moved=t))
             return P_new, expect(x, P_new, sensor)
         if verdict and not dispute.verdict:
             self.report(t, f"{topic} is ignored, {verdict}")
@@ -201,6 +261,34 @@ class Watch:
         return all(
             a @ b > 0.5 * np.linalg.norm(a) * np.linalg.norm(b) for a, b in pairwise(errors[-3:])
         )
+
+    def _way_is_known(self, t, sensor, x, P, error, expected, dispute) -> bool:
+        """Whether the filter can judge a position by the way it has come."""
+        sees = _seen_parts(x, _sensitivity(P, expected))
+        before = self.state.get(sensor.topic)
+        if "position" not in sees or "angular_velocity" in x.layout or dispute.fitted is None:
+            return False
+        if isinstance(before, Dispute) and dispute.fitted - before.moved < LONG * self.patience:
+            return False  # the filter has given in lately, so it may be wrong itself
+        # An error that grows slowly may come from a wrong wheel radius or heading.
+        growth = np.linalg.norm(error - dispute.first) / (t - dispute.since)
+        soon = dispute.since - dispute.fitted <= self.patience
+        if soon and growth < 0.3 * np.linalg.norm(x["velocity"]):
+            return False
+        return any(
+            isinstance(seen, Fit)
+            and t - seen.t <= self.patience
+            and self._measures_velocity(topic, x)
+            for topic, seen in self.state.items()
+        )
+
+    def _measures_velocity(self, topic, x) -> bool:
+        if topic not in self.moving:
+            H = self.sensors[topic].numeric_jacobian(x)
+            self.moving[topic] = "velocity" in _seen_parts(x, H) and "position" not in _seen_parts(
+                x, H
+            )
+        return self.moving[topic]
 
     def _stuck(self, t, topic, dispute) -> str | None:
         """Another sensor that has repeated one value while the filter drifted away."""
@@ -239,8 +327,11 @@ class Watch:
             change = other.expected(moved) - other.expected(x)
             if distance(change, other.R) > limit(len(change)):
                 return f"{topic} contradicts it", None
-        if dispute.sudden and t - dispute.since < SUDDEN * self.patience:
-            return "it jumped", None
+        if t - dispute.since < LONG * self.patience:
+            if dispute.sudden:
+                return "it jumped", None
+            if self._way_is_known(t, sensor, x, P, error, expected, dispute):
+                return "it does not fit to the way since the last good reading", None
         return "", self._unsure(t, x, P, shift, dispute)
 
     def _unsure(self, t, x, P, shift, dispute, heading=True):
@@ -259,3 +350,31 @@ class Watch:
             # In any direction, but not for turns: a wrong heading says nothing about tilt.
             P[part, part] += np.outer(s, s) if name == "rotation" else s @ s * np.eye(len(s))
         return P
+
+
+def diagnosis(quality) -> str:
+    """What the errors say about the assumptions, as a table with hints."""
+    lines = [f"{'Topic':24}{'Used':>8}{'Left out':>10}{'Error':>8}{'Alike':>8}"]
+    hints, large, lasting = [], [], []
+    for topic, q in quality.items():
+        lines.append(f"{topic:24}{q.used:8}{q.left_out:10}{q.error:8.2f}{q.alike:8.2f}")
+        if q.error > 1.5:
+            large.append(topic)
+        if q.alike > 0.5 and q.error > 0.5:
+            lasting.append(topic)
+        if q.left_out > 0.05 * (q.used + q.left_out):
+            hints.append(f"{topic}: many readings are left out. Is the noise larger than stated?")
+    if lasting:
+        hints.append(
+            f"{', '.join(lasting)}: the errors last longer than one reading, so they do not "
+            "average out. Let the filter learn them (offset, scale), or raise the noise."
+        )
+    if large:
+        hints.append(f"{', '.join(large)}: errors larger than stated. Raise the noise.")
+    if len({*large, *lasting}) > 1:
+        hints.append("Several sensors at once: the noise of the IMU may be too small.")
+    lines += [
+        "",
+        "Error: 1 is as stated, larger is worse. Alike: 0 is pure noise, 1 is constant.",
+    ]
+    return "\n".join([*lines, *hints])

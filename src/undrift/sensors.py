@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 
 from . import symbolic
@@ -10,6 +12,23 @@ from .state import rotation_from_rpy
 
 class MissingMountError(ValueError):
     """A sensor was used without saying where it is mounted."""
+
+
+class Learned(NamedTuple):
+    """An error of a sensor that the filter estimates along the way.
+
+    ``std`` is its size at the start, ``walk`` its random walk per square root of
+    second. ``lasts`` is for errors that come and go, in seconds.
+    """
+
+    std: float | tuple
+    walk: float | tuple = 0.0
+    lasts: float = np.inf
+
+
+def fading(std, lasts) -> Learned:
+    """An error that always is about as large as ``std`` but changes within ``lasts`` seconds."""
+    return Learned(std, tuple(np.atleast_1d(std) * np.sqrt(2 / lasts)), lasts)
 
 
 class Mounted:
@@ -54,7 +73,7 @@ class Sensor(Mounted):
     dim = 0
     noise = 1.0
     gives_level = False  # does it tell roll and pitch? Needed if there is no IMU
-    learns: dict = {}  # name: (standard deviation, walk)
+    learns: dict = {}  # name: Learned, or a tuple of the same values
 
     def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
         super().__init__(topic, at, rpy_deg)
@@ -143,9 +162,12 @@ class GPS(Sensor):
     dim = 3
     noise = (0.5, 0.5, 1.0)
 
-    def __init__(self, topic, at=None, noise=None, frame=None):
+    def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
         super().__init__(topic, at, noise=noise)
         self.frame = frame
+        if np.any(offset):
+            size = (offset, offset, 2 * offset) if np.ndim(offset) == 0 else tuple(offset)
+            self.learns = {"offset": fading(size, offset_lasts)}
 
     def read(self, value, covariance=None):
         if self.frame is None or not np.all(np.isfinite(value)):
@@ -156,7 +178,8 @@ class GPS(Sensor):
         return z if self.frame is None else np.array(self.frame.to_latlon(z))
 
     def expected(self, x):
-        return x.position_at(self.at)
+        position = x.position_at(self.at)
+        return position + self.own(x, "offset") if self.learns else position
 
 
 class _BodyVelocity(Sensor):
@@ -164,25 +187,36 @@ class _BodyVelocity(Sensor):
 
     axes = (0, 1, 2)
 
+    def learn_scale(self, scale):
+        """``scale`` is how wrong the scale may be, 0.05 for 5 percent."""
+        if scale:
+            self.learns = {"scale": Learned(scale, scale / 1000)}
+
     def expected(self, x):
-        return (self.R_mount.T @ x.velocity_at(self.at))[list(self.axes)]
+        velocity = (self.R_mount.T @ x.velocity_at(self.at))[list(self.axes)]
+        return velocity * (1 + self.own(x, "scale")) if self.learns else velocity
 
 
 class Wheels(_BodyVelocity):
     """Forward speed from wheel encoders, and with ``yaw_rate=True`` the turn rate too.
 
     The message is the speed in m/s, then the turn rate in rad/s, positive to the left.
+    With ``scale`` the filter learns a wrong scale of the speed, for example from
+    a wrong wheel radius. 0.05 means that it may be off by 5 percent.
     """
 
     dim = 1
     axes = (0,)
     noise = 0.03
 
-    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None, yaw_rate=False):
+    def __init__(
+        self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None, yaw_rate=False, scale=0.0
+    ):
         self.yaw_rate = yaw_rate
         if yaw_rate:
             self.dim, self.noise = 2, (0.03, 0.02)
         super().__init__(topic, at, rpy_deg, noise)
+        self.learn_scale(scale)
 
     def expected(self, x):
         speed = super().expected(x)
@@ -229,11 +263,19 @@ class FlatGround(Sensor):
 
 
 class DVL(_BodyVelocity):
-    """Velocity over the sea floor in the sensor frame, from a Doppler velocity log."""
+    """Velocity over the sea floor in the sensor frame, from a Doppler velocity log.
+
+    With ``scale`` the filter learns a wrong scale, for example from a wrong speed
+    of sound. 0.02 means that it may be off by 2 percent.
+    """
 
     dim = 3
     axes = (0, 1, 2)
     noise = 0.02
+
+    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None, scale=0.0):
+        super().__init__(topic, at, rpy_deg, noise)
+        self.learn_scale(scale)
 
 
 class Depth(Sensor):

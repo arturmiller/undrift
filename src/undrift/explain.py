@@ -541,7 +541,9 @@ def explain(robot, start=None) -> Explanation:
     with_imu = bool(robot.imus)
     base = Estimator.LAYOUT if with_imu else CoastingEstimator.LAYOUT
     imu = VirtualIMU([_placed(i)[0] for i in robot.imus.values()]).setup if with_imu else None
-    layout, learned, walks = add_learned(base, max(s.stop for s in base.values()), robot)
+    layout, learned, walks, robot.fades = add_learned(
+        base, max(s.stop for s in base.values()), robot
+    )
     _state(out, robot, layout, start, imu, learned)
     (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu, walks)
     for s in robot.sensors.values():
@@ -633,13 +635,18 @@ def _matrix(out, layout, A):
     )  # fmt: skip
 
 
-def _noise(out, rows, walks, layout):
+def _noise(out, rows, walks, layout, fades):
     for name, part in layout.items():
         walk = walks[part.start] if part.start < len(walks) else 0.0
         if " " in name:
             rows.append([f"${symbol(name, size=part.stop - part.start)}$", f"${number(walk)}$"])
     out.text(r"Noise $\mathbf{Q}$, as standard deviation after one second:")
     out.table(["Part", r"$\sigma$"], rows)
+    for name, part in layout.items():
+        if fades[part.start]:
+            tex = symbol(name, size=part.stop - part.start)
+            out.text(f"${tex}$ fades: without corrections a third is left "
+                     f"after ${number(1 / fades[part.start])}$ s.")  # fmt: skip
 
 
 def _imu_motion(out, robot, layout, imu, walks):
@@ -663,7 +670,7 @@ def _imu_motion(out, robot, layout, imu, walks):
     values = [("rotation", imu.noise[0]), ("velocity", imu.noise[1]),
               ("gyro_bias", imu.bias_walk[0]), ("accel_bias", imu.bias_walk[1])]  # fmt: skip
     rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
-    _noise(out, rows, np.concatenate(walks), layout)
+    _noise(out, rows, walks, layout, robot.fades)
 
 
 def _coasting_motion(out, robot, layout, imu, walks):
@@ -683,7 +690,7 @@ def _coasting_motion(out, robot, layout, imu, walks):
     c = robot.coasting
     values = [("velocity", c.accel_noise), ("angular_velocity", c.turn_noise)]
     rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
-    _noise(out, rows, np.concatenate(walks), layout)
+    _noise(out, rows, walks, layout, robot.fades)
 
 
 def _angles(R) -> str:
