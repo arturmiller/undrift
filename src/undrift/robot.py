@@ -10,6 +10,7 @@ import numpy as np
 from .estimator import CoastingEstimator, Estimate, Estimator
 from .explain import Explanation, explain
 from .sensors import IMU, MissingMountError, Sensor
+from .tune import Tuning, tune
 from .watch import diagnosis
 
 
@@ -120,6 +121,14 @@ class Robot:
         ``save`` it as Markdown, LaTeX or HTML.
         """
         return explain(self, start)
+
+    def tune(self, messages, start: Start, filter="ekf", **options) -> Tuning:
+        """Find the noise of the sensors from a recording, without a true position.
+
+        ``print`` the result to see the settings, or go on with its ``robot``.
+        This takes some minutes, see :mod:`undrift.tune`.
+        """
+        return tune(self, messages, start, filter, **options)
 
     def run(self, messages, start: Start, filter="ekf") -> Track:
         """Process recorded messages and return the estimated track."""
