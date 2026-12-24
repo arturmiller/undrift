@@ -1,0 +1,334 @@
+"""What is shown has to be what is computed.
+
+The formulas are read back from the text that ``explain`` writes, by the small
+calculator below, and compared with the code of the filter.
+"""
+
+import re
+
+import numpy as np
+import pytest
+
+from undrift import (
+    DVL,
+    GPS,
+    IMU,
+    Compass,
+    Depth,
+    FlatGround,
+    Magnetometer,
+    NoSideSlip,
+    Pressure,
+    Robot,
+    Start,
+    Wheels,
+    sensor,
+)
+from undrift.estimator import CoastingEstimator, Estimator, add_learned
+from undrift.motion import GRAVITY, CoastingMotion, StrapdownMotion
+from undrift.state import State, skew, so3_exp
+
+BEACON = np.array([20.0, 40.0, -15.0])
+SCALE = np.array([1.0, 2.0, 3.0])
+
+
+@sensor(dim=1, noise=0.2, learns={"offset": (1.0, 0.0)})
+def beacon_range(x, offset):
+    """Distance to a buoy at a known position."""
+    return np.linalg.norm(x.position_at((0, 0, 0.3)) - BEACON) + offset[0]
+
+
+@sensor(dim=2, noise=(0.1, 0.2))
+def odd(x):
+    """Everything that needs brackets: a - (b - c), (a + b) / c, -(a + b), a product squared."""
+    p, v = x["position"], x["velocity"]
+    a = p[0] - (v[1] - p[2]) - (v[0] + p[1]) / (2.0 + p[2] ** 2)
+    b = -(p[0] + v[0]) * (v[2] - 3.0) + (SCALE @ (x.rotation.T @ v)) ** 2 / 7.0
+    return np.stack([a, b])
+
+
+@sensor(dim=3, noise=0.1, learns={"scale_error": ((0.1, 0.1, 0.1), 0.0)})
+def value_by_value(x, scale_error):
+    """Products and squares of each value, a turned vector and its length."""
+    v = (1 + scale_error) * (x.rotation.T @ x["velocity"]) / SCALE
+    far = np.linalg.norm(x["position"] - BEACON) + np.linalg.norm(x["velocity"] + BEACON)
+    return v + 0.1 * x["position"] ** 2 - far * x.rotation[2] + scale_error[1]
+
+
+@sensor(dim=1, noise=0.1)
+def branching(x):
+    """Not a formula."""
+    return x["position"][2:] if x["position"][2] > 0 else x["velocity"][2:]  # $5
+
+
+class Calculator:
+    """Reads the plain text formulas. Next to each other means multiplied."""
+
+    def __init__(self, names):
+        self.names = dict(names)
+
+    def __call__(self, text):
+        names = "|".join(map(re.escape, sorted(self.names, key=len, reverse=True)))
+        pattern = rf"\s*(∂ψ/∂θ|(?:{names})(?![A-Za-z0-9])|\d+\.?\d*(?:e-?\d+)?|sqrt|sin|cos|diag|.)"
+        self.tokens = [*re.findall(pattern, text.strip()), "end"]
+        value = self.sum()
+        assert self.tokens == ["end"], f"cannot read {text}: left {self.tokens}"
+        return value
+
+    def take(self, *wanted):
+        if not wanted or self.tokens[0] in wanted:
+            return self.tokens.pop(0)
+        return None
+
+    def sum(self):
+        value = -self.product() if self.take("-") else self.product()
+        while sign := self.take("+", "-"):
+            other = self.product()
+            value = value + other if sign == "+" else value - other
+        return value
+
+    def product(self):
+        value = self.factor()
+        while self.tokens[0] not in ("+", "-", ")", "]", ";", ",", "end", "]×"):
+            if self.tokens[0] == "‖" and self.inside_norm:
+                break
+            if self.take("/"):
+                value = value / self.factor()
+                continue
+            if sign := self.take("⊙", "⊘"):
+                value = value * self.factor() if sign == "⊙" else value / self.factor()
+                continue
+            value = self.multiplied(value, self.factor())
+        return value
+
+    @staticmethod
+    def multiplied(a, b):
+        if np.ndim(a) == 0 or np.ndim(b) == 0:
+            return a * b
+        if np.ndim(a) == 1 and np.shape(b)[0] == 1:  # column times row
+            return a[:, None] @ b
+        product = a @ b
+        return product if np.size(product) > 1 else float(np.squeeze(product))
+
+    inside_norm = False
+
+    def factor(self):
+        value = self.atom()
+        while mark := self.take("ᵀ", "²", "^", "×", "_"):
+            if mark == "ᵀ":
+                value = value[None, :] if np.ndim(value) == 1 else value.T
+            elif mark == "²":
+                value = value**2
+            elif mark == "^":
+                self.take("∘")
+                sign = -1 if self.take("-") else 1
+                value = value ** (sign * float(self.take()))
+            elif mark == "×":
+                value = skew(value)
+            else:
+                picked = []
+                while letter := self.take("x", "y", "z"):
+                    picked.append("xyz".index(letter))
+                one = np.ndim(value) == 1 and len(picked) == 1
+                value = value[picked[0] if one else picked]
+        return value
+
+    def atom(self):
+        token = self.take()
+        if token in self.names:
+            return self.names[token]
+        if token == "(":
+            outside, self.inside_norm = self.inside_norm, False
+            value = self.sum()
+            self.inside_norm = outside
+            assert self.take(")")
+            return value
+        if token == "‖":
+            self.inside_norm = True
+            value = np.linalg.norm(self.sum())
+            self.inside_norm = False
+            assert self.take("‖")
+            return value
+        if token in ("sin", "cos", "sqrt", "diag"):
+            return getattr(np, token)(self.atom())
+        if token == "[":
+            outside, self.inside_norm = self.inside_norm, False
+            parts = [self.sum()]
+            while self.take(";"):
+                parts.append(self.sum())
+            self.inside_norm = outside
+            assert self.take("]")
+            if len(parts) == 1:
+                return parts[0]
+            width = max(np.shape(p)[-1] if np.ndim(p) == 2 else 1 for p in parts)
+            rows = [p if np.ndim(p) == 2 else np.full((1, width), p) for p in parts]
+            return np.vstack(rows) if width > 1 else np.array(parts, dtype=float)
+        return float(token)
+
+
+def sections(robot, start=None):
+    """The lines of the formulas, as {heading: {left side: right side}}."""
+    found, lines = {}, str(robot.explain(start)).splitlines()
+    for line, below in zip(lines, [*lines[1:], ""], strict=True):
+        if below and set(below) == {"-"}:
+            now = found.setdefault(line, {})
+        elif " = " in line and line.startswith("    "):
+            left, right = line.strip().split(" = ", 1)
+            now[left] = right
+    return found
+
+
+def some_state(robot, rng):
+    base = Estimator.LAYOUT if robot.imus else CoastingEstimator.LAYOUT
+    layout = add_learned(base, max(s.stop for s in base.values()), robot)[0]
+    size = max(s.stop for s in layout.values()) - 3
+    x = State(so3_exp(rng.normal(size=3)), rng.normal(size=size), layout, rng.normal(size=3))
+    if not robot.imus:
+        x.gyro = x["angular_velocity"]
+    return x
+
+
+def symbols(x):
+    c, s = np.cos(x.yaw), np.sin(x.yaw)
+    h = np.hypot(x.rotation[0, 0], x.rotation[1, 0])
+    e_x = x.rotation[:, 0]
+    names = {"C": x.rotation, "v": x["velocity"], "p": x["position"], "I": np.eye(3), "ψ": x.yaw,
+             "ω_m": x.gyro, "e_x": np.eye(3)[0], "e_y": np.eye(3)[1], "e_z": np.eye(3)[2],
+             "BEACON": BEACON, "SCALE": SCALE, "g": GRAVITY,
+             "∂ψ/∂θ": np.array([-c, -s, 0]) * e_x[2] / h + np.eye(3)[2:]}  # fmt: skip
+    for part, symbol in (("gyro_bias", "b_ω"), ("accel_bias", "b_a"), ("angular_velocity", "ω")):
+        if part in x.layout:
+            names[symbol] = x[part]
+    for name in x.layout:
+        topic, _, what = name.rpartition(" ")
+        if topic:
+            short = topic.split("/")[-1]
+            value = x[name] if len(x[name]) > 1 else x[name][0]
+            names[f"b_{short}" if what == "bias" else f"{what}_{short}"] = value
+    return names
+
+
+MOUNT = {"at": (0.4, -0.2, 0.3), "rpy_deg": (10, 20, 30)}
+SENSORS = [
+    lambda: GPS("/gps", at=(0.4, -0.2, 0.3)),
+    lambda: DVL("/dvl", **MOUNT),
+    lambda: Wheels("/wheels", at=(0.4, 0.1, 0.0), yaw_rate=True),
+    lambda: NoSideSlip(at=(0.4, 0.1, 0.0)),
+    lambda: FlatGround(),
+    lambda: Depth("/depth", at=(0.4, -0.2, 0.3)),
+    lambda: Pressure("/pressure", at=(0, 0, 0)),
+    lambda: Magnetometer("/mag", field=(0.0, 2e-5, -4e-5), **MOUNT),
+    lambda: Compass("/compass"),
+    lambda: beacon_range("/range"),
+    lambda: odd("/odd"),
+    lambda: value_by_value("/far/away"),
+]
+
+
+@pytest.mark.parametrize("with_imu", [True, False])
+@pytest.mark.parametrize("make", SENSORS)
+def test_the_shown_measurement_equations_are_those_of_the_code(make, with_imu):
+    s = make()
+    robot = Robot(IMU("/imu", at=(0, 0, 0)), s) if with_imu else Robot(s)
+    shown = next(v for v in sections(robot).values() if "h(x)" in v)
+    for seed in range(3):
+        x = some_state(robot, np.random.default_rng(seed))
+        calculate = Calculator(symbols(x))
+        if hasattr(s, "at"):
+            calculate.names["r"] = np.asarray(s.at, dtype=float)
+        if hasattr(s, "R_mount"):
+            calculate.names["M"] = s.R_mount
+        if hasattr(s, "field"):
+            calculate.names["m"] = s.field
+        for left in [n for n in shown if n[0] == "d"]:
+            calculate.names[left] = calculate(shown[left])
+        np.testing.assert_allclose(calculate(shown["h(x)"]), np.squeeze(s.expected(x)), atol=2e-3)
+        H, seen = s.numeric_jacobian(x), np.zeros(x.dim, dtype=bool)
+        plain = {"C": "rotation", "v": "velocity", "p": "position", "b_ω": "gyro_bias",
+                 "b_a": "accel_bias", "ω": "angular_velocity"}  # fmt: skip
+        for left in [n for n in shown if n.startswith("H[")]:
+            name = plain.get(left[2:-1]) or next(n for n in x.layout if " " in n)
+            part = x.layout[name]
+            block = np.asarray(calculate(shown[left]))
+            wanted = H[:, part]
+            block = block.reshape(wanted.shape) if block.size == wanted.size else block
+            np.testing.assert_allclose(np.broadcast_to(block, wanted.shape), wanted, atol=2e-3)
+            seen[part] = True
+        np.testing.assert_allclose(H[:, ~seen], 0, atol=1e-6)  # nothing is left out
+        noise = calculate(shown["R"].replace("diag(", "[").replace(")", "]").replace(",", ";"))
+        noise = np.diag(noise) if np.ndim(noise) == 1 else np.eye(s.dim) * noise[0, 0] if (
+            np.ndim(noise)) else np.eye(1) * noise  # fmt: skip
+        np.testing.assert_allclose(noise, s.R, rtol=2e-3)
+
+
+@pytest.mark.parametrize("with_imu", [True, False])
+def test_the_shown_equations_of_motion_are_those_of_the_code(with_imu):
+    robot = (
+        Robot(IMU("/imu", at=(0, 0, 0)), GPS("/gps", at=(0, 0, 1)))
+        if with_imu
+        else Robot(GPS("/gps", at=(0, 0, 1)))
+    )
+    shown = next(v for k, v in sections(robot).items() if k.startswith("Motion"))
+    x, dt = some_state(robot, np.random.default_rng(1)), 1e-6
+    accel = np.array([0.3, -0.4, 9.0])
+    motion = StrapdownMotion(np.r_[x.gyro, accel], dt) if with_imu else CoastingMotion(dt)
+    calculate, after = Calculator({**symbols(x), "a_m": accel}), motion(x)
+    names = {"C": "rotation", "v": "velocity", "p": "position", "b_ω": "gyro_bias",
+             "b_a": "accel_bias", "ω": "angular_velocity"}  # fmt: skip
+    for left, right in shown.items():
+        if left.startswith("d"):
+            before, now = ((s.rotation if left == "dC/dt" else s[names[left[1:-3]]])
+                           for s in (x, after))  # fmt: skip
+            np.testing.assert_allclose((now - before) / dt, calculate(right), atol=1e-4)
+    A = np.zeros((x.dim, x.dim))
+    for left in [n for n in shown if n.startswith("A[")]:
+        row, column = (x.layout[names[n]] for n in left[2:-1].split(", "))
+        A[row, column] = calculate(shown[left])
+    np.testing.assert_allclose((motion.jacobian(x) - np.eye(x.dim)) / dt, A, atol=1e-4)
+
+
+def full_robot():
+    return Robot(IMU("/imu", at=(0, 0, 0)), DVL("/dvl", at=(1, 0, 0)), Compass("/left/compass"),
+                 Compass("/right/compass"), beacon_range("/range"), branching("/some_topic"),
+                 odd("/odd"), value_by_value("/far/away"), GPS("/gps", at="tf"))  # fmt: skip
+
+
+def test_sensors_with_the_same_ending_are_told_apart():
+    text = str(full_robot().explain())
+    assert "b_left_compass" in text and "b_right_compass" in text
+    assert "bias of /left/compass" in text
+
+
+def test_what_cannot_be_a_formula_says_so_and_a_missing_mount_too():
+    text = str(full_robot().explain())
+    assert "The formula cannot be shown" in text and "numeric derivative" in text
+    assert "from TF" in text
+
+
+def test_it_changes_nothing_on_the_robot():
+    robot = full_robot()
+    before = {t: dict(vars(s)) for t, s in robot.sensors.items()}
+    robot.explain(Start())
+    assert before == {t: dict(vars(s)) for t, s in robot.sensors.items()}
+
+
+def test_it_writes_every_format(tmp_path):
+    e = full_robot().explain(Start())
+    assert e._repr_markdown_() == e.markdown()
+    for ending in ("md", "tex", "html", "txt"):
+        e.save(tmp_path / f"robot.{ending}")
+        assert "compass" in (tmp_path / f"robot.{ending}").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="Known are"):
+        e.save(tmp_path / "robot.docx")
+
+
+def test_formulas_are_well_formed():
+    e = full_robot().explain(Start())
+    for text in (e.markdown(), e.latex()):
+        left, right = (len(re.findall(rf"\\{side}(?![a-z])", text)) for side in ("left", "right"))
+        assert left == right
+        assert text.count("{") == text.count("}")
+        assert text.count(r"\begin{") == text.count(r"\end{")
+        assert text.count("$") % 2 == 0
+        assert not re.search(r"\\\\\s*\\\\", text)  # no empty lines in a formula
+    assert e.latex().isascii()

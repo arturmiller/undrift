@@ -1,0 +1,819 @@
+"""The equations of a robot as formulas, for people who think in Kalman filters.
+
+The measurement equations and their derivatives are recorded from the code that
+the filter runs, see :mod:`undrift.symbolic`. Only the equations of motion are
+written by hand here. A test compares them with the code.
+"""
+
+from __future__ import annotations
+
+import copy
+import html
+import re
+from pathlib import Path
+
+import numpy as np
+
+from . import symbolic
+from .estimator import CoastingEstimator, Estimator, add_learned
+from .imu import VirtualIMU
+from .motion import GRAVITY
+from .symbolic import Expr, constant, expand, is_identity, is_zero, mat, neg, value_of
+
+NAMES = {  # LaTeX, plain text
+    "rotation": (r"\mathbf{C}", "C"),
+    "velocity": (r"\mathbf{v}", "v"),
+    "position": (r"\mathbf{p}", "p"),
+    "gyro_bias": (r"\mathbf{b}_\omega", "b_ω"),
+    "accel_bias": (r"\mathbf{b}_a", "b_a"),
+    "angular_velocity": (r"\boldsymbol{\omega}", "ω"),
+    "gyro": (r"\boldsymbol{\omega}_m", "ω_m"),
+    "origin": (r"\mathbf{c}", "c"),
+    "yaw": (r"\psi", "ψ"),
+    "at": (r"\mathbf{r}", "r"),
+    "R_mount": (r"\mathbf{M}", "M"),
+    "field": (r"\mathbf{m}", "m"),
+}
+GRAVITY_NAME = (r"\mathbf{g}", "g")
+MEANING = {
+    "rotation": "rotation from the robot to the world",
+    "velocity": "velocity in the world",
+    "position": "position in the world",
+    "gyro_bias": "bias of the gyro",
+    "accel_bias": "bias of the accelerometer",
+    "angular_velocity": "turn rate of the robot",
+}
+UNITS = {"rotation": "rad", "velocity": "m/s", "position": "m", "gyro_bias": "rad/s",
+         "accel_bias": "m/s²", "angular_velocity": "rad/s"}  # fmt: skip
+
+
+# ---------------------------------------------------------------- formulas
+
+
+def _word(name, plain=False) -> str:
+    name = re.sub(r"[^0-9A-Za-z_]+", "_", str(name)).strip("_")
+    return name if plain else r"\mathrm{" + name.replace("_", r"\_") + "}"
+
+
+def _short_topics(topics) -> dict:
+    """The end of each topic, as long as needed to tell them apart."""
+    parts = {t: t.strip("/").split("/") for t in topics}
+    short = {}
+    for topic, own in parts.items():
+        ends = [n for n in range(1, len(own) + 1)
+                if sum(p[-n:] == own[-n:] for p in parts.values()) == 1]  # fmt: skip
+        short[topic] = "_".join(own[-(ends[0] if ends else len(own)) :])
+    return short
+
+
+def symbol(name, plain=False, size=3) -> str:
+    """The symbol of a part of the state, or of a parameter."""
+    if name in NAMES:
+        return NAMES[name][plain]
+    topic, _, what = name.rpartition(" ")
+    if not topic:
+        return _word(name, plain)
+    where = _word(topic, plain)
+    if what != "bias":
+        return f"{_word(what, plain)}_{where}" if plain else f"{_word(what)}_{{{where}}}"
+    if plain:
+        return f"b_{where}"
+    return (r"\mathbf{b}" if size > 1 else "b") + f"_{{{where}}}"
+
+
+def number(value, plain=False) -> str:
+    text = f"{float(value):.4g}"
+    if "e" not in text:
+        return text
+    digits, exponent = text.split("e")
+    if plain:
+        return text
+    return (f"{digits} \\cdot " if digits != "1" else "") + f"10^{{{int(exponent)}}}"
+
+
+class _Writer:
+    """Writes an expression as LaTeX or as plain text."""
+
+    SUM, PRODUCT, POWER = 1, 2, 3  # how tightly the surroundings bind
+
+    def __init__(self, plain=False, aliases=None):
+        self.plain = plain
+        self.aliases = aliases or {}  # symbols that stand for a whole expression
+
+    def _p(self, text, wanted, binding) -> str:
+        if binding >= wanted:
+            return text
+        return f"({text})" if self.plain else rf"\left({text}\right)"
+
+    def __call__(self, e, wanted=0) -> str:
+        if e.key in self.aliases:
+            return self.aliases[e.key][self.plain]
+        return getattr(self, f"_{e.op}")(e, wanted)
+
+    def _array(self, v) -> str:
+        if v.ndim == 0:
+            return number(v, self.plain)
+        if not np.any(v):
+            return "0" if self.plain else r"\mathbf{0}"
+        if v.ndim == 2 and np.array_equal(v, np.eye(*v.shape)):
+            return "1" if v.size == 1 else "I" if self.plain else r"\mathbf{I}"
+        if v.ndim == 1 and len(v) == 3 and sorted(v) == [0, 0, 1]:
+            axis = "xyz"[int(np.argmax(v))]
+            return f"e_{axis}" if self.plain else rf"\mathbf{{e}}_{axis}"
+        rows = np.atleast_2d(v) if v.ndim == 2 else v[:, None]
+        if self.plain:
+            return "[" + "; ".join(" ".join(number(n, True) for n in r) for r in rows) + "]"
+        body = r" \\ ".join(" & ".join(number(n) for n in r) for r in rows)
+        return rf"\begin{{pmatrix}} {body} \end{{pmatrix}}"
+
+    def _const(self, e, wanted):
+        if isinstance(e.data, tuple):
+            return (
+                GRAVITY_NAME[self.plain]
+                if e.data[0] is GRAVITY_NAME
+                else _word(e.data[0], self.plain)
+            )
+        text = self._array(e.data)
+        return self._p(text, wanted, self.SUM) if text.startswith("-") else text
+
+    def _param(self, e, wanted):
+        return symbol(e.data[0], self.plain)
+
+    def _sym(self, e, wanted):
+        return symbol(e.data[0], self.plain, e.size)
+
+    def _add(self, e, wanted):
+        text = ""
+        for a in e.args:
+            minus, term = self._term(a)
+            sign = (" - " if minus else " + ") if text else ("-" if minus else "")
+            text += sign + term
+        return self._p(text, wanted, self.SUM)
+
+    def _product(self, e, wanted):
+        minus, text = self._term(e)
+        return self._p("-" + text if minus else text, wanted, self.SUM if minus else self.PRODUCT)
+
+    _neg = _mat = _dot = _scale = _product
+
+    def _mul(self, e, wanted):
+        if min(a.size for a in e.args) == 1:
+            return self._product(e, wanted)
+        # Each value on its own
+        a, b = e.args if e.args[0].op != "pow" or e.args[0].data != -1 else e.args[::-1]
+        divided = b.op == "pow" and b.data == -1
+        times = (" ⊘ " if self.plain else r" \oslash ") if divided else (
+            " ⊙ " if self.plain else r" \odot ")  # fmt: skip
+        left = self(a, self.PRODUCT if a.op == "mul" and min(c.size for c in a.args) > 1 else 3)
+        text = left + times + self(b.args[0] if divided else b, self.POWER)
+        return self._p(text, wanted, self.PRODUCT)
+
+    def _term(self, e) -> tuple[bool, str]:
+        """One term of a sum: is it negative, and the rest."""
+        factor, scalars, chain, below = self._factors(e)
+        rest = scalars + chain
+        size = f"{abs(factor):.4g}"
+        alone = size == "1" and len(rest) == 1
+        texts = [] if size == "1" and rest else [number(abs(factor), self.plain)]
+        tight = self.POWER
+        if len(rest) == 1:
+            tight = self.PRODUCT if not below else 0 if alone and not self.plain else self.POWER
+        texts += [self(a, tight) for a in rest]
+        between = " " if self.plain else r" \, "
+        text = between.join(texts)
+        if below:
+            bottom = [self(a, self.POWER if self.plain or len(below) > 1 else 0) for a in below]
+            text = self._fraction(text, between.join(bottom), len(below) > 1)
+        return factor < 0, text
+
+    def _fraction(self, top, bottom, several):
+        if not self.plain:
+            return rf"\frac{{{top}}}{{{bottom}}}"
+        return f"{top} / ({bottom})" if several else f"{top} / {bottom}"
+
+    def _factors(self, e):
+        """A product as number, scalars, matrices in their order, and divisors."""
+        if e.key in self.aliases:
+            return (1.0, [e], [], []) if e.size == 1 else (1.0, [], [e], [])
+        if e.op == "const" and not isinstance(e.data, tuple) and e.size == 1:
+            return float(np.ravel(e.data)[0]), [], [], []
+        if e.op == "neg":
+            factor, *rest = self._factors(e.args[0])
+            return -factor, *rest
+        if e.op == "pow" and e.size == 1 and e.data < 0:
+            base = e.args[0]
+            return 1.0, [], [], [base if e.data == -1 else Expr("pow", (base,), -e.data, e.shape)]
+        if e.op in ("mat", "dot", "scale") or e.op == "mul" and min(a.size for a in e.args) == 1:
+            a, b = e.args
+            if e.op == "dot":
+                a = Expr("row", (a,), shape=(1, a.size))
+            if e.op == "scale" and a.size > 1 and b.shape[0] > 1:
+                a = Expr("diag", (a,), shape=(a.size, a.size))
+            factor, scalars, chain, below = 1.0, [], [], []
+            for part in (a, b):
+                f, s, c, d = self._factors(part)
+                if c and part.size == 1 and e.op in ("mul", "scale"):  # a scalar made of vectors
+                    s, c = [*s, Expr("chain", tuple(c), shape=(1,))], []
+                factor, scalars, chain, below = factor * f, scalars + s, chain + c, below + d
+            others = [c for c in chain if not is_identity(c)]
+            return factor, scalars, others or chain[:1], below
+        return (1.0, [e], [], []) if e.size == 1 else (1.0, [], [e], [])
+
+    def _chain(self, e, wanted):
+        text = (" " if self.plain else r" \, ").join(self(a, self.POWER) for a in e.args)
+        return self._p(text, wanted, self.PRODUCT if len(e.args) > 1 else self.POWER)
+
+    def _diag(self, e, wanted):
+        inner = self(e.args[0])
+        return f"diag({inner})" if self.plain else rf"\operatorname{{diag}}\left({inner}\right)"
+
+    def _pow(self, e, wanted):
+        if e.size > 1:  # each value on its own
+            base, n = self(e.args[0], self.POWER), number(e.data, self.plain)
+            return f"{base}^∘{n}" if self.plain else rf"{base}^{{\circ {n}}}"
+        if e.data < 0:
+            return self._product(e, wanted)
+        if e.data == 0.5:
+            inner = self(e.args[0])
+            return f"sqrt({inner})" if self.plain else rf"\sqrt{{{inner}}}"
+        base, exponent = self(e.args[0], self.POWER), number(e.data, self.plain)
+        return f"{base}^{exponent}" if self.plain else f"{{{base}}}^{{{exponent}}}"
+
+    def _T(self, e, wanted):
+        return self(e.args[0], self.POWER) + ("ᵀ" if self.plain else r"^\top")
+
+    _row = _T
+
+    def _skew(self, e, wanted):
+        inner = self(e.args[0])
+        return f"[{inner}]×" if self.plain else rf"\left[{inner}\right]_\times"
+
+    def _norm(self, e, wanted):
+        inner = self(e.args[0])
+        return f"‖{inner}‖" if self.plain else rf"\left\lVert {inner} \right\rVert"
+
+    def _unit(self, e, wanted):
+        a = e.args[0]
+        top, bottom = self(a, self.POWER), self._norm(e, 0)
+        return f"{top}ᵀ/{bottom}" if self.plain else rf"\frac{{{top}^\top}}{{{bottom}}}"
+
+    def _call(self, e, wanted):
+        name = {"arctan2": "atan2"}.get(e.data, e.data)
+        inner = ", ".join(self(a) for a in e.args)
+        known = name in ("sin", "cos", "tan", "arcsin", "arccos", "arctan", "exp", "log")
+        head = name if self.plain else "\\" + name if known else rf"\operatorname{{{name}}}"
+        return f"{head}({inner})" if self.plain else rf"{head}\left({inner}\right)"
+
+    def _picked(self, e, picked):
+        source = e.args[0]
+        if source.shape[0] == 1:
+            return self(source, self.POWER)
+        letters = "xyz" if source.shape[0] == 3 else "123456789"
+        low = "".join(letters[i] for i in picked)
+        inner = self(source, self.POWER)
+        if source.op in ("T", "skew", "mat"):
+            inner = f"({inner})" if self.plain else rf"\left({inner}\right)"
+        if self.plain:
+            return f"{inner}_{low}"
+        # LaTeX allows one index only, so the two are joined.
+        match = re.fullmatch(r"(.*?[^\\])_(\{.+\}|\\?[A-Za-z]+)", inner)
+        if match and (source.op in ("sym", "param") or source.key in self.aliases):
+            index = match[2][1:-1] if match[2][0] == "{" else match[2]
+            return f"{match[1]}_{{{index},{low}}}"
+        return f"{inner}_{{{low}}}"
+
+    def _index(self, e, wanted):
+        return self._picked(e, (e.data,) if isinstance(e.data, int) else e.data)
+
+    def _rows(self, e, wanted):
+        v = value_of(e.args[0])
+        if v is not None and len(e.data) == 1:  # one row of numbers
+            return self(Expr("row", (constant(v[e.data[0]]),)), wanted)
+        return self._picked(e, e.data)
+
+    def _stack(self, e, wanted):
+        parts = [self(a) for a in e.args]
+        if self.plain:
+            return "[" + "; ".join(parts) + "]"
+        return r"\begin{pmatrix} " + r" \\ ".join(parts) + r" \end{pmatrix}"
+
+    _blocks = _stack
+
+    def _yaw_row(self, e, wanted):
+        return "∂ψ/∂θ" if self.plain else r"\frac{\partial \psi}{\partial \boldsymbol{\theta}}"
+
+
+LATEX, PLAIN = _Writer(), _Writer(plain=True)
+
+
+# ---------------------------------------------------------------- documents
+
+
+class Explanation:
+    """Headings, text, formulas and tables. A notebook shows it by itself."""
+
+    def __init__(self, title):
+        self.title = title
+        self.blocks = []
+
+    def heading(self, text):
+        self.blocks.append(("heading", text))
+
+    def text(self, text):
+        """Inline formulas go between dollar signs."""
+        self.blocks.append(("text", text))
+
+    def math(self, lines):
+        """Pairs of LaTeX and plain text. In LaTeX an & marks where the lines align."""
+        self.blocks.append(("math", lines))
+
+    def table(self, header, rows):
+        self.blocks.append(("table", header, rows))
+
+    def markdown(self) -> str:
+        out = [f"# {self.title}"]
+        for kind, *b in self.blocks:
+            if kind == "heading":
+                out.append(f"## {b[0]}")
+            elif kind == "text":
+                out.append(b[0])
+            elif kind == "math":
+                out.append(f"$$\n{_aligned(b[0])}\n$$")
+            else:
+                rows = ["| " + " | ".join(r) + " |" for r in [b[0], ["---"] * len(b[0]), *b[1]]]
+                out.append("\n".join(rows))
+        return "\n\n".join(out) + "\n"
+
+    def latex(self) -> str:
+        """A part of a document. It needs the packages amsmath and booktabs."""
+        out = [rf"\section*{{{_tex(self.title)}}}"]
+        for kind, *b in self.blocks:
+            if kind == "heading":
+                out.append(rf"\subsection*{{{_tex(b[0])}}}")
+            elif kind == "text":
+                out.append(_tex(b[0]))
+            elif kind == "math":
+                out.append(f"\\[\n{_aligned(b[0])}\n\\]")
+            else:
+                head, *rows = [" & ".join(map(_tex, r)) + r" \\" for r in [b[0], *b[1]]]
+                body = "\n".join(rows)
+                out.append(
+                    rf"\medskip\noindent\begin{{tabular}}{{{'l' * len(b[0])}}}" + "\n\\toprule\n"
+                    f"{head}\n\\midrule\n{body}\n\\bottomrule\n\\end{{tabular}}\\medskip"
+                )
+        return "\n\n".join(out) + "\n"
+
+    def html(self) -> str:
+        """A page of its own. It loads KaTeX from the web to draw the formulas."""
+        esc = html.escape
+        out = [f"<h1>{esc(self.title)}</h1>"]
+        for kind, *b in self.blocks:
+            if kind == "heading":
+                out.append(f"<h2>{esc(b[0])}</h2>")
+            elif kind == "text":
+                out.append(f"<p>{_code_tags(esc(b[0]))}</p>")
+            elif kind == "math":
+                out.append(f'<div class="math">$${esc(_aligned(b[0]))}$$</div>')
+            else:
+                rows = "".join(
+                    "<tr>" + "".join(f"<td>{_code_tags(esc(c))}</td>" for c in r) + "</tr>"
+                    for r in b[1]
+                )
+                head = "".join(f"<th>{esc(c)}</th>" for c in b[0])
+                out.append(f'<div class="math"><table><tr>{head}</tr>{rows}</table></div>')
+        return _PAGE.replace("TITLE", esc(self.title)).replace("BODY", "\n".join(out))
+
+    def __str__(self) -> str:
+        out = [self.title, "=" * len(self.title)]
+        for kind, *b in self.blocks:
+            if kind == "heading":
+                out += ["", b[0], "-" * len(b[0])]
+            elif kind == "text":
+                out.append(_untex(b[0]))
+            elif kind == "math":
+                out += ["    " + plain for _, plain in b[0]]
+            else:
+                rows = [[_untex(c) for c in r] for r in [b[0], *b[1]]]
+                widths = [max(len(r[i]) for r in rows) for i in range(len(b[0]))]
+                pairs = [zip(r, widths, strict=True) for r in rows]
+                out += ["    " + "  ".join(c.ljust(w) for c, w in p).rstrip() for p in pairs]
+        return "\n".join(out)
+
+    __repr__ = __str__
+
+    def _repr_markdown_(self) -> str:
+        return self.markdown()
+
+    def save(self, path):
+        """Write a file. Its ending decides the format: .md, .tex, .html or .txt."""
+        path = Path(path)
+        formats = {".md": self.markdown, ".tex": self.latex, ".html": self.html,
+                   ".txt": self.__str__}  # fmt: skip
+        if path.suffix not in formats:
+            raise ValueError(f"Unknown ending '{path.suffix}'. Known are {', '.join(formats)}.")
+        path.write_text(formats[path.suffix](), encoding="utf-8")
+
+
+def _aligned(lines) -> str:
+    lines = [line for line in lines if line[0]]  # some are for the terminal only
+    if len(lines) == 1:
+        return lines[0][0].replace("&", "") if "matrix" not in lines[0][0] else lines[0][0]
+    return "\\begin{aligned}\n" + " \\\\\n".join(tex for tex, _ in lines) + "\n\\end{aligned}"
+
+
+def _prose(text) -> str:
+    """Text of the user, in which nothing is a formula."""
+    return str(text).replace("``", "`").replace("$", "")
+
+
+def _tex(text) -> str:
+    """Prose to LaTeX, with the formulas between dollar signs left alone."""
+    parts = text.split("$")
+    for i in range(0, len(parts), 2):
+        part = parts[i].replace("\\", "/").replace("~", "-").replace("^", "**")
+        part = re.sub(r"([%#&_])", r"\\\1", part)
+        part = part.replace("²", "$^2$").replace("°", r"$^\circ$")
+        parts[i] = re.sub(r"`([^`]*)`", r"\\texttt{\1}", part)
+    return "$".join(parts)
+
+
+def _code_tags(text) -> str:
+    return re.sub(r"`([^`]*)`", r"<code>\1</code>", text)
+
+
+_plain_symbols = {tex: plain for tex, plain in NAMES.values()}
+_PLAIN_WORDS = (
+    (r"\boxplus", "⊞"),
+    (r"\top", "ᵀ"),
+    (r"\delta", "δ"),
+    (r"\Delta ", "Δ"),
+    (r"\theta", "θ"),
+    (r"\sigma", "σ"),
+    (r"\,", " "),
+    (r"\ ", " "),
+    ("^", ""),
+    ("\\", ""),
+)
+
+
+def _untex(text) -> str:
+    """Prose with formulas to plain text."""
+
+    def convert(match):
+        inner = match[1]
+        for tex, plain in sorted(_plain_symbols.items(), key=lambda p: -len(p[0])):
+            inner = inner.replace(tex, plain)
+        inner = re.sub(r"\\(?:mathrm|mathbf|boldsymbol|operatorname)\{([^{}]*)\}", r"\1", inner)
+        inner = re.sub(r"_\{([^{}]*)\}", r"_\1", inner).replace(r"\_", "_")
+        inner = re.sub(r"\s*\\cdot 10\^\{(-?\d+)\}", r"e\1", inner)
+        inner = re.sub(r"10\^\{(-?\d+)\}", r"1e\1", inner)
+        for tex, plain in _PLAIN_WORDS:
+            inner = inner.replace(tex, plain)
+        return inner
+
+    return re.sub(r"\$([^$]*)\$", convert, text).replace("`", "")
+
+
+_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TITLE</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body, {delimiters: [
+    {left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}]})"></script>
+<style>
+body { font: 16px/1.6 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem;
+  color: #1a1a1a; background: #fff; }
+h1 { font-size: 1.6rem; } h2 { font-size: 1.15rem; margin-top: 2.2rem; }
+.math { overflow-x: auto; } .katex-display { text-align: left; }
+.katex-display > .katex { text-align: left; }
+table { border-collapse: collapse; } th, td { text-align: left; padding: .35rem 1rem .35rem 0;
+  border-bottom: 1px solid #ddd; vertical-align: top; }
+@media (prefers-color-scheme: dark) { body { color: #e8e8e8; background: #1b1b1b; }
+  th, td { border-color: #444; } }
+</style>
+</head>
+<body>
+BODY
+</body>
+</html>
+"""
+
+
+# ---------------------------------------------------------------- the robot
+
+
+def error_dynamics(with_imu) -> dict:
+    """The blocks of A in F = I + A dt, as {(row, column): expression}."""
+
+    def sym(name, shape=(3,)):
+        return Expr("sym", data=(name,), shape=shape)
+
+    C, v = sym("rotation", (3, 3)), sym("velocity")
+    A = {("position", "rotation"): neg(v.skew()), ("position", "velocity"): constant(np.eye(3))}
+    if with_imu:
+        g = constant(GRAVITY, GRAVITY_NAME)
+        A["rotation", "gyro_bias"] = neg(C)
+        A["velocity", "rotation"] = g.skew()
+        A["velocity", "gyro_bias"] = neg(mat(v.skew(), C))
+        A["velocity", "accel_bias"] = neg(C)
+    else:
+        A["rotation", "angular_velocity"] = C
+        turn = Expr("skew", (sym("angular_velocity"),), shape=(3, 3))
+        A["velocity", "velocity"] = mat(C, mat(turn, C.T))
+    return A
+
+
+def explain(robot, start=None) -> Explanation:
+    out = Explanation("Equations of the robot")
+    # Work on a copy whose sensors go by the short name of their topic.
+    robot = copy.copy(robot)
+    robot.topics = {short: topic for topic, short in _short_topics(robot.sensors).items()}
+    sensors = {}
+    for short, topic in robot.topics.items():
+        sensors[short] = copy.copy(robot.sensors[topic])
+        sensors[short].topic = short
+    robot.sensors = sensors
+    with_imu = bool(robot.imus)
+    base = Estimator.LAYOUT if with_imu else CoastingEstimator.LAYOUT
+    imu = VirtualIMU([_placed(i)[0] for i in robot.imus.values()]).setup if with_imu else None
+    layout, learned, walks = add_learned(base, max(s.stop for s in base.values()), robot)
+    _state(out, robot, layout, start, imu, learned)
+    (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu, walks)
+    for s in robot.sensors.values():
+        _correction(out, s, layout, robot.topics[s.topic])
+    _update(out, robot)
+    return out
+
+
+def _placed(sensor):
+    """The sensor, with a stand-in if its mounting position is still to come from TF."""
+    if not sensor.at_tf:
+        return sensor, False
+    sensor = copy.copy(sensor)
+    sensor.mount((0.1, 0.2, 0.3), symbolic.skew((0.1, 0.2, 0.3)) + 0.5)
+    return sensor, True
+
+
+_MATH_NUMBER = re.compile(r"\d[\d.]*( \\cdot 10\^\{-?\d+\}|\^\{-?\d+\})?")
+
+
+def _state(out, robot, layout, start, imu, learned):
+    size = max(s.stop for s in layout.values())
+    out.heading(f"State: {size} values")
+    names = [symbol(n, size=s.stop - s.start) for n, s in layout.items()]
+    plain = [symbol(n, True) for n in layout]
+    out.math([(rf"\mathbf{{x}} = \left({', '.join(names)}\right)", f"x = ({', '.join(plain)})")])
+
+    std = {}
+    if start is not None:
+        tilt, yaw = number(np.radians(start.tilt_std_deg)), number(np.radians(start.yaw_std_deg))
+        std = {"rotation": f"{tilt} (tilt), {yaw} (yaw)", "velocity": number(start.velocity_std),
+               "position": number(start.position_std)}  # fmt: skip
+    if imu is not None:
+        std["gyro_bias"], std["accel_bias"] = map(number, imu.bias)
+    else:
+        std["angular_velocity"] = number(robot.coasting.turn_std)
+    for name, sigma in zip([n for n in layout if " " in n], learned[1:], strict=True):
+        std[name] = ", ".join(dict.fromkeys(map(number, sigma)))
+    rows = []
+    for name, part in layout.items():
+        topic, _, what = name.rpartition(" ")
+        n = part.stop - part.start
+        meaning = MEANING.get(name, f"{what} of `{robot.topics.get(topic)}`, learned")
+        value = std.get(name, "from `Start`")
+        if name in std:
+            value = _MATH_NUMBER.sub(r"$\g<0>$", value)
+            value += f" {UNITS[name]}" if name in UNITS else ""
+        rows.append([f"${symbol(name, size=n)}$", meaning, str(n), value])
+    out.table(["Symbol", "Meaning", "Size", r"Uncertainty at the start ($\sigma$)"], rows)
+    if imu is not None:
+        out.text(
+            "Positions and velocities are those of `base_link`. Inside, the filter uses the centre "
+            "of the IMUs instead and measures all mounting positions from there."
+        )
+    out.text(
+        "The filter works with small errors instead of differences. A turn "
+        r"$\boldsymbol{\theta}$ in the world takes the velocity along:"
+    )
+    rest = r"\text{everything else: } \mathbf{a} &\to \mathbf{a} + \delta\mathbf{a}"
+    out.math(
+        [
+            (r"\mathbf{C} &\to \exp\left(\left[\boldsymbol{\theta}\right]_\times\right) \mathbf{C}",
+             "C → exp([θ]×) C"),
+            (r"\mathbf{v} &\to \exp\left(\left[\boldsymbol{\theta}\right]_\times\right) \mathbf{v}"
+             r" + \delta\mathbf{v}", "v → exp([θ]×) v + δv"),
+            (rest, "everything else: a → a + δa"),
+        ]
+    )  # fmt: skip
+
+
+def _matrix(out, layout, A):
+    """A as a matrix of blocks, for the parts that change or have an effect."""
+    names = [n for n in layout if any(n in key for key in A)]
+    rows, plain = [], []
+    for r in names:
+        rows.append(" & ".join(LATEX(A[r, c]) if (r, c) in A else r"\mathbf{0}" for c in names))
+        plain += [f"A[{symbol(r, True)}, {symbol(c, True)}] = {PLAIN(A[r, c])}"
+                  for c in names if (r, c) in A]  # fmt: skip
+    body = r" \\ ".join(rows)
+    order = ", ".join(symbol(n) for n in names)
+    out.text(f"Transition of the error over a short time $\\Delta t$, in the order ${order}$:")
+    out.math(
+        [
+            (r"\mathbf{F} \approx \mathbf{I} + \Delta t "
+             rf"\begin{{pmatrix}} {body} \end{{pmatrix}}",
+             "F ≈ I + A Δt, all other blocks of A are zero:"),
+            *[("", line) for line in plain],
+        ]
+    )  # fmt: skip
+
+
+def _noise(out, rows, walks, layout):
+    for name, part in layout.items():
+        walk = walks[part.start] if part.start < len(walks) else 0.0
+        if " " in name:
+            rows.append([f"${symbol(name, size=part.stop - part.start)}$", f"${number(walk)}$"])
+    out.text(r"Noise $\mathbf{Q}$, as standard deviation after one second:")
+    out.table(["Part", r"$\sigma$"], rows)
+
+
+def _imu_motion(out, robot, layout, imu, walks):
+    topics = ", ".join(f"`{t}`" for t in robot.imus)
+    out.heading(f"Motion: driven by {_untex(topics)}")
+    if len(robot.imus) > 1:
+        out.text("The IMUs are averaged into one at their weighted centre.")
+    out.text(r"With the turn rate $\boldsymbol{\omega}_m$ and the acceleration $\mathbf{a}_m$ "
+             "that the IMU measures:")  # fmt: skip
+    out.math(
+        [
+            (r"\dot{\mathbf{C}} &= \mathbf{C} \left[\boldsymbol{\omega}_m - "
+             r"\mathbf{b}_\omega\right]_\times", "dC/dt = C [ω_m - b_ω]×"),
+            (r"\dot{\mathbf{v}} &= \mathbf{C} \left(\mathbf{a}_m - \mathbf{b}_a\right) "
+             r"+ \mathbf{g}",
+             "dv/dt = C (a_m - b_a) + g"),
+            (r"\dot{\mathbf{p}} &= \mathbf{v}", "dp/dt = v"),
+        ]
+    )  # fmt: skip
+    _matrix(out, layout, error_dynamics(True))
+    values = [("rotation", imu.noise[0]), ("velocity", imu.noise[1]),
+              ("gyro_bias", imu.bias_walk[0]), ("accel_bias", imu.bias_walk[1])]  # fmt: skip
+    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
+    _noise(out, rows, np.concatenate(walks), layout)
+
+
+def _coasting_motion(out, robot, layout, imu, walks):
+    out.heading("Motion: carries on as before")
+    out.text("There is no IMU, so the robot is assumed to keep its speed and turn rate:")
+    out.math(
+        [
+            (r"\dot{\mathbf{C}} &= \mathbf{C} \left[\boldsymbol{\omega}\right]_\times",
+             "dC/dt = C [ω]×"),
+            (r"\dot{\mathbf{v}} &= \mathbf{C} \left[\boldsymbol{\omega}\right]_\times "
+             r"\mathbf{C}^\top \mathbf{v}", "dv/dt = C [ω]× Cᵀ v"),
+            (r"\dot{\mathbf{p}} &= \mathbf{v}", "dp/dt = v"),
+            (r"\dot{\boldsymbol{\omega}} &= \mathbf{0}", "dω/dt = 0"),
+        ]
+    )  # fmt: skip
+    _matrix(out, layout, error_dynamics(False))
+    c = robot.coasting
+    values = [("velocity", c.accel_noise), ("angular_velocity", c.turn_noise)]
+    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
+    _noise(out, rows, np.concatenate(walks), layout)
+
+
+def _angles(R) -> str:
+    """Roll, pitch and yaw of a rotation in degrees."""
+    level = np.hypot(R[0, 0], R[1, 0])
+    if level > 1e-9:
+        roll, yaw = np.arctan2(R[2, 1], R[2, 2]), np.arctan2(R[1, 0], R[0, 0])
+    else:
+        roll, yaw = np.arctan2(-R[1, 2], R[1, 1]), 0.0
+    angles = np.round(np.degrees([roll, np.arctan2(-R[2, 0], level), yaw]), 1)
+    # The same rotation can be written in a second way. Take the one with more zeros.
+    other = np.array(
+        [(angles[0] + 360) % 360 - 180, 180 - angles[1], (angles[2] + 360) % 360 - 180]
+    )
+    best = min(angles, other, key=np.count_nonzero)
+    return ", ".join(f"{a + 0.0:g}°" for a in best)
+
+
+def _parameters(e, found=None) -> dict:
+    found = {} if found is None else found
+    if e.op == "param" or e.op == "const" and isinstance(e.data, tuple):
+        found[e.op, e.data[0]] = value_of(e)
+    for a in e.args:
+        _parameters(a, found)
+    return found
+
+
+def _correction(out, sensor, layout, topic):
+    kind = type(sensor).__name__
+    every = getattr(sensor, "every", None)
+    out.heading(f"{kind}: {'known' if every else topic}")
+    doc = (type(sensor).__doc__ or "").strip().split("\n\n")[0].split("\n")[0]
+    if doc:
+        out.text(_prose(doc))
+    if every:
+        out.text(f"This is knowledge without a message, applied every {every:g} s.")
+    placed, from_tf = _placed(sensor)
+    try:
+        h = symbolic.record(placed, layout, origin=np.zeros(3))
+        blocks = {k: expand(M) for k, M in symbolic.derivative(h).items()}
+    except symbolic.TraceError as e:
+        out.text(f"The formula cannot be shown: {_prose(e)}.")
+        out.text("The sensor works, with a numeric derivative.")
+        out.math([_measurement_noise(sensor)])
+        return
+    aliases = _aliases(h)
+    lines = [(f"{tex} &= {LATEX(e)}", f"{plain} = {PLAIN(e)}") for e, (tex, plain) in aliases]
+    aliases = {e.key: names for e, names in aliases}
+    latex, text = _Writer(aliases=aliases), _Writer(True, aliases)
+    lines.append((rf"h(\mathbf{{x}}) &= {latex(h)}", f"h(x) = {text(h)}"))
+    for name in sorted(blocks, key=lambda n: layout[n].start):
+        size = layout[name].stop - layout[name].start
+        M = blocks[name]
+        lines.append((rf"\mathbf{{H}}_{{{symbol(name, size=size)}}} &= {latex(M)}",
+                      f"H[{symbol(name, True)}] = {text(M)}"))  # fmt: skip
+    out.math([*lines, _measurement_noise(sensor)])
+    unseen = [f"${symbol(n)}$" for n, M in blocks.items() if is_zero(M)]
+    if unseen:
+        out.text(f"It says nothing about {' and '.join(unseen)}: that block is exactly zero.")
+    rows = []
+    for (op, name), value in _parameters(h).items():
+        if op == "const":
+            rows.append([f"${_word(name)}$", "constant", _numbers(value)])
+        elif name == "at":
+            text = "from TF" if from_tf else f"({', '.join(f'{v:g}' for v in value)}) m"
+            rows.append([f"${symbol(name)}$", "mounting position", text])
+        elif name == "R_mount":
+            text = "from TF" if from_tf else _angles(value)
+            rows.append([f"${symbol(name)}$", "mounting orientation, as roll, pitch, yaw", text])
+        else:
+            field = "direction of the earth's field: east, north, up"
+            meaning = field if name == "field" else "parameter"
+            rows.append([f"${symbol(name)}$", meaning, _numbers(value)])
+    if rows:
+        out.table(["Symbol", "Meaning", "Value"], rows)
+    if not every and not sensor.fixed_noise:
+        out.text(r"If the message brings a covariance, it takes the place of $\mathbf{R}$.")
+
+
+def _numbers(value) -> str:
+    if np.ndim(value) == 2:
+        return "[" + "; ".join(" ".join(f"{v:.4g}" for v in row) for row in value) + "]"
+    return "(" + ", ".join(f"{v:.4g}" for v in np.ravel(value)) + ")"
+
+
+def _aliases(e) -> list:
+    """Vectors whose length is taken come up again in the derivative, so they get a symbol."""
+    found = {}
+
+    def look(e):
+        if e.op == "norm" and e.args[0].op not in ("sym", "param", "const"):
+            found[e.args[0].key] = e.args[0]
+        for a in e.args:
+            look(a)
+
+    look(e)
+    if len(found) == 1:
+        return [(*found.values(), (r"\mathbf{d}", "d"))]
+    return [(v, (rf"\mathbf{{d}}_{{{i}}}", f"d{i}")) for i, v in enumerate(found.values(), 1)]
+
+
+def _measurement_noise(sensor) -> tuple[str, str]:
+    values = [float(f"{s:.4g}") for s in np.sqrt(np.diag(sensor.R))]
+
+    def square(v):
+        text = number(v)
+        return rf"\left({text}\right)^2" if "10^" in text else f"{text}^2"
+
+    if len(set(values)) == 1:
+        many = len(values) > 1
+        tex = square(values[0]) + (r" \, \mathbf{I}" if many else "")
+        return rf"\mathbf{{R}} &= {tex}", f"R = {number(values[0], True)}²" + " I" * many
+    tex = ", ".join(map(square, values))
+    plain = ", ".join(f"{number(v, True)}²" for v in values)
+    return rf"\mathbf{{R}} &= \operatorname{{diag}}\left({tex}\right)", f"R = diag({plain})"
+
+
+def _update(out, robot):
+    out.heading("Correction")
+    out.text(r"For each measurement $\mathbf{z}$, with its $h$, $\mathbf{H}$ and $\mathbf{R}$ "
+             "from above:")  # fmt: skip
+    out.math(
+        [
+            (r"\mathbf{K} &= \mathbf{P} \mathbf{H}^\top \left(\mathbf{H} \mathbf{P} \mathbf{H}^\top"
+             r" + \mathbf{R}\right)^{-1}", "K = P Hᵀ (H P Hᵀ + R)^-1"),
+            (r"\mathbf{x} &\leftarrow \mathbf{x} \boxplus \mathbf{K} \left(\mathbf{z} - "
+             r"h(\mathbf{x})\right)", "x ← x ⊞ K (z - h(x))"),
+            (r"\mathbf{P} &\leftarrow \left(\mathbf{I} - \mathbf{K} \mathbf{H}\right) \mathbf{P}",
+             "P ← (I - K H) P"),
+        ]
+    )  # fmt: skip
+    out.text(r"Here $\boxplus$ applies the errors as defined at the top. The UKF uses $h$ directly "
+             r"and needs no $\mathbf{H}$.")  # fmt: skip

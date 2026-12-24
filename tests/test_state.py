@@ -25,7 +25,7 @@ def test_plus_and_minus_are_inverse():
         x, y, d = random_state(rng), random_state(rng), rng.normal(size=9) * 0.5
         np.testing.assert_allclose(x.plus(d).minus(x), d, atol=1e-10)
         back = x.plus(y.minus(x))
-        np.testing.assert_allclose(back.R, y.R, atol=1e-10)
+        np.testing.assert_allclose(back.rotation, y.rotation, atol=1e-10)
         np.testing.assert_allclose(back.vector, y.vector, atol=1e-10)
 
 

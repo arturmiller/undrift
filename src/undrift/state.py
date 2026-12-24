@@ -19,6 +19,8 @@ import numpy as np
 
 def skew(w) -> np.ndarray:
     """Matrix K such that ``K @ r == cross(w, r)``."""
+    if hasattr(w, "skew"):  # a symbol instead of numbers, see symbolic.py
+        return w.skew()
     x, y, z = w
     return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
 
@@ -77,10 +79,10 @@ class State:
     separate errors an EKF does, and ends up far too sure of itself.
     """
 
-    __slots__ = ("R", "vector", "layout", "gyro", "origin")
+    __slots__ = ("rotation", "vector", "layout", "gyro", "origin")
 
-    def __init__(self, R, vector, layout, gyro=None, origin=None):
-        self.R = R
+    def __init__(self, rotation, vector, layout, gyro=None, origin=None):
+        self.rotation = rotation  # from the body to the world frame
         self.vector = vector  # everything except the rotation
         self.layout = layout
         self.gyro = np.zeros(3) if gyro is None else gyro  # last raw gyro reading
@@ -97,7 +99,7 @@ class State:
     @property
     def velocity(self) -> np.ndarray:
         """Velocity of ``base_link`` in the world frame."""
-        return self.R @ self.velocity_at(np.zeros(3))
+        return self.rotation @ self.velocity_at(np.zeros(3))
 
     @property
     def position(self) -> np.ndarray:
@@ -106,7 +108,7 @@ class State:
 
     @property
     def yaw(self) -> float:
-        return float(np.arctan2(self.R[1, 0], self.R[0, 0]))
+        return float(np.arctan2(self.rotation[1, 0], self.rotation[0, 0]))
 
     @property
     def angular_velocity(self) -> np.ndarray:
@@ -125,20 +127,22 @@ class State:
 
     def position_at(self, point) -> np.ndarray:
         """World position of a point fixed to the body, given relative to ``base_link``."""
-        return self["position"] + self.R @ (point - self.origin)
+        return self["position"] + self.rotation @ (point - self.origin)
 
     def velocity_at(self, point) -> np.ndarray:
         """Body-frame velocity of a point fixed to the body."""
-        return self.R.T @ self["velocity"] + skew(self.angular_velocity) @ (point - self.origin)
+        return self.rotation.T @ self["velocity"] + skew(self.angular_velocity) @ (
+            point - self.origin
+        )
 
     def plus(self, d) -> State:
         turn = so3_exp(d[:3])
         vector = self.vector + d[3:]
         vector[0:3] = turn @ self.vector[0:3] + d[3:6]
-        return State(turn @ self.R, vector, self.layout, self.gyro, self.origin)
+        return State(turn @ self.rotation, vector, self.layout, self.gyro, self.origin)
 
     def minus(self, other) -> np.ndarray:
-        turn = self.R @ other.R.T
+        turn = self.rotation @ other.rotation.T
         d = np.concatenate([so3_log(turn), self.vector - other.vector])
         d[3:6] = self.vector[0:3] - turn @ other.vector[0:3]
         return d
@@ -149,9 +153,9 @@ def move_origin(x, P, origin):
     origin = np.asarray(origin, dtype=float)
     offset = origin - x.origin
     vector = x.vector.copy()
-    vector[0:3] = x.R @ x.velocity_at(origin)
+    vector[0:3] = x.rotation @ x.velocity_at(origin)
     vector[3:6] = x.position_at(origin)
     T = np.eye(x.dim)
-    T[3:6] -= x.R @ skew(offset) @ x.angular_velocity_jacobian()
-    T[6:9, 0:3] = -skew(x.R @ offset)
-    return State(x.R, vector, x.layout, x.gyro, origin), T @ P @ T.T
+    T[3:6] -= x.rotation @ skew(offset) @ x.angular_velocity_jacobian()
+    T[6:9, 0:3] = -skew(x.rotation @ offset)
+    return State(x.rotation, vector, x.layout, x.gyro, origin), T @ P @ T.T

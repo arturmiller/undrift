@@ -5,7 +5,7 @@ import pytest
 from test_no_imu import rover as rover_without_imu
 from test_robots import AUV_RATES, FRONT, SURFACE_ONLY, auv, drive
 
-from undrift import IMU, Compass, Magnetometer, Robot, Sensor, Start, sensor, sim
+from undrift import IMU, Compass, Magnetometer, Robot, Start, sensor, sim
 from undrift.state import State
 
 FIELD = (0.2e-6, 18.0e-6, -46.0e-6)  # tesla, about right for Helgoland
@@ -21,7 +21,7 @@ def test_jacobian_matches_numeric(make):
     x = Robot(IMU(FRONT, at=(0, 0, 0)), s).estimator(Start()).x
     x = x.plus(np.random.default_rng(1).normal(size=x.dim) * 0.3)
     assert x.dim == 15 + (3 if s.topic == "/mag" else 1)
-    np.testing.assert_allclose(s.jacobian(x), Sensor.jacobian(s, x), atol=1e-6)
+    np.testing.assert_allclose(s.jacobian(x), s.numeric_jacobian(x), atol=1e-6)
 
 
 def test_magnetometer_points_north():

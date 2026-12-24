@@ -81,7 +81,7 @@ In the simulated AUV a magnetometer brings the error just before surfacing from 
 
 ## Your own sensor
 
-Say what it should measure. The Jacobian is computed for you.
+Say what it should measure. The exact Jacobian is derived from your function.
 
 ```python
 from undrift import sensor
@@ -106,6 +106,47 @@ def shifted_depth(x, offset):
 
 auv.add(shifted_depth("/other_depth"))
 ```
+
+The function is recorded once with symbols and then differentiated. That works with arithmetic,
+`@`, indexing, `np.linalg.norm`, `np.cross`, `np.stack` and the usual functions such as `np.sin`.
+Anything else, for example an `if` on the state, still works, with a numeric derivative.
+
+## The equations
+
+`explain` shows the filter of a robot as formulas: the state, how it moves, and *h*, **H** and
+**R** of each sensor. They are taken from the code that runs, not written by hand. Only the
+equations of motion are, and a test compares them with the code.
+
+```python
+vessel.explain()  # formulas in Jupyter
+print(vessel.explain(start))  # plain text in a terminal
+vessel.explain(start).save("vessel.tex")  # also .md, .html and .txt
+```
+
+For a DVL this gives, with its mounting position **r** and orientation **M**:
+
+$$
+\begin{aligned}
+h(\mathbf{x}) &= \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \left[\boldsymbol{\omega}_m - \mathbf{b}_\omega\right]_\times \mathbf{r}\right) \\
+\mathbf{H}_{\mathbf{C}} &= \mathbf{0} \\
+\mathbf{H}_{\mathbf{v}} &= \mathbf{M}^\top \mathbf{C}^\top \\
+\mathbf{H}_{\mathbf{b}_\omega} &= \mathbf{M}^\top \left[\mathbf{r}\right]_\times
+\end{aligned}
+$$
+
+The zero is worth a look: turn the robot together with its velocity, and a DVL measures the same as
+before. So it says nothing about the orientation. All equations of the
+RexROV are in [docs/rexrov_equations.md](docs/rexrov_equations.md).
+
+The rotation is called **C**, because **R** is the measurement noise. In code it is `x.rotation`.
+This is where the matrices of a Kalman filter come from:
+
+| Matrix | Comes from |
+|---|---|
+| **x**, **P** at the start | `Start`, and the sizes in `learns` |
+| **F**, **Q** | the IMU, or `Coasting` without one, and the random walks in `learns` |
+| *h*, **H** | the function of each other sensor |
+| **R** | the covariance in the message, or `noise` |
 
 ## Conventions
 
@@ -195,6 +236,10 @@ Several IMUs are turned into the same frame and averaged. The result is what one
 weighted centre would measure, because the lever-arm terms cancel there. So the state stays at 15
 values. The offset between the IMUs is tracked all along, so when one fails, the bias of the
 others is already known.
+
+Jacobians are derived block by block with the same plus and minus, not value by value. Terms that
+cancel are gone before any number is computed, so a zero is exactly zero. The result is Python code
+that takes about 0.03 ms per sensor.
 
 Without an IMU the state has 12 values: the turn rate takes the place of the biases. Errors that
 sensors learn are added to that, for example 3 values for a magnetometer.
