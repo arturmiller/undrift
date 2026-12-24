@@ -112,10 +112,12 @@ def test_only_gps_and_a_wrong_start_velocity():
 
 def test_gps_that_stays_elsewhere_is_followed_in_the_end():
     offset = np.array([15, 0, 0])
-    track = run(rover(), "/fix", lambda t, z, rng: z + offset * (t > 15))
+    robot = rover()
+    robot.patience = 2.0
+    track = run(robot, "/fix", lambda t, z, rng: z + offset * (t > 15))
     assert said(track) == [
         "/fix is ignored, it jumped",
-        "/fix has disagreed for 30 s, following it now",
+        "/fix has disagreed for 24 s, following it now",
     ]
     assert np.linalg.norm(track.position[-1] - TRUTH.position[-1] - offset) < 1.5
 

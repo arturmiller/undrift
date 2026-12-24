@@ -10,6 +10,7 @@ import numpy as np
 from .estimator import CoastingEstimator, Estimate, Estimator
 from .explain import Explanation, explain
 from .sensors import IMU, MissingMountError, Sensor
+from .watch import diagnosis
 
 
 class Message(NamedTuple):
@@ -45,6 +46,7 @@ class Track:
     estimates: list[Estimate] = field(default_factory=list)
     late_messages: int = 0
     events: list = field(default_factory=list)  # (time, text), for example a silent IMU
+    quality: dict = field(default_factory=dict)  # topic -> how well its readings fit
 
     @property
     def t(self) -> np.ndarray:
@@ -53,6 +55,10 @@ class Track:
     @property
     def position(self) -> np.ndarray:
         return np.array([e.x.position for e in self.estimates])
+
+    def diagnosis(self) -> str:
+        """Do the assumptions about the sensors hold? Needs no true position."""
+        return diagnosis(self.quality)
 
     @property
     def yaw(self) -> np.ndarray:
@@ -125,4 +131,5 @@ class Robot:
                     track.estimates.pop()  # several messages at the same time
                 track.estimates.append(estimate)
         track.late_messages, track.events = estimator.late_messages, estimator.events
+        track.quality = estimator.quality
         return track

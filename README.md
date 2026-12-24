@@ -86,11 +86,40 @@ sensor goes on like that for 5 seconds, either the sensor or the filter is wrong
 
 - The sensor is ignored if its readings do not fit each other, if it repeats the same value, or if
   another sensor contradicts it. It is used again once its readings fit.
-- Otherwise the filter follows the sensor, for example after a wrong start. If the sensor jumped
-  from one reading to the next, that takes 30 seconds, because filters drift away and sensors jump.
+- Otherwise the filter follows the sensor, for example after a wrong start. That takes a minute if
+  the sensor jumped, or if it gives another position while IMU and wheels (or DVL) agree on the way.
+  Reflected GPS signals can lead away by a hundred metres for that long.
 
 `track.events` tells what happened, for example `/dvl is ignored, it repeats the same value`. The
 ROS node logs it as a warning. `Robot(..., patience=5.0)` sets the time, `None` turns the check off.
+
+## Errors that do not average out
+
+Filters assume noise that is new in every reading. Real sensors also have errors that stay: a cheap
+GPS is off by metres for minutes, and wheels have a wrong radius. The filter can learn such errors:
+
+```python
+from undrift import GPS, IMU, NoSideSlip, Robot, Wheels
+
+segway = Robot(
+    IMU("/imu", at=(-0.1, 0.2, 0.7)),
+    GPS("/fix", at=(0, 0.25, 0.5), noise=2.0, offset=5.0, offset_lasts=60),  # metres, seconds
+    Wheels("/odom", at=(0, 0, 0), scale=0.1),  # up to about 10 percent
+    NoSideSlip(at=(0, 0, 0)),
+)
+```
+
+`print(track.diagnosis())` tells whether the assumptions hold, without a true position:
+
+```
+Topic                       Used  Left out   Error   Alike
+/odom                      30897     11367    1.26    0.86
+/fix                        4211        30    1.13    1.00
+```
+
+*Error* compares the errors with the stated uncertainty, 1 is ideal. *Alike* says how much each error
+is like the one before, 0 is ideal. Here the errors of the GPS do not change from one reading to the
+next, so it needs an `offset`.
 
 ## Your own sensor
 
@@ -108,7 +137,8 @@ def depth(x):
 auv.add(depth("/my_depth"))
 ```
 
-A sensor can have errors that the filter learns, with their size and random walk. The function gets
+A sensor can have errors that the filter learns, with their size and random walk, or
+`fading(size, seconds)` for errors that come and go. The function gets
 them as arguments:
 
 ```python
@@ -190,6 +220,33 @@ to dive: over 48 dives the EKF averages 0.57 m.
 
 Reproduce with `uv run examples/rover.py`, `uv run examples/auv.py` and
 `uv run examples/compare.py 8`.
+
+### A real robot
+
+The [NCLT dataset](https://robots.engin.umich.edu/nclt) of the University of Michigan: a Segway with
+an IMU, wheels and a cheap GPS, 31 km on seven days, outdoors and through buildings. The reference
+comes from laser scans and RTK GPS, which the filter does not get. Horizontal errors, RMS:
+
+| Day | Length | GPS alone | Defaults | Consistency | undrift | Consistency | undrift, whole drive |
+|---|---|---|---|---|---|---|---|
+| 2013-01-10 | 1.1 km | 6.0 m | 6.3 m | 266.9 | 4.0 m | 0.5 | 4.0 m |
+| 2012-01-08 | 6.5 km | 9.5 m | 10.0 m | 336.5 | 4.7 m | 1.0 | 4.8 m |
+| 2012-06-15 | 4.1 km | 4.9 m | 5.2 m | 121.4 | 3.9 m | 0.8 | 5.0 m |
+| 2012-11-17 | 5.8 km | 13.8 m | 6.6 m | 186.8 | 3.9 m | 0.9 | 4.2 m |
+| 2012-04-29 | 3.2 km | 4.7 m | 5.7 m | 168.5 | 3.9 m | 0.6 | 3.9 m |
+| 2012-09-28 | 5.6 km | 7.4 m | 6.2 m | 198.8 | 3.4 m | 0.5 | 3.7 m |
+| 2013-04-05 | 4.5 km | 23.6 m | 15.8 m | 1787.3 | 9.6 m | 2.3 | 10.9 m |
+
+*Defaults* leaves all settings but the GPS noise (3 m) as they are, *undrift* lets the filter learn
+the errors as above, with the same settings on all days. Both are compared with the GPS at the times when it has a fix, the last column
+is for the whole drive. *Consistency* is 1 if the filter states its uncertainty correctly.
+
+undrift was developed with the first four days. **The last three were used only after that.** On the
+last day the GPS wanders off slowly for minutes, and the filter follows it.
+
+![NCLT](docs/nclt.png)
+
+Reproduce with `uv run examples/nclt/nclt.py`, which downloads about 100 MB per day.
 
 ### RexROV in Gazebo
 
@@ -293,13 +350,15 @@ sensors learn are added to that, for example 3 values for a magnetometer.
 - A sensor that is slightly wrong all the time, by less than a few standard deviations, is believed.
 - After a gap in all IMUs the estimate goes on, but it cannot know what happened in between.
 - The start yaw must be known to roughly 10 degrees. At 30 degrees the EKF gets overconfident.
-- Except for the RexROV, the simulation draws measurements from the same sensor models the filter
+- If both the start velocity and the scale of the wheels are unknown, the EKF is too sure of the speed.
+- GPS that wanders off slowly, by less than 0.3 of the speed of the robot, is followed.
+- The simulation in `undrift.sim` draws measurements from the same sensor models the filter
   uses, with faults only where stated. Mounting errors are not simulated yet.
 - Late messages are inserted in time, but estimates that were already returned do not change.
 
 ## Next
 
-Finding an IMU that sends wrong values, real recordings, and Rust for the parts that profiling
+Finding an IMU that sends wrong values, a real recording under water, and Rust for the parts that profiling
 shows to be slow.
 
 ## Development

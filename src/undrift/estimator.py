@@ -13,6 +13,7 @@ import numpy as np
 from .filters import FILTERS
 from .imu import Change, VirtualIMU
 from .motion import CoastingMotion, StrapdownMotion
+from .sensors import Learned
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
 from .watch import Watch
 
@@ -48,17 +49,23 @@ def _covariance(x, variances):
 
 
 def add_learned(layout, n, robot):
-    """Append what the sensors learn: new layout, standard deviations and random walks."""
+    """Append what the sensors learn.
+
+    Returns the new layout, the standard deviations, and for the whole state the
+    random walks and the rates at which errors fade.
+    """
     layout = dict(layout)
-    learned, walks = [np.zeros(0)], [np.zeros(n)]
+    learned, walks, fades = [np.zeros(0)], [np.zeros(n)], [np.zeros(n)]
     for sensor in robot.sensors.values():
-        for name, (sigma, walk) in sensor.learns.items():
-            sigma = np.atleast_1d(np.asarray(sigma, dtype=float))
+        for name, values in sensor.learns.items():
+            values = Learned(*values)
+            sigma = np.atleast_1d(np.asarray(values.std, dtype=float))
             layout[f"{sensor.topic} {name}"] = slice(n, n + len(sigma))
             learned.append(sigma)
-            walks.append(np.full(len(sigma), walk))
+            walks.append(np.broadcast_to(np.asarray(values.walk, dtype=float), len(sigma)))
+            fades.append(np.full(len(sigma), 1.0 / values.lasts))
             n += len(sigma)
-    return layout, learned, walks
+    return layout, learned, np.concatenate(walks), np.concatenate(fades)
 
 
 class _Estimator:
@@ -83,9 +90,9 @@ class _Estimator:
     def _start(self, layout, extra_std, gyro=None):
         """State and covariance at ``base_link`` for the start guess."""
         s = self.start
-        layout, learned, walks = add_learned(layout, 9 + 3 * len(extra_std), self.robot)
+        layout, learned, self._walk, fades = add_learned(layout, 9 + 3 * len(extra_std), self.robot)
         n = max(part.stop for part in layout.values())
-        self._walk = np.concatenate(walks)  # of the errors that the sensors learn
+        self._fades = fades if np.any(fades) else None  # of the errors that the sensors learn
         std = np.concatenate(
             [
                 np.radians([s.tilt_std_deg, s.tilt_std_deg, s.yaw_std_deg]),
@@ -119,12 +126,18 @@ class _Estimator:
                 self._correct(sensor, sensor.value, sensor.R)
                 self._next[topic] = self.t + sensor.every
 
+    @property
+    def quality(self) -> dict:
+        """For each topic, how well its readings fit, see :class:`undrift.watch.Quality`."""
+        return self._watch.quality
+
     def _memory(self):
         """What has to be restored when going back in time, besides the estimate."""
-        return dict(self._next), self._watch.state
+        return dict(self._next), self._watch.state, self._watch.quality
 
     def _recall(self, memory):
-        self._next, self._watch.state = dict(memory[0]), memory[1]
+        next_, self._watch.state, self._watch.quality = memory
+        self._next = dict(next_)
 
     def _report(self, t, text):
         if (t, text) in self.events[-20:]:
@@ -274,7 +287,7 @@ class Estimator(_Estimator):
             q = self._walk**2 * dt
             q[0:3], q[3:6] = (self._imu.noise**2 + self._shock()) * dt
             q[9:12], q[12:15] = self._imu.bias_walk**2 * dt
-            motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt)
+            motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt, self._fades)
             Q = _covariance(self.x, q)
             self.x, self.P = self.filter.predict(self.x, self.P, motion, Q)
             self.t = t
@@ -346,7 +359,7 @@ class CoastingEstimator(_Estimator):
         dt = t - self.t
         if dt <= 0:
             return
-        motion = CoastingMotion(dt)
+        motion = CoastingMotion(dt, self._fades)
         Q = self._noise(motion(self.x).rotation, dt)
         self.x, self.P = self.filter.predict(self.x, self.P, motion, Q)
         self.t = t
