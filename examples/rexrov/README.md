@@ -24,6 +24,8 @@ This is a single dive, and a friendly one for the magnetometer: the field is the
 that of the vehicle is constant. On a real vehicle the thruster currents change it. Two earlier
 dives without a magnetometer gave 1.22 m and 1.74 m RMS.
 
+A [comparison with robot_localization](robot_localization/README.md) uses the same dive.
+
 ## Without ROS
 
 The recorded dive is in the repository:
@@ -62,4 +64,5 @@ This takes about 7 minutes on two cores and needs no display. To watch undrift l
 | `pilot.py` | steers the vehicle, using the true position |
 | `gnss_bridge.py` | GNSS of POSIM to `NavSatFix` |
 | `flat_seabed.world`, `make_model.py` | the world and the vehicle |
+| `robot_localization/` | the comparison |
 | `export.py` | a bag to a small file without ROS |
