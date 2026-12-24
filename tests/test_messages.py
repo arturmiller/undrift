@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from undrift import GPS, Depth, LocalFrame, Pressure
+from undrift import DVL, GPS, Compass, Depth, LocalFrame, Magnetometer, Pressure
 
 
 def test_local_frame_there_and_back():
@@ -40,3 +40,17 @@ def test_noise_of_the_message_unless_given():
     assert Depth("/d", at=(0, 0, 0)).read(1.0, [[0.25]])[1] == 0.25
     assert Depth("/d", at=(0, 0, 0)).read(1.0)[1] == pytest.approx(0.05**2)
     assert Depth("/d", at=(0, 0, 0), noise=0.1).read(1.0, [[0.25]])[1] == pytest.approx(0.01)
+
+
+@pytest.mark.parametrize(
+    "sensor,z",
+    [
+        (DVL("/a", at=(0, 0, 0)), [1, 2, 3]),
+        (GPS("/b", at=(0, 0, 0), frame=LocalFrame(54, 8)), [100, 20, 3]),
+        (Pressure("/c", at=(0, 0, 0)), [12.0]),
+        (Magnetometer("/d", at=(0, 0, 0), field=(0, 2e-5, -4e-5)), [0.1, 0.2, 0.3]),
+        (Compass("/e"), [np.cos(3), np.sin(3)]),
+    ],
+)
+def test_message_value_is_the_inverse_of_read(sensor, z):
+    np.testing.assert_allclose(sensor.read(sensor.message_value(np.array(z)))[0], z, atol=1e-6)

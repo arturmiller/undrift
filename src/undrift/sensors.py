@@ -43,11 +43,17 @@ class Mounted:
 
 
 class Sensor(Mounted):
-    """Base class for corrections. Subclasses set ``dim`` and implement :meth:`expected`."""
+    """Base class for corrections. Subclasses set ``dim`` and implement :meth:`expected`.
+
+    ``learns`` names errors of the sensor that the filter estimates along the
+    way, such as a bias. Each has a standard deviation at the start and a random
+    walk per square root of second. A sequence of deviations makes it a vector.
+    """
 
     dim = 0
     noise = 1.0
     gives_level = False  # does it tell roll and pitch? Needed if there is no IMU
+    learns: dict = {}  # name: (standard deviation, walk)
 
     def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
         super().__init__(topic, at, rpy_deg)
@@ -63,6 +69,17 @@ class Sensor(Mounted):
         if covariance is None or self.fixed_noise:
             return z, self.R
         return z, np.atleast_2d(np.asarray(covariance, dtype=float))
+
+    def message_value(self, z) -> np.ndarray:
+        """What a message would hold for measurement ``z``. The simulator needs it."""
+        return z
+
+    def own(self, x, name) -> np.ndarray:
+        """The current value of one of the errors in ``learns``."""
+        key = f"{self.topic} {name}"
+        if key in x.layout:
+            return x[key]
+        return np.zeros(np.size(self.learns[name][0]))
 
     def expected(self, x) -> np.ndarray:
         """The noise-free measurement in state ``x``."""
@@ -124,6 +141,9 @@ class GPS(Sensor):
         if self.frame is None or not np.all(np.isfinite(value)):
             return super().read(value, covariance)
         return super().read(self.frame.from_latlon(*value), covariance)
+
+    def message_value(self, z):
+        return z if self.frame is None else np.array(self.frame.to_latlon(z))
 
     def expected(self, x):
         return x.position_at(self.at)
@@ -260,8 +280,88 @@ class Pressure(Depth):
         depth = (np.asarray(value, dtype=float) - self.surface) / self.per_metre
         return super().read(depth, covariance)
 
+    def message_value(self, z):
+        return z * self.per_metre + self.surface
 
-def sensor(dim, noise, gives_level=False):
+
+class Magnetometer(Sensor):
+    """The magnetic field, from which the filter gets the heading.
+
+    ``field`` is the earth's field at this place as east, north and up, in the
+    unit of the messages (tesla in ROS). Online calculators give it for a
+    latitude and longitude. The field of the robot itself is learned while it
+    turns. ``noise``, ``bias`` and ``bias_walk`` are fractions of the earth's field.
+    """
+
+    dim = 3
+    noise = 0.02
+
+    def __init__(
+        self,
+        topic,
+        at=None,
+        rpy_deg=(0.0, 0.0, 0.0),
+        noise=None,
+        *,
+        field,
+        bias=0.05,
+        bias_walk=1e-4,
+    ):
+        super().__init__(topic, at, rpy_deg, noise)
+        self.strength = float(np.linalg.norm(field))
+        self.field = np.asarray(field, dtype=float) / self.strength
+        self.learns = {"bias": ((bias,) * 3, bias_walk)}
+
+    def read(self, value, covariance=None):
+        if covariance is not None:
+            covariance = np.asarray(covariance, dtype=float) / self.strength**2
+        return super().read(np.asarray(value, dtype=float) / self.strength, covariance)
+
+    def message_value(self, z):
+        return z * self.strength
+
+    def expected(self, x):
+        return self.R_mount.T @ (x.R.T @ self.field + self.own(x, "bias"))
+
+    def jacobian(self, x):
+        J = np.zeros((3, x.dim))
+        J[:, 0:3] = x.R.T @ skew(self.field)
+        key = f"{self.topic} bias"
+        if key in x.layout:
+            J[:, x.layout[key]] = np.eye(3)
+        return self.R_mount.T @ J
+
+
+class Compass(Sensor):
+    """A device that gives a finished heading, in radians from east, positive to the left.
+
+    A constant error of up to about ``bias_deg`` is learned. For that the robot
+    needs another source for its heading at times, such as GPS while it moves.
+    """
+
+    dim = 2  # cosine and sine, so there is no jump at 180 degrees
+    noise = 0.02
+    needs_mount = False
+
+    def __init__(self, topic, noise=None, bias_deg=3.0, bias_walk=1e-5):
+        super().__init__(topic, noise=noise)
+        self.learns = {"bias": (np.radians(bias_deg), bias_walk)}
+
+    def read(self, value, covariance=None):
+        if covariance is not None:
+            covariance = np.eye(2) * float(np.ravel(covariance)[0])
+        heading = float(np.ravel(value)[0])
+        return super().read([np.cos(heading), np.sin(heading)], covariance)
+
+    def message_value(self, z):
+        return np.array([np.arctan2(z[1], z[0])])
+
+    def expected(self, x):
+        heading = x.yaw + self.own(x, "bias")[0]
+        return np.array([np.cos(heading), np.sin(heading)])
+
+
+def sensor(dim, noise, gives_level=False, learns=None):
     """Turn a function into a sensor type.
 
     The function gets the state and returns what the sensor should measure::
@@ -273,11 +373,19 @@ def sensor(dim, noise, gives_level=False):
         robot.add(depth("/my_depth"))
 
     ``gives_level`` says that it tells roll and pitch, which a robot without an IMU needs.
+
+    ``learns`` names errors of the sensor to estimate along the way, with their
+    standard deviation and random walk. The function gets them as arguments::
+
+        @sensor(dim=1, noise=0.05, learns={"offset": (0.5, 0.0)})
+        def depth(x, offset):
+            return -x.position[2] + offset[0]
     """
+    learns = learns or {}
 
     def wrap(function):
         def expected(self, x):
-            return np.atleast_1d(function(x))
+            return np.atleast_1d(function(x, **{k: self.own(x, k) for k in learns}))
 
         return type(
             function.__name__,
@@ -287,6 +395,7 @@ def sensor(dim, noise, gives_level=False):
                 "noise": noise,
                 "needs_mount": False,
                 "gives_level": gives_level,
+                "learns": learns,
                 "expected": expected,
                 "__doc__": function.__doc__,
             },

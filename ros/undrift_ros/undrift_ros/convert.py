@@ -6,7 +6,7 @@ import numpy as np
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 
-from undrift import Message, Wheels
+from undrift import Compass, Message, Wheels
 from undrift.state import move_origin
 
 _CONVERTERS = {}
@@ -58,6 +58,10 @@ def _xyz(v):
 
 @converter("sensor_msgs/msg/Imu")
 def _imu(msg, sensor):
+    if isinstance(sensor, Compass):  # the heading of an IMU that has its own filter
+        R = rotation(msg.orientation)
+        variance = msg.orientation_covariance[8]
+        return [np.arctan2(R[1, 0], R[0, 0])], [[variance]] if variance > 0 else None
     return _xyz(msg.angular_velocity) + _xyz(msg.linear_acceleration), None
 
 
@@ -74,6 +78,11 @@ def _nav_sat_fix(msg, sensor):
 @converter("sensor_msgs/msg/FluidPressure")
 def _fluid_pressure(msg, sensor):
     return [msg.fluid_pressure], _known([msg.variance], (1, 1))
+
+
+@converter("sensor_msgs/msg/MagneticField")
+def _magnetic_field(msg, sensor):
+    return _xyz(msg.magnetic_field), _known(msg.magnetic_field_covariance, (3, 3))
 
 
 @converter("geometry_msgs/msg/PointStamped")

@@ -11,7 +11,7 @@ from undrift_ros.convert import seconds, to_message
 from undrift_ros.replay import read
 
 if __name__ == "__main__":
-    robot = rexrov.rexrov
+    robot = rexrov.rexrov()
     sensors = {**robot.imus, **robot.sensors}
     out = {}
     for topic, name, msg, now in read(sys.argv[1]):

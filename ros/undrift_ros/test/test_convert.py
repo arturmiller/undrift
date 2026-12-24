@@ -3,10 +3,10 @@
 import numpy as np
 import pytest
 from geometry_msgs.msg import TwistWithCovarianceStamped
-from sensor_msgs.msg import FluidPressure, Imu, NavSatFix
+from sensor_msgs.msg import FluidPressure, Imu, MagneticField, NavSatFix
 from undrift_ros.convert import converter, quaternion, rotation, to_message, to_odometry
 
-from undrift import DVL, GPS, IMU, Depth, Pressure, Robot, Start, Wheels
+from undrift import DVL, GPS, IMU, Compass, Depth, Magnetometer, Pressure, Robot, Start, Wheels
 from undrift.state import rotation_from_rpy, so3_exp
 
 
@@ -67,6 +67,24 @@ def test_twist_for_wheels_and_dvl():
     dvl = to_message("/o", name, msg, DVL("/o", at=at))
     np.testing.assert_allclose(dvl.value, [1, 0, 0])
     np.testing.assert_allclose(dvl.covariance, np.diag([1, 2, 3]))
+
+
+def test_magnetic_field():
+    field = (0.0, 2e-5, -4e-5)
+    msg = MagneticField()
+    msg.magnetic_field.y, msg.magnetic_field.z = field[1:]
+    s = Magnetometer("/m", at=(0, 0, 0), field=field)
+    m = to_message("/m", "sensor_msgs/msg/MagneticField", msg, s)
+    np.testing.assert_allclose(s.read(m.value, m.covariance)[0], s.field)
+
+
+def test_heading_from_an_imu_with_its_own_filter():
+    msg = Imu()
+    q = quaternion(rotation_from_rpy(0.1, 0.2, 2.5))
+    msg.orientation.x, msg.orientation.y, msg.orientation.z, msg.orientation.w = q.tolist()
+    m = to_message("/c", "sensor_msgs/msg/Imu", msg, Compass("/c"))
+    np.testing.assert_allclose(m.value, [2.5])
+    assert m.covariance is None
 
 
 def test_unknown_type_and_own_converter():
