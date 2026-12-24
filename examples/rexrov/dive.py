@@ -20,8 +20,8 @@ FILE = HERE.parent.parent / "tests/data/rexrov_dive.npz"
 def load(path=FILE):
     """The messages in the order of their arrival, and the true motion."""
     data = np.load(path)
-    messages = []
-    for topic in [*rexrov.rexrov.imus, *rexrov.rexrov.sensors]:
+    messages, robot = [], rexrov.rexrov()
+    for topic in [*robot.imus, *robot.sensors]:
         variances = data.get(f"{topic} variances")
         rows = zip(data[f"{topic} times"], data[f"{topic} values"], strict=True)
         for i, ((t, arrival), value) in enumerate(rows):
@@ -39,12 +39,15 @@ if __name__ == "__main__":
 
     filter = sys.argv[1] if len(sys.argv) > 1 else "ekf"
     messages, truth = load()
-    track = rexrov.rexrov.run(messages, rexrov.start, filter)
-    gps = rexrov.rexrov.sensors[f"{rexrov.NAME}/fix"]
+    tracks = {
+        "With magnetometer": rexrov.rexrov().run(messages, rexrov.start, filter),
+        "Without": rexrov.rexrov(False).run(messages, rexrov.start, filter),
+    }
+    gps = rexrov.rexrov().sensors[f"{rexrov.NAME}/fix"]
     fixes = [m for m in messages if m.topic == gps.topic]
     times = np.array([m.t for m in fixes])
     gap = np.argmax(np.diff(times))
     points = np.array([gps.frame.from_latlon(*m.value) for m in fixes])
     title = "RexROV in Gazebo: position from above"
-    figure(truth, {filter.upper(): track}, points, (times[gap], times[gap + 1]), title,
+    figure(truth, tracks, points, (times[gap], times[gap + 1]), title,
            f"docs/rexrov_{filter}.png", legend=(0.25, 0.2))  # fmt: skip

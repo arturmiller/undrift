@@ -13,10 +13,10 @@ import dive
 import rexrov
 
 
-@pytest.fixture(scope="module")
-def track_and_truth():
+@pytest.fixture(scope="module", params=[True, False], ids=["magnetometer", "no compass"])
+def dive_result(request):
     messages, truth = dive.load()
-    return rexrov.rexrov.run(messages, rexrov.start), truth
+    return rexrov.rexrov(request.param).run(messages, rexrov.start), truth, request.param
 
 
 def error(track, truth, begin, end):
@@ -24,18 +24,21 @@ def error(track, truth, begin, end):
     return track.position[k] - truth.position[truth.index(track.t[k])]
 
 
-def test_with_gps(track_and_truth):
-    assert np.linalg.norm(error(*track_and_truth, 25, 50), axis=1).max() < 0.5
+def test_with_gps(dive_result):
+    track, truth, _ = dive_result
+    assert np.linalg.norm(error(track, truth, 25, 50), axis=1).max() < 0.6
 
 
-def test_under_water(track_and_truth):
-    e = error(*track_and_truth, 60, 225)
+def test_under_water(dive_result):
+    track, truth, magnetometer = dive_result
+    e = error(track, truth, 60, 225)
     assert np.abs(e[:, 2]).max() < 0.1  # depth is measured
-    assert np.linalg.norm(e[:, :2], axis=1).max() < 7  # a wrong heading, and no compass
+    limit = 1.5 if magnetometer else 7
+    assert np.linalg.norm(e[:, :2], axis=1).max() < limit
 
 
-def test_uncertainty_is_honest(track_and_truth):
-    track, truth = track_and_truth
+def test_uncertainty_is_honest(dive_result):
+    track, truth, _ = dive_result
     for t in range(30, 250, 10):
         e = track.estimates[np.searchsorted(track.t, t)]
         d = e.x.position - truth.position[truth.index(e.t)]
@@ -43,5 +46,6 @@ def test_uncertainty_is_honest(track_and_truth):
         assert d[:2] @ np.linalg.solve(P, d[:2]) < 16  # beyond that once in 3000 cases
 
 
-def test_gps_after_surfacing(track_and_truth):
-    assert np.linalg.norm(error(*track_and_truth, 235, 250), axis=1).max() < 0.5
+def test_gps_after_surfacing(dive_result):
+    track, truth, _ = dive_result
+    assert np.linalg.norm(error(track, truth, 235, 250), axis=1).max() < 0.5

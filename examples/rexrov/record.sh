@@ -15,7 +15,7 @@ launch=$!
 python3 "$here/gnss_bridge.py" &
 gnss=$!
 m=/model/rexrov
-ros2 bag record -o "$out" --topics $m/imu $m/dvl/velocity $m/sea_pressure $m/fix $m/odometry \
+ros2 bag record -o "$out" --topics $m/imu $m/dvl/velocity $m/sea_pressure $m/magnetometer $m/fix $m/odometry \
   > /tmp/bag.log 2>&1 &
 bag=$!
 python3 "$here/pilot.py" $model

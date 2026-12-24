@@ -93,11 +93,20 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
         works = available.get(topic, lambda t, x: True)
         std = np.sqrt(np.diag(sensor.R))
         first = round(delays.get(topic, 0) * RATE)
+        layout, errors, walks = dict(LAYOUT), np.zeros(0), np.zeros(0)
+        for name, (sigma, walk) in sensor.learns.items():
+            n = np.size(sigma)
+            layout[f"{topic} {name}"] = slice(9 + len(errors), 9 + len(errors) + n)
+            errors = np.concatenate([errors, rng.normal(size=n) * sigma])
+            walks = np.concatenate([walks, np.full(n, walk / np.sqrt(rates[topic]))])
         for i in range(first, len(truth.t), round(RATE / rates[topic])):
             x = truth.state(truth.t[i])
+            if len(errors):
+                errors = errors + rng.normal(size=len(errors)) * walks
+                x = State(x.R, np.concatenate([x.vector, errors]), layout, x.gyro)
             if works(truth.t[i], x):
                 z = sensor.expected(x) + rng.normal(size=sensor.dim) * std
-                messages.append(Message(truth.t[i], topic, z))
+                messages.append(Message(truth.t[i], topic, sensor.message_value(z)))
     latency = latency or {}
     return sorted(messages, key=lambda m: m.t + latency.get(m.topic, 0))  # stable: IMUs first
 

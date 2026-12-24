@@ -5,18 +5,24 @@ and Gazebo. Unlike the simulation in `undrift.sim`, this one shares no code with
 
 ![RexROV](../../docs/rexrov_ekf.png)
 
-The vehicle travels 153 m, 173 seconds of it without GPS. The start position is wrong by 3 m and
-the heading by 10 degrees, and there is no compass.
+The vehicle travels 153 m, 174 seconds of it without GPS. The start position is wrong by 3 m and
+the heading by 10 degrees.
 
 | | EKF | UKF |
 |---|---|---|
-| Error after 20 s (RMS) | 1.74 m | 1.81 m |
-| Largest error, just before surfacing | 5.16 m | 5.34 m |
+| With magnetometer: error after 20 s (RMS) | 0.12 m | 0.13 m |
+| largest error | 0.23 m | 0.23 m |
+| Without: error after 20 s (RMS) | 1.23 m | 1.29 m |
+| largest error, just before surfacing | 3.82 m | 3.99 m |
 
-The error comes from the heading. The short stretch at the surface is not enough to learn the bias
-of the gyro well, so the heading drifts by 12 degrees under water. The filter knows: it states an
-uncertainty of 8.6 degrees. This is a single dive. The same plan with new sensor noise gave 1.22 m
-RMS and 3.68 m at most.
+**Without a magnetometer the error is one of the heading.** The short stretch at the surface is not
+enough to learn the bias of the gyro well, so the heading drifts under water. The magnetometer stops
+that, although the vehicle has a field of its own of up to 3 % of the earth's, which undrift learns
+in the turns.
+
+This is a single dive, and a friendly one for the magnetometer: the field is the same everywhere and
+that of the vehicle is constant. On a real vehicle the thruster currents change it. Two earlier
+dives without a magnetometer gave 1.22 m and 1.74 m RMS.
 
 ## Without ROS
 
@@ -43,7 +49,8 @@ This takes about 7 minutes on two cores and needs no display. To watch undrift l
 - **Thrusters:** the pose of each thruster was applied twice, so they pushed in wrong directions.
   Their propeller diameter was missing, and with the default of 2 cm the vehicle tumbled.
 - **Ballast:** it floated up with 5.9 kN.
-- **Sensors:** noise and bias for the IMU, 100 instead of 50 Hz, GNSS on, camera off.
+- **Sensors:** noise and bias for the IMU, 100 instead of 50 Hz, GNSS on, camera off. The noise of
+  the magnetometer was twice the earth's field. Now it is 0.6 % of it, plus a bias.
 
 ## Files
 

@@ -67,13 +67,25 @@ class _Estimator:
     def _start(self, layout, extra_std, gyro=None):
         """State and covariance at ``base_link`` for the start guess."""
         s = self.start
+        layout = dict(layout)
+        n = 9 + 3 * len(extra_std)
+        learned, walks = [np.zeros(0)], [np.zeros(n)]
+        for sensor in self.robot.sensors.values():
+            for name, (sigma, walk) in sensor.learns.items():
+                sigma = np.atleast_1d(np.asarray(sigma, dtype=float))
+                layout[f"{sensor.topic} {name}"] = slice(n, n + len(sigma))
+                learned.append(sigma)
+                walks.append(np.full(len(sigma), walk))
+                n += len(sigma)
+        self._walk = np.concatenate(walks)  # of the errors that the sensors learn
         std = np.concatenate(
             [
                 np.radians([s.tilt_std_deg, s.tilt_std_deg, s.yaw_std_deg]),
                 np.repeat([s.velocity_std, s.position_std, *extra_std], 3),
+                *learned,
             ]
         )
-        vector = np.concatenate([s.velocity, s.position, np.zeros(3 * len(extra_std))])
+        vector = np.concatenate([s.velocity, s.position, np.zeros(n - 9)])
         x = State(rotation_from_rpy(0.0, 0.0, np.radians(s.yaw_deg)), vector, layout, gyro)
         return x, _covariance(x, std**2)
 
@@ -226,7 +238,7 @@ class Estimator(_Estimator):
     def _advance(self, t):
         dt = t - self.t
         if dt > 0:
-            q = np.zeros(self.x.dim)
+            q = self._walk**2 * dt
             q[0:3], q[3:6] = self._imu.noise**2 * dt
             q[9:12], q[12:15] = self._imu.bias_walk**2 * dt
             motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt)
@@ -309,7 +321,7 @@ class CoastingEstimator(_Estimator):
         """Random changes of speed and turn rate, and what they do to position and rotation."""
         c, eye = self.robot.coasting, np.eye(3)
         rot, vel, pos, omega = (slice(i, i + 3) for i in (0, 3, 6, 9))
-        Q = np.zeros((12, 12))
+        Q = np.diag(self._walk**2 * dt)
         Q[vel, vel] = c.accel_noise**2 * dt * eye
         Q[pos, pos] = c.accel_noise**2 * dt**3 / 3 * eye
         Q[pos, vel] = Q[vel, pos] = c.accel_noise**2 * dt**2 / 2 * eye

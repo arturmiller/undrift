@@ -64,6 +64,21 @@ Dropping such fixes gives 1.13 m, using them as if they were new 0.81 m.
 
 A message may bring its own covariance. It is used unless the sensor was given a `noise`.
 
+## Heading
+
+`Magnetometer` takes the magnetic field, `Compass` a finished heading. Both have errors that stay
+the same for long, such as the field of the robot itself. The filter learns them along the way.
+
+```python
+from undrift import Compass, Magnetometer
+
+vessel.add(Magnetometer("/mag", at=(0, 0, 1), field=(0.2e-6, 18e-6, -46e-6)))  # east, north, up
+vessel.add(Compass("/heading"))
+```
+
+In the simulated AUV a magnetometer brings the error just before surfacing from 2.20 m down to
+0.30 m (24 dives, EKF).
+
 ## Your own sensor
 
 Say what it should measure. The Jacobian is computed for you.
@@ -78,6 +93,18 @@ def depth(x):
 
 
 auv.add(depth("/my_depth"))
+```
+
+A sensor can have errors that the filter learns, with their size and random walk. The function gets
+them as arguments:
+
+```python
+@sensor(dim=1, noise=0.05, learns={"offset": (0.5, 0.0)})
+def shifted_depth(x, offset):
+    return -x.position[2] + offset[0]
+
+
+auv.add(shifted_depth("/other_depth"))
 ```
 
 ## Conventions
@@ -112,9 +139,9 @@ Reproduce with `uv run examples/rover.py`, `uv run examples/auv.py` and
 
 ### RexROV in Gazebo
 
-A dive in POSIM, a simulator that shares no code with undrift: 153 m, 173 seconds of it without
-GPS, with a start heading that is 10 degrees off and no compass. The EKF is off by 1.74 m RMS and by
-5.16 m at most, just before surfacing. See [examples/rexrov](examples/rexrov/README.md).
+A dive in POSIM, a simulator that shares no code with undrift: 153 m, 174 seconds of it without
+GPS, with a start heading that is 10 degrees off. The EKF is off by 0.12 m RMS, and by 1.23 m
+without the magnetometer. See [examples/rexrov](examples/rexrov/README.md).
 
 ![RexROV](docs/rexrov_ekf.png)
 
@@ -157,7 +184,8 @@ weighted centre would measure, because the lever-arm terms cancel there. So the 
 values. The offset between the IMUs is tracked all along, so when one fails, the bias of the
 others is already known.
 
-Without an IMU the state has 12 values: the turn rate takes the place of the biases.
+Without an IMU the state has 12 values: the turn rate takes the place of the biases. Errors that
+sensors learn are added to that, for example 3 values for a magnetometer.
 
 ## Known limits
 
@@ -173,7 +201,7 @@ Without an IMU the state has 12 values: the turn rate takes the place of the bia
 
 ## Next
 
-A compass, outlier test, real recordings, and Rust for the parts
+A comparison with robot_localization, outlier test, real recordings, and Rust for the parts
 that profiling shows to be slow.
 
 ## Development

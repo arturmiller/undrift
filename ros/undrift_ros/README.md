@@ -32,9 +32,10 @@ They are looked up on the running system, so there is nothing to configure.
 
 | Type | For |
 |---|---|
-| `sensor_msgs/Imu` | `IMU` |
+| `sensor_msgs/Imu` | `IMU`, or `Compass` for the heading in its orientation |
 | `sensor_msgs/NavSatFix` | `GPS` with a `LocalFrame` |
 | `sensor_msgs/FluidPressure` | `Pressure` |
+| `sensor_msgs/MagneticField` | `Magnetometer` |
 | `geometry_msgs/PointStamped` | `GPS` in local metres, `Depth` |
 | `geometry_msgs/TwistStamped`, `TwistWithCovarianceStamped`, `nav_msgs/Odometry` | `Wheels`, `DVL` |
 | `posim_interfaces/DVL` | `DVL` |

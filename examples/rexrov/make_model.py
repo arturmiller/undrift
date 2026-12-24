@@ -20,8 +20,13 @@ GYRO = (2e-4 * IMU_RATE**0.5, 1.5e-3, 5e-4)  # rad/s
 ACCEL = (1.5e-3 * IMU_RATE**0.5, 3e-2, 1e-2)  # m/s^2
 
 
+# Of the magnetometer, in gauss, where the earth has 0.5. The bias is the field of the vehicle.
+MAGNETOMETER = (0.003, 0.012, 0.004)
+MAGNETOMETER_RATE = 10.0  # Hz
+
+
 def noise(parent, name, stddev, bias, bias_stddev):
-    group = ET.SubElement(parent, name)
+    group = ET.SubElement(parent, name) if name else parent
     for axis in "xyz":
         element = ET.SubElement(ET.SubElement(group, axis), "noise", type="gaussian")
         values = {"mean": 0, "stddev": stddev, "bias_mean": bias, "bias_stddev": bias_stddev}
@@ -47,6 +52,11 @@ def adapt(path):
     errors = ET.SubElement(imu, "imu")
     noise(errors, "angular_velocity", *GYRO)
     noise(errors, "linear_acceleration", *ACCEL)
+
+    magnetometer = model.find(".//sensor[@type='magnetometer']")
+    magnetometer.find("update_rate").text = str(MAGNETOMETER_RATE)
+    magnetometer.remove(magnetometer.find("magnetometer"))  # had a noise of twice the field
+    noise(ET.SubElement(magnetometer, "magnetometer"), None, *MAGNETOMETER)
 
     model.find("plugin[@name='posim::Gnss']/enabled").text = "true"
 
