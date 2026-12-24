@@ -78,12 +78,15 @@ class Robot:
     """A robot is a list of its sensors. The filter state follows from them.
 
     ``coasting`` matters only without an IMU. Corrections that arrive up to
-    ``max_delay`` seconds late are still used.
+    ``max_delay`` seconds late are still used. Measurements that do not fit are
+    left out. After ``patience`` seconds the filter considers that it may be
+    wrong itself, see :mod:`undrift.watch`. ``None`` turns this check off.
     """
 
-    def __init__(self, *sensors, coasting=None, max_delay=1.0):
+    def __init__(self, *sensors, coasting=None, max_delay=1.0, patience=5.0):
         self.coasting = coasting or Coasting()
         self.max_delay = max_delay
+        self.patience = patience
         self.imus = {}
         self.sensors = {}
         for s in sensors:

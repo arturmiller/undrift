@@ -111,6 +111,17 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
     return sorted(messages, key=lambda m: m.t + latency.get(m.topic, 0))  # stable: IMUs first
 
 
+def with_fault(messages, topic, change, seed=0) -> list[Message]:
+    """The messages with those of one topic passed through ``change(t, value, rng)``."""
+    rng = np.random.default_rng([seed, 4])
+    return [
+        m._replace(value=change(m.t, np.asarray(m.value, dtype=float), rng))
+        if m.topic == topic
+        else m
+        for m in messages
+    ]
+
+
 def uncertain_start(truth, seed=0, **std) -> Start:
     """A start guess whose error matches the uncertainty it states."""
     rng = np.random.default_rng([seed, 1])

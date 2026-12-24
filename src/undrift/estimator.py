@@ -14,6 +14,7 @@ from .filters import FILTERS
 from .imu import Change, VirtualIMU
 from .motion import CoastingMotion, StrapdownMotion
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
+from .watch import Watch
 
 log = logging.getLogger("undrift")
 SAME_TIME = 1e-9  # seconds
@@ -76,6 +77,7 @@ class _Estimator:
         self.late_messages = 0  # those that came too late to be used
         self.events = []
         self._order = count()
+        self._watch = Watch(robot.sensors, robot.patience, self._report)
         self._next = {s.topic: -np.inf for s in robot.sensors.values() if hasattr(s, "every")}
 
     def _start(self, layout, extra_std, gyro=None):
@@ -103,19 +105,30 @@ class _Estimator:
             return None
         return _Correction(message.t, next(self._order), message.topic, *reading)
 
-    def _correct(self, c):
-        sensor = self.robot.sensors[c.topic]
-        self.x, self.P = self.filter.update(self.x, self.P, sensor, c.z, c.R)
+    def _correct(self, sensor, z, R):
+        judged = self._watch.judge(self.t, sensor, self.x, self.P, z, R, self.filter.expect)
+        if judged is not None:
+            P, expected = judged
+            self.x, self.P = self.filter.correct(self.x, P, expected, z, R)
 
     def _apply_knowledge(self):
         """Things like no side slip, which come from no message."""
         for topic, due in self._next.items():
             if self.t >= due - 1e-9:
                 sensor = self.robot.sensors[topic]
-                self.x, self.P = self.filter.update(self.x, self.P, sensor, sensor.value, sensor.R)
+                self._correct(sensor, sensor.value, sensor.R)
                 self._next[topic] = self.t + sensor.every
 
+    def _memory(self):
+        """What has to be restored when going back in time, besides the estimate."""
+        return dict(self._next), self._watch.state
+
+    def _recall(self, memory):
+        self._next, self._watch.state = dict(memory[0]), memory[1]
+
     def _report(self, t, text):
+        if (t, text) in self.events[-20:]:
+            return  # said already, before going back in time
         self.events.append((t, text))
         log.warning("%.3f s: %s", t, text)
 
@@ -156,7 +169,8 @@ class Estimator(_Estimator):
         t = message.t
         if message.topic in self.robot.imus:
             value = np.asarray(message.value, dtype=float)
-            self.late_messages += not self.imus.push(t, message.topic, value)
+            if np.all(np.isfinite(value)):  # otherwise it counts as silent
+                self.late_messages += not self.imus.push(t, message.topic, value)
         else:
             correction = self._read(message)
             if correction is not None:
@@ -195,8 +209,8 @@ class Estimator(_Estimator):
             items.append(item)
             if before[0] <= correction.t + SAME_TIME:
                 break
-        self.t, self.x, self.P, self._previous, self._reading, next_, self._imu = before
-        self._next = dict(next_)
+        self.t, self.x, self.P, self._previous, self._reading, known, self._imu = before
+        self._recall(known)
         while self._done and self._done[-1].t > self.t + SAME_TIME:
             heapq.heappush(self._waiting, self._done.pop())
         for item in reversed(items):
@@ -206,7 +220,7 @@ class Estimator(_Estimator):
         """Process an IMU reading, or a change of the IMUs, and remember how to undo it."""
         if self.t is not None:
             self._correct_until(self.t)
-            before = (self.t, self.x, self.P, self._previous, self._reading, dict(self._next))
+            before = (self.t, self.x, self.P, self._previous, self._reading, self._memory())
             self._history.append((item, (*before, self._imu)))
             oldest = self.t - self.max_delay
             while len(self._history) > 1 and self._history[1][1][0] <= oldest:
@@ -234,18 +248,31 @@ class Estimator(_Estimator):
         while self._waiting and self._waiting[0].t <= t + SAME_TIME:
             correction = heapq.heappop(self._waiting)
             self._advance(correction.t)
-            self._correct(correction)
+            self._correct(self.robot.sensors[correction.topic], correction.z, correction.R)
             self._done.append(correction)
 
     def _imu_at(self, t):
         (t0, before), (t1, after) = self._previous, self._reading
         return after if t1 <= t0 else before + (t - t0) / (t1 - t0) * (after - before)
 
+    def _shock(self):
+        """Extra noise when the IMU jumps from one reading to the next, by a blow or a fault.
+
+        What happened in between is unknown, up to the size of the jump.
+        """
+        (t0, before), (t1, after) = self._previous, self._reading
+        dt = t1 - t0
+        if dt <= 0:
+            return np.zeros(2)
+        jump = np.abs(after - before).reshape(2, 3).max(axis=1)
+        usual = 6 * np.sqrt(2 / dt) * self._imu.noise
+        return np.maximum(jump - usual, 0.0) ** 2 * dt
+
     def _advance(self, t):
         dt = t - self.t
         if dt > 0:
             q = self._walk**2 * dt
-            q[0:3], q[3:6] = self._imu.noise**2 * dt
+            q[0:3], q[3:6] = (self._imu.noise**2 + self._shock()) * dt
             q[9:12], q[12:15] = self._imu.bias_walk**2 * dt
             motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt)
             Q = _covariance(self.x, q)
@@ -295,7 +322,8 @@ class CoastingEstimator(_Estimator):
         elif self._history[0][0].t <= correction.t + SAME_TIME:
             repeat = [correction]
             while self._history[-1][0].t > correction.t + SAME_TIME:
-                item, (self.t, self.x, self.P, self._next) = self._history.pop()
+                item, (self.t, self.x, self.P, known) = self._history.pop()
+                self._recall(known)
                 repeat.append(item)
             for c in sorted(repeat):
                 self._take(c)
@@ -305,13 +333,13 @@ class CoastingEstimator(_Estimator):
         return [Estimate(self.t, self.x, self.P)]
 
     def _take(self, correction):
-        self._history.append((correction, (self.t, self.x, self.P, dict(self._next))))
+        self._history.append((correction, (self.t, self.x, self.P, self._memory())))
         while self._history[0][0].t < correction.t - self.max_delay:
             self._history.popleft()
         if self.t is None:
             self.t = correction.t
         self._advance(correction.t)
-        self._correct(correction)
+        self._correct(self.robot.sensors[correction.topic], correction.z, correction.R)
         self._apply_knowledge()
 
     def _advance(self, t):

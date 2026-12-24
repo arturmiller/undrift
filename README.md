@@ -79,6 +79,19 @@ vessel.add(Compass("/heading"))
 In the simulated AUV a magnetometer brings the error just before surfacing from 2.20 m down to
 0.30 m (24 dives, EKF).
 
+## Faulty sensors
+
+A reading that is far from what the filter expects (4.5 standard deviations) is left out. If the
+sensor goes on like that for 5 seconds, either the sensor or the filter is wrong:
+
+- The sensor is ignored if its readings do not fit each other, if it repeats the same value, or if
+  another sensor contradicts it. It is used again once its readings fit.
+- Otherwise the filter follows the sensor, for example after a wrong start. If the sensor jumped
+  from one reading to the next, that takes 30 seconds, because filters drift away and sensors jump.
+
+`track.events` tells what happened, for example `/dvl is ignored, it repeats the same value`. The
+ROS node logs it as a warning. `Robot(..., patience=5.0)` sets the time, `None` turns the check off.
+
 ## Your own sensor
 
 Say what it should measure. The exact Jacobian is derived from your function.
@@ -224,6 +237,33 @@ The rover again, with 40 seconds without GPS. Mean of 24 simulated drives, EKF.
 In the last row nothing measures turns once GPS is gone, so the position is lost and so is an honest
 uncertainty. Reproduce with `uv run examples/no_imu.py 24`.
 
+### Faulty sensors
+
+Mean of 4 simulated drives, EKF. Before is the same filter without the check.
+
+| Robot | Fault | Error before (RMS) | Error now (RMS) |
+|---|---|---|---|
+| Rover | none | 0.20 m | 0.20 m |
+| Rover | GPS: 10 % outliers of 20 m | 1.69 m | 0.20 m |
+| Rover | GPS: 15 m off for 20 s | 4.61 m | 0.20 m |
+| Rover | GPS: stuck for 30 s | 6.35 m | 0.26 m |
+| Rover | Wheels: 5 % outliers of 3 m/s | 3.69 m | 0.20 m |
+| Rover | Wheels: slip 50 % for 5 s | 1.77 m | 0.20 m |
+| Rover | Wheels: say 0 for 30 s | 10.81 m | 0.23 m |
+| Rover | Wheels: stuck for 30 s | 7.45 m | 1.14 m |
+| Rover | IMU: spikes every 10 s | 0.99 m | 0.25 m |
+| AUV | none | 0.88 m | 0.88 m |
+| AUV | GPS: 10 % outliers of 20 m | 2.79 m | 0.81 m |
+| AUV | DVL: 5 % outliers of 3 m/s | 24.78 m | 0.88 m |
+| AUV | DVL: says 0 for 10 s | 5.46 m | 0.91 m |
+| AUV | DVL: noise for 20 s | 11.44 m | 0.95 m |
+| AUV | DVL: stuck for 30 s | 4.46 m | 4.63 m |
+| AUV | Depth: 5 % outliers of 5 m | 1.13 m | 0.88 m |
+| AUV | IMU: spikes every 10 s | 9.73 m | 2.08 m |
+
+A DVL that is stuck at a likely speed goes unnoticed under water, because nothing contradicts it.
+Reproduce with `uv run examples/faults.py 4`.
+
 ## How it works
 
 Orientations are not vectors, so the state has its own plus and minus. The filters use only those
@@ -248,18 +288,19 @@ sensors learn are added to that, for example 3 values for a magnetometer.
 
 - Without an IMU, quick manoeuvres need a larger `Coasting` noise. Fast vehicles such as drones need an IMU.
 - The turn rate from the wheels is simulated without the scale error and slip of real wheels.
-- A failing IMU is noticed only when it goes silent. One that sends wrong values is not.
+- A failing IMU is noticed only when it goes silent. Short spikes do little harm, but an IMU that
+  keeps sending wrong values is not found.
+- A sensor that is slightly wrong all the time, by less than a few standard deviations, is believed.
 - After a gap in all IMUs the estimate goes on, but it cannot know what happened in between.
 - The start yaw must be known to roughly 10 degrees. At 30 degrees the EKF gets overconfident.
 - Except for the RexROV, the simulation draws measurements from the same sensor models the filter
-  uses. Real sensors have
-  outliers, delays and mounting errors that are not simulated yet.
+  uses, with faults only where stated. Mounting errors are not simulated yet.
 - Late messages are inserted in time, but estimates that were already returned do not change.
 
 ## Next
 
-An outlier test, real recordings, and Rust for the parts
-that profiling shows to be slow.
+Finding an IMU that sends wrong values, real recordings, and Rust for the parts that profiling
+shows to be slow.
 
 ## Development
 
