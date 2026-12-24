@@ -8,6 +8,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .estimator import CoastingEstimator, Estimate, Estimator
+from .explain import Explanation, explain
 from .sensors import IMU, MissingMountError, Sensor
 
 
@@ -102,6 +103,14 @@ class Robot:
             raise MissingMountError(f"Still waiting for TF: {', '.join(waiting)}")
         kind = Estimator if self.imus else CoastingEstimator
         return kind(self, start, filter, self.max_delay)
+
+    def explain(self, start: Start | None = None) -> Explanation:
+        """The equations of this robot, taken from the code.
+
+        In a notebook they appear as formulas. Otherwise ``print`` it, or
+        ``save`` it as Markdown, LaTeX or HTML.
+        """
+        return explain(self, start)
 
     def run(self, messages, start: Start, filter="ekf") -> Track:
         """Process recorded messages and return the estimated track."""

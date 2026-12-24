@@ -49,3 +49,9 @@ def test_uncertainty_is_honest(dive_result):
 def test_gps_after_surfacing(dive_result):
     track, truth, _ = dive_result
     assert np.linalg.norm(error(track, truth, 235, 250), axis=1).max() < 0.5
+
+
+def test_equations_in_the_docs_are_up_to_date():
+    path = Path(__file__).parent.parent / "docs/rexrov_equations.md"
+    shown = rexrov.rexrov().explain(rexrov.start).markdown()
+    assert path.read_text(encoding="utf-8") == shown, "save them again with explain(...).save(...)"

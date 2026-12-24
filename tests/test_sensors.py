@@ -10,7 +10,6 @@ from undrift import (
     MissingMountError,
     NoSideSlip,
     Robot,
-    Sensor,
     Start,
     Wheels,
     sensor,
@@ -36,7 +35,7 @@ def busy_state(*sensors):
 @pytest.mark.parametrize("sensor", SENSORS, ids=lambda s: type(s).__name__)
 def test_jacobian_matches_numeric(sensor, without_imu):
     x = busy_state(FlatGround()) if without_imu else busy_state()
-    np.testing.assert_allclose(sensor.jacobian(x), Sensor.jacobian(sensor, x), atol=1e-7)
+    np.testing.assert_allclose(sensor.jacobian(x), sensor.numeric_jacobian(x), atol=1e-7)
 
 
 def test_velocity_at_is_the_derivative_of_position_at():
@@ -46,7 +45,9 @@ def test_velocity_at_is_the_derivative_of_position_at():
     velocity = np.gradient(truth.position + truth.R @ point, truth.t, axis=0)
     for t in range(1, 20, 3):
         x = truth.state(t, origin=(0.5, 0.1, -0.2))
-        np.testing.assert_allclose(x.velocity_at(point), x.R.T @ velocity[t * 2000], atol=1e-3)
+        np.testing.assert_allclose(
+            x.velocity_at(point), x.rotation.T @ velocity[t * 2000], atol=1e-3
+        )
 
 
 @pytest.mark.parametrize("make", [lambda: GPS("/fix"), lambda: IMU("/imu")])

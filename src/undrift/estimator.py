@@ -46,6 +46,20 @@ def _covariance(x, variances):
     return T * variances @ T.T
 
 
+def add_learned(layout, n, robot):
+    """Append what the sensors learn: new layout, standard deviations and random walks."""
+    layout = dict(layout)
+    learned, walks = [np.zeros(0)], [np.zeros(n)]
+    for sensor in robot.sensors.values():
+        for name, (sigma, walk) in sensor.learns.items():
+            sigma = np.atleast_1d(np.asarray(sigma, dtype=float))
+            layout[f"{sensor.topic} {name}"] = slice(n, n + len(sigma))
+            learned.append(sigma)
+            walks.append(np.full(len(sigma), walk))
+            n += len(sigma)
+    return layout, learned, walks
+
+
 class _Estimator:
     """What estimators with and without an IMU have in common.
 
@@ -67,16 +81,8 @@ class _Estimator:
     def _start(self, layout, extra_std, gyro=None):
         """State and covariance at ``base_link`` for the start guess."""
         s = self.start
-        layout = dict(layout)
-        n = 9 + 3 * len(extra_std)
-        learned, walks = [np.zeros(0)], [np.zeros(n)]
-        for sensor in self.robot.sensors.values():
-            for name, (sigma, walk) in sensor.learns.items():
-                sigma = np.atleast_1d(np.asarray(sigma, dtype=float))
-                layout[f"{sensor.topic} {name}"] = slice(n, n + len(sigma))
-                learned.append(sigma)
-                walks.append(np.full(len(sigma), walk))
-                n += len(sigma)
+        layout, learned, walks = add_learned(layout, 9 + 3 * len(extra_std), self.robot)
+        n = max(part.stop for part in layout.values())
         self._walk = np.concatenate(walks)  # of the errors that the sensors learn
         std = np.concatenate(
             [
@@ -246,7 +252,7 @@ class Estimator(_Estimator):
             self.x, self.P = self.filter.predict(self.x, self.P, motion, Q)
             self.t = t
         x = self.x
-        self.x = State(x.R, x.vector, x.layout, self._imu_at(t)[:3], x.origin)
+        self.x = State(x.rotation, x.vector, x.layout, self._imu_at(t)[:3], x.origin)
 
     def _change_imus(self, change):
         """Express the same estimate for the new set of IMUs."""
@@ -255,7 +261,7 @@ class Estimator(_Estimator):
         vector = x.vector.copy()
         vector[6:12] += change.bias_step
         P[range(9, 15), range(9, 15)] += change.bias_variance
-        self.x, self.P = State(x.R, vector, x.layout, change.value[:3], x.origin), P
+        self.x, self.P = State(x.rotation, vector, x.layout, change.value[:3], x.origin), P
         self._reading = (change.t, change.value)
 
 
@@ -313,7 +319,7 @@ class CoastingEstimator(_Estimator):
         if dt <= 0:
             return
         motion = CoastingMotion(dt)
-        Q = self._noise(motion(self.x).R, dt)
+        Q = self._noise(motion(self.x).rotation, dt)
         self.x, self.P = self.filter.predict(self.x, self.P, motion, Q)
         self.t = t
 

@@ -103,7 +103,7 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
             x = truth.state(truth.t[i])
             if len(errors):
                 errors = errors + rng.normal(size=len(errors)) * walks
-                x = State(x.R, np.concatenate([x.vector, errors]), layout, x.gyro)
+                x = State(x.rotation, np.concatenate([x.vector, errors]), layout, x.gyro)
             if works(truth.t[i], x):
                 z = sensor.expected(x) + rng.normal(size=sensor.dim) * std
                 messages.append(Message(truth.t[i], topic, sensor.message_value(z)))
@@ -136,7 +136,7 @@ def consistency(track, truth, times) -> float:
     values = []
     for i in np.searchsorted(track.t, times):
         e = track.estimates[i]
-        d = State(e.x.R, e.x.vector[:6], LAYOUT).minus(truth.state(e.t, e.x.origin))
+        d = State(e.x.rotation, e.x.vector[:6], LAYOUT).minus(truth.state(e.t, e.x.origin))
         values.append(d @ np.linalg.solve(e.P[:9, :9], d) / 9)
     return float(np.mean(values))
 

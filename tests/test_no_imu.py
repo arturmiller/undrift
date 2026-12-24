@@ -69,7 +69,7 @@ def test_something_has_to_tell_roll_and_pitch():
 
     @sensor(dim=3, noise=0.01, gives_level=True)
     def up(x):
-        return x.R[2]
+        return x.rotation[2]
 
     assert robot.add(up("/level")).run([], Start()).estimates == []
 

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from .state import rotation_from_rpy, skew
+from . import symbolic
+from .state import rotation_from_rpy
 
 
 class MissingMountError(ValueError):
@@ -86,7 +87,15 @@ class Sensor(Mounted):
         raise NotImplementedError
 
     def jacobian(self, x) -> np.ndarray:
-        """Derivative of :meth:`expected`. Numeric unless overridden."""
+        """Derivative of :meth:`expected`.
+
+        It is read from the code of :meth:`expected` where that is possible, see
+        :mod:`undrift.symbolic`, and numeric otherwise. Override it if you must.
+        """
+        H = symbolic.jacobian(self, x)
+        return self.numeric_jacobian(x) if H is None else H
+
+    def numeric_jacobian(self, x) -> np.ndarray:
         step = 1e-6
         J = np.empty((self.dim, x.dim))
         d = np.zeros(x.dim)
@@ -148,12 +157,6 @@ class GPS(Sensor):
     def expected(self, x):
         return x.position_at(self.at)
 
-    def jacobian(self, x):
-        J = np.zeros((3, x.dim))
-        J[:, 0:3] = -skew(x.R @ (self.at - x.origin))
-        J[:, x.layout["position"]] = np.eye(3)
-        return J
-
 
 class _BodyVelocity(Sensor):
     """Velocity of the mounting point along some axes of the sensor frame."""
@@ -162,11 +165,6 @@ class _BodyVelocity(Sensor):
 
     def expected(self, x):
         return (self.R_mount.T @ x.velocity_at(self.at))[list(self.axes)]
-
-    def jacobian(self, x):
-        J = -skew(self.at - x.origin) @ x.angular_velocity_jacobian()
-        J[:, x.layout["velocity"]] = x.R.T  # zero for the rotation, see State
-        return (self.R_mount.T @ J)[list(self.axes)]
 
 
 class Wheels(_BodyVelocity):
@@ -190,12 +188,6 @@ class Wheels(_BodyVelocity):
         if not self.yaw_rate:
             return speed
         return np.append(speed, self.R_mount[:, 2] @ x.angular_velocity)
-
-    def jacobian(self, x):
-        J = super().jacobian(x)
-        if not self.yaw_rate:
-            return J
-        return np.vstack([J, self.R_mount[:, 2] @ x.angular_velocity_jacobian()])
 
 
 class NoSideSlip(_BodyVelocity):
@@ -232,12 +224,7 @@ class FlatGround(Sensor):
         self.value = np.zeros(self.dim)
 
     def expected(self, x):
-        return x.R[2, :2]  # the forward and left axes point neither up nor down
-
-    def jacobian(self, x):
-        J = np.zeros((2, x.dim))
-        J[:, 0:3] = (x.R.T @ skew((0.0, 0.0, 1.0)))[:2]
-        return J
+        return x.rotation[2, :2]  # the forward and left axes point neither up nor down
 
 
 class DVL(_BodyVelocity):
@@ -257,15 +244,12 @@ class Depth(Sensor):
     def expected(self, x):
         return -x.position_at(self.at)[2:]
 
-    def jacobian(self, x):
-        J = np.zeros((1, x.dim))
-        J[:, 0:3] = skew(x.R @ (self.at - x.origin))[2:]
-        J[0, x.layout["position"].stop - 1] = -1.0
-        return J
-
 
 class Pressure(Depth):
-    """Water pressure in pascal. ``surface`` is the pressure at the surface."""
+    """Water pressure in pascal, which the filter converts to a height in metres.
+
+    ``surface`` is the pressure at the surface.
+    """
 
     noise = 500.0  # pascal, like the message, about 5 cm
 
@@ -321,15 +305,7 @@ class Magnetometer(Sensor):
         return z * self.strength
 
     def expected(self, x):
-        return self.R_mount.T @ (x.R.T @ self.field + self.own(x, "bias"))
-
-    def jacobian(self, x):
-        J = np.zeros((3, x.dim))
-        J[:, 0:3] = x.R.T @ skew(self.field)
-        key = f"{self.topic} bias"
-        if key in x.layout:
-            J[:, x.layout[key]] = np.eye(3)
-        return self.R_mount.T @ J
+        return self.R_mount.T @ (x.rotation.T @ self.field + self.own(x, "bias"))
 
 
 class Compass(Sensor):
@@ -397,6 +373,7 @@ def sensor(dim, noise, gives_level=False, learns=None):
                 "gives_level": gives_level,
                 "learns": learns,
                 "expected": expected,
+                "function": staticmethod(function),
                 "__doc__": function.__doc__,
             },
         )

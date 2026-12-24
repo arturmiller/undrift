@@ -17,27 +17,27 @@ class StrapdownMotion:
 
     def __call__(self, x):
         dt = self.dt
-        acc = x.R @ (self.accel - x["accel_bias"]) + GRAVITY
+        acc = x.rotation @ (self.accel - x["accel_bias"]) + GRAVITY
         vector = x.vector.copy()
         vector[0:3] += acc * dt
         vector[3:6] += x["velocity"] * dt + 0.5 * acc * dt**2
-        R = x.R @ so3_exp((self.gyro - x["gyro_bias"]) * dt)
+        R = x.rotation @ so3_exp((self.gyro - x["gyro_bias"]) * dt)
         return State(R, vector, x.layout, self.gyro, x.origin)
 
     def jacobian(self, x):
         dt, L, eye = self.dt, x.layout, np.eye(3)
         rot, vel, pos = L["rotation"], L["velocity"], L["position"]
-        acc = x.R @ (self.accel - x["accel_bias"])
+        acc = x.rotation @ (self.accel - x["accel_bias"])
         turn = (self.gyro - x["gyro_bias"]) * dt
         after = self(x)
         F = np.eye(x.dim)
-        F[rot, L["gyro_bias"]] = -after.R @ (eye - 0.5 * skew(turn)) * dt
+        F[rot, L["gyro_bias"]] = -after.rotation @ (eye - 0.5 * skew(turn)) * dt
         F[vel, rot] = skew(GRAVITY) * dt
         F[vel, L["gyro_bias"]] = skew(after["velocity"]) @ F[rot, L["gyro_bias"]]
-        F[vel, L["accel_bias"]] = -x.R * dt
+        F[vel, L["accel_bias"]] = -x.rotation * dt
         F[pos, rot] = -skew(x["velocity"]) * dt - 0.5 * skew(acc) * dt**2
         F[pos, vel] = eye * dt
-        F[pos, L["accel_bias"]] = -0.5 * x.R * dt**2
+        F[pos, L["accel_bias"]] = -0.5 * x.rotation * dt**2
         return F
 
 
@@ -48,9 +48,9 @@ class CoastingMotion:
         self.dt = dt
 
     def __call__(self, x):
-        R = x.R @ so3_exp(x["angular_velocity"] * self.dt)
+        R = x.rotation @ so3_exp(x["angular_velocity"] * self.dt)
         vector = x.vector.copy()
-        vector[0:3] = R @ x.R.T @ x["velocity"]
+        vector[0:3] = R @ x.rotation.T @ x["velocity"]
         vector[3:6] += 0.5 * (x["velocity"] + vector[0:3]) * self.dt
         return State(R, vector, x.layout, x.gyro, x.origin)
 
@@ -60,9 +60,9 @@ class CoastingMotion:
             L[k] for k in ("rotation", "velocity", "position", "angular_velocity")
         )
         after = self(x)
-        turn = after.R @ x.R.T
+        turn = after.rotation @ x.rotation.T
         F = np.eye(x.dim)
-        F[rot, omega] = after.R @ (eye - 0.5 * skew(x["angular_velocity"] * dt)) * dt
+        F[rot, omega] = after.rotation @ (eye - 0.5 * skew(x["angular_velocity"] * dt)) * dt
         F[vel, vel] = turn
         F[pos, rot] = -0.5 * dt * skew(x["velocity"] + after["velocity"])
         F[pos, vel] = 0.5 * dt * (eye + turn)
