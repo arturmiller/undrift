@@ -91,6 +91,10 @@ class Sensor(Mounted):
         R = np.atleast_2d(np.asarray(covariance, dtype=float))
         return z, R if np.all(np.isfinite(R)) else self.R
 
+    def message_noise(self) -> np.ndarray:
+        """The covariance of the noise in the unit of the messages."""
+        return self.R
+
     def message_value(self, z) -> np.ndarray:
         """What a message would hold for measurement ``z``. The simulator needs it."""
         return z
@@ -306,6 +310,9 @@ class Pressure(Depth):
             covariance = np.asarray(covariance, dtype=float) / self.per_metre**2
         depth = (np.asarray(value, dtype=float) - self.surface) / self.per_metre
         return super().read(depth, covariance)
+
+    def message_noise(self):
+        return self.R * self.per_metre**2
 
     def message_value(self, z):
         return z * self.per_metre + self.surface
