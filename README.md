@@ -145,6 +145,18 @@ without the magnetometer. See [examples/rexrov](examples/rexrov/README.md).
 
 ![RexROV](docs/rexrov_ekf.png)
 
+On the same dive the EKF of robot_localization, with its best noise setting, comes to:
+
+| Error (RMS) | robot_localization | undrift |
+|---|---|---|
+| Magnetometer, sensors as they are | 1.56 m | 0.12 m |
+| Magnetometer, gyro and compass calibrated beforehand | 0.41 m | 0.12 m |
+| No magnetometer, gyro calibrated beforehand | 1.22 m | 1.23 m |
+
+undrift got the sensors as they are in all three. It learns their errors itself, which makes the
+difference. [How the comparison was made](examples/rexrov/robot_localization/README.md), and how fair
+it is.
+
 ### Several IMUs
 
 Add as many as you like, at different rates. The AUV dives for 3.5 minutes without GPS, and in the
@@ -201,7 +213,7 @@ sensors learn are added to that, for example 3 values for a magnetometer.
 
 ## Next
 
-A comparison with robot_localization, outlier test, real recordings, and Rust for the parts
+An outlier test, real recordings, and Rust for the parts
 that profiling shows to be slow.
 
 ## Development
