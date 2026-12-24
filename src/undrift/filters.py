@@ -2,27 +2,43 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 
 
-class EKF:
+class Expected(NamedTuple):
+    """What a sensor should measure in the current state, and how sure that is."""
+
+    z: np.ndarray
+    spread: np.ndarray  # covariance of z, without the noise of the sensor
+    cross: np.ndarray  # covariance between the state and z
+
+
+class Filter:
+    """Subclasses provide ``predict`` and ``expect``."""
+
+    def correct(self, x, P, expected, z, R):
+        S = expected.spread + R
+        K = np.linalg.solve(S, expected.cross.T).T
+        P_new = P - K @ S @ K.T
+        return x.plus(K @ (z - expected.z)), 0.5 * (P_new + P_new.T)
+
+
+class EKF(Filter):
     """Extended Kalman filter: linearize with Jacobians."""
 
     def predict(self, x, P, motion, Q):
         F = motion.jacobian(x)
         return motion(x), F @ P @ F.T + Q
 
-    def update(self, x, P, sensor, z, R):
+    def expect(self, x, P, sensor):
         H = sensor.jacobian(x)
-        r = z - sensor.expected(x)
-        S = H @ P @ H.T + R
-        K = np.linalg.solve(S, H @ P).T
-        x_new = x.plus(K @ r)
-        P_new = P - K @ S @ K.T
-        return x_new, 0.5 * (P_new + P_new.T)
+        cross = P @ H.T
+        return Expected(sensor.expected(x), H @ cross, cross)
 
 
-class UKF:
+class UKF(Filter):
     """Unscented Kalman filter: send sample states through the functions, no Jacobians."""
 
     mean_iterations = 3
@@ -43,16 +59,11 @@ class UKF:
         E = np.array([s.minus(mean) for s in samples])
         return mean, w * E.T @ E + Q
 
-    def update(self, x, P, sensor, z, R):
+    def expect(self, x, P, sensor):
         D, w = self._deviations(P)
         Z = np.array([sensor.expected(x.plus(d)) for d in D])
-        z_mean = Z.mean(axis=0)
-        E = Z - z_mean
-        S = w * E.T @ E + R
-        K = np.linalg.solve(S, w * E.T @ D).T
-        x_new = x.plus(K @ (z - z_mean))
-        P_new = P - K @ S @ K.T
-        return x_new, 0.5 * (P_new + P_new.T)
+        z = Z.mean(axis=0)
+        return Expected(z, w * (Z - z).T @ (Z - z), w * D.T @ (Z - z))
 
 
 FILTERS = {"ekf": EKF, "ukf": UKF}
