@@ -34,6 +34,17 @@ The recorded dive is in the repository:
 uv run examples/rexrov/dive.py ekf
 ```
 
+## Steer it yourself
+
+From the folder of the repository, then open <http://localhost:8000>:
+
+```
+docker run --rm -it --init --shm-size=1g -p 127.0.0.1:8000:8000 -e LIBGL_ALWAYS_SOFTWARE=1 \
+  -v "$PWD":/undrift --entrypoint bash ioeslab/posim:1.2.0 /undrift/examples/rexrov/play.sh
+```
+
+[Tutorial 4](../../tutorials/4-underwater.md) explains the page, and has a smaller simulation that needs no Docker.
+
 ## Record a new dive
 
 ```
@@ -60,6 +71,7 @@ This takes about 7 minutes on two cores and needs no display. To watch undrift l
 |---|---|
 | `rexrov.py` | the robot for undrift, as a live node or on a bag |
 | `dive.py` | the recorded dive, without ROS |
+| `play.sh`, `play.py` | steer it with the keyboard, in a page in the browser |
 | `docker.sh`, `record.sh` | record a new dive |
 | `pilot.py` | steers the vehicle, using the true position |
 | `gnss_bridge.py` | GNSS of POSIM to `NavSatFix` |

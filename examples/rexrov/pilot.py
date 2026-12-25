@@ -50,17 +50,42 @@ def wrap(angle):
     return (angle + np.pi) % (2 * np.pi) - np.pi
 
 
+class Thrusters:
+    """Turns wanted speeds, heading and depth into the thrust of the eight thrusters."""
+
+    def __init__(self, node, model):
+        self.allocation = np.linalg.pinv(thruster_matrix(model), rcond=1e-3)
+        self.publishers = [
+            node.create_publisher(Float64, f"{NAME}/joint/thruster{i}_joint/cmd_thrust", 10)
+            for i in range(1, 9)
+        ]
+        self.sums = np.zeros(2)  # integral of the depth and speed errors
+
+    def steer(self, msg, dt, forward, left, heading, depth):
+        """``msg`` is the true odometry."""
+        R = rotation(msg.pose.pose.orientation)
+        z = msg.pose.pose.position.z
+        v, w = msg.twist.twist.linear, msg.twist.twist.angular
+        yaw_error = wrap(heading - np.arctan2(R[1, 0], R[0, 0]))
+        rising = R[2] @ [v.x, v.y, v.z]
+        errors = np.array([-depth - z, forward - v.x])
+        self.sums = np.clip(self.sums + errors * dt, -5, 5)
+        surge = 1500 * errors[1] + 300 * self.sums[1]
+        sway = 1500 * (left - v.y)
+        heave = 2500 * errors[0] + 400 * self.sums[0] - 3000 * rising
+        force = np.array([surge, sway, heave])
+        torque = np.array([-300 * w.x, -300 * w.y, 1200 * yaw_error - 1200 * w.z])
+        thrust = np.clip(self.allocation @ np.concatenate([force, torque]), -1500, 1500)
+        for publisher, value in zip(self.publishers, thrust, strict=True):
+            publisher.publish(Float64(data=float(value)))
+
+
 class Pilot(Node):
     def __init__(self, model):
         super().__init__("pilot")
-        self.allocation = np.linalg.pinv(thruster_matrix(model), rcond=1e-3)
-        self.thrusters = [
-            self.create_publisher(Float64, f"{NAME}/joint/thruster{i}_joint/cmd_thrust", 10)
-            for i in range(1, 9)
-        ]
+        self.thrusters = Thrusters(self, model)
         self.t0 = None
         self.last = -1.0
-        self.sums = np.zeros(2)  # integral of the depth and speed errors
         self.heading, self.depth = 0.0, 0.3  # ramps towards the plan
         self.create_subscription(Odometry, f"{NAME}/odometry", self.steer, 10)
 
@@ -78,22 +103,7 @@ class Pilot(Node):
         turn = wrap(np.radians(heading) - self.heading)
         self.heading += np.clip(turn, -0.2 * dt, 0.2 * dt)
         self.depth += np.clip(depth - self.depth, -0.35 * dt, 0.35 * dt)
-
-        R = rotation(msg.pose.pose.orientation)
-        z = msg.pose.pose.position.z
-        v, w = msg.twist.twist.linear, msg.twist.twist.angular
-        yaw_error = wrap(self.heading - np.arctan2(R[1, 0], R[0, 0]))
-        rising = R[2] @ [v.x, v.y, v.z]
-        errors = np.array([-self.depth - z, speed - v.x])
-        self.sums = np.clip(self.sums + errors * dt, -5, 5)
-        surge = 1500 * errors[1] + 300 * self.sums[1]
-        sway = -1500 * v.y
-        heave = 2500 * errors[0] + 400 * self.sums[0] - 3000 * rising
-        force = np.array([surge, sway, heave])
-        torque = np.array([-300 * w.x, -300 * w.y, 1200 * yaw_error - 1200 * w.z])
-        thrust = np.clip(self.allocation @ np.concatenate([force, torque]), -1500, 1500)
-        for publisher, value in zip(self.thrusters, thrust, strict=True):
-            publisher.publish(Float64(data=float(value)))
+        self.thrusters.steer(msg, dt, speed, 0.0, self.heading, self.depth)
 
 
 if __name__ == "__main__":
