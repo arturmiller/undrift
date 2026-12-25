@@ -148,7 +148,7 @@ def rotation(q) -> np.ndarray:
 
 def to_odometry(estimate, stamp, world_frame="map", base_frame="base_link") -> Odometry:
     """The estimate of base_link: pose in the world, velocity as seen from the robot."""
-    x, P = move_origin(estimate.x, estimate.P, np.zeros(3))
+    x, P, _ = move_origin(estimate.x, estimate.P, np.zeros(3))
     msg = Odometry()
     msg.header.stamp = stamp
     msg.header.frame_id = world_frame

@@ -10,6 +10,7 @@ import numpy as np
 from .estimator import CoastingEstimator, Estimate, Estimator
 from .explain import Explanation, explain
 from .sensors import IMU, MissingMountError, Sensor
+from .smoother import Recording, smooth
 from .tune import Tuning, tune
 from .watch import diagnosis
 
@@ -132,13 +133,37 @@ class Robot:
 
     def run(self, messages, start: Start, filter="ekf") -> Track:
         """Process recorded messages and return the estimated track."""
+        return _run(self.estimator(start, filter), messages)
+
+    def smooth(self, messages, start: Start, filter="ekf") -> Track:
+        """Like :meth:`run`, but each estimate also uses the messages that came later.
+
+        More accurate, above all where sensors were missing for a while, but only
+        possible for recordings. Takes about twice as long as :meth:`run`.
+        """
         estimator = self.estimator(start, filter)
-        track = Track()
-        for m in messages:
-            for estimate in estimator.process(m):
-                if track.estimates and track.estimates[-1].t == estimate.t:
-                    track.estimates.pop()  # several messages at the same time
-                track.estimates.append(estimate)
-        track.late_messages, track.events = estimator.late_messages, estimator.events
-        track.quality = estimator.quality
+        estimator.recording = Recording()
+        track = _run(estimator, messages)
+        times, track.estimates = [e.t for e in track.estimates], []
+        if times:
+            end = estimator.t, estimator.x, estimator.P
+            for estimate in smooth(estimator.filter, estimator.recording, *end, estimator.report):
+                if times and estimate[0] == times[-1]:
+                    track.estimates.append(Estimate(*estimate))
+                    times.pop()
+            track.estimates.reverse()
+            track.events.sort(key=lambda event: event[0])
         return track
+
+
+def _run(estimator, messages) -> Track:
+    """Feed all messages and collect the estimates."""
+    track = Track()
+    for m in messages:
+        for estimate in estimator.process(m):
+            if track.estimates and track.estimates[-1].t == estimate.t:
+                track.estimates.pop()  # several messages at the same time
+            track.estimates.append(estimate)
+    track.late_messages, track.events = estimator.late_messages, estimator.events
+    track.quality = estimator.quality
+    return track

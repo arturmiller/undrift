@@ -27,7 +27,11 @@ if __name__ == "__main__":
         rates={"/fix": 1, "/odom": 20},
         available={"/fix": lambda t, x: not outage[0] < t < outage[1]},
     )
-    track = rover.run(messages, sim.uncertain_start(truth), filter)
+    start = sim.uncertain_start(truth)
+    tracks = {
+        filter.upper(): rover.run(messages, start, filter),
+        "Smoothed": rover.smooth(messages, start, filter),
+    }
     fixes = np.array([m.value for m in messages if m.topic == "/fix"])
     title = "Rover: position from above (simulated)"
-    figure(truth, {filter.upper(): track}, fixes, outage, title, f"docs/rover_{filter}.png")
+    figure(truth, tracks, fixes, outage, title, f"docs/rover_{filter}.png", (0.56, 0.63))

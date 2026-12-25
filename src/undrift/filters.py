@@ -18,6 +18,10 @@ class Expected(NamedTuple):
 class Filter:
     """Subclasses provide ``predict`` and ``expect``."""
 
+    def cross(self, x, P, motion, after):
+        """Covariance between the state before and after ``motion``, only for smoothing."""
+        return P @ motion.jacobian(x).T
+
     def correct(self, x, P, expected, z, R):
         S = expected.spread + R
         K = np.linalg.solve(S, expected.cross.T).T
@@ -58,6 +62,10 @@ class UKF(Filter):
             mean = mean.plus(w * E.sum(axis=0))
         E = np.array([s.minus(mean) for s in samples])
         return mean, w * E.T @ E + Q
+
+    def cross(self, x, P, motion, after):
+        D, w = self._deviations(P)
+        return w * D.T @ np.array([motion(x.plus(d)).minus(after) for d in D])
 
     def expect(self, x, P, sensor):
         D, w = self._deviations(P)
