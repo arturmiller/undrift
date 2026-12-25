@@ -10,7 +10,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-PAGE = Path(__file__).parent / "page.html"
+HERE = Path(__file__).parent
+FILES = {  # address: (file, type)
+    "/": (HERE / "page.html", "text/html"),
+    "/scene.js": (HERE.parent / "web/scene.js", "text/javascript"),
+}
 SILENCE = 0.5  # seconds without the page until all keys count as released
 MOVES = {  # key: (which speed, sign)
     "w": ("forward", 1), "s": ("forward", -1),
@@ -36,8 +40,11 @@ class Cockpit:
             protocol_version = "HTTP/1.1"
 
             def do_GET(self):
-                found = self.path == "/"
-                self.answer(PAGE.read_bytes() if found else b"", "text/html", 200 if found else 404)
+                if self.path in FILES:
+                    file, kind = FILES[self.path]
+                    self.answer(file.read_bytes(), kind, 200)
+                else:
+                    self.answer(b"", "text/plain", 404)
 
             def do_POST(self):
                 heard = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

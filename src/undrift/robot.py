@@ -39,6 +39,8 @@ class Start:
     yaw_std_deg: float = 10.0
     tilt_std_deg: float = 2.0
     velocity_std: float = 0.5
+    roll_deg: float = 0.0
+    pitch_deg: float = 0.0
 
 
 @dataclass
