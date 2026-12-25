@@ -21,12 +21,45 @@ def skew(w) -> np.ndarray:
     """Matrix K such that ``K @ r == cross(w, r)``."""
     if hasattr(w, "skew"):  # a symbol instead of numbers, see symbolic.py
         return w.skew()
+    if np.ndim(w) > 1:
+        return _skew_many(w)
     x, y, z = w
     return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
 
 
+def rotate(R, v) -> np.ndarray:
+    """``R @ v``, also for many rotations, many vectors, or both."""
+    return R @ v if v.ndim == 1 else (R @ v[..., None])[..., 0]
+
+
+def _skew_many(w) -> np.ndarray:
+    K = np.zeros((*w.shape, 3))
+    K[..., 2, 1], K[..., 0, 2], K[..., 1, 0] = w[..., 0], w[..., 1], w[..., 2]
+    return K - np.swapaxes(K, -1, -2)
+
+
+def _exp_many(w) -> np.ndarray:
+    angle = np.sqrt(np.sum(w * w, axis=-1))[..., None, None]
+    K = _skew_many(w)
+    # sinc(a / pi) is sin(a) / a, without the trouble at zero
+    return np.eye(3) + np.sinc(angle / np.pi) * K + 0.5 * np.sinc(angle / 2 / np.pi) ** 2 * K @ K
+
+
+def _log_many(R) -> np.ndarray:
+    c = 0.5 * (np.trace(R, axis1=-2, axis2=-1) - 1.0)
+    v = 0.5 * (R[:, [2, 0, 1], [1, 2, 0]] - R[:, [1, 2, 0], [2, 0, 1]])
+    s = np.sqrt(np.sum(v * v, axis=-1))
+    angle = np.arctan2(s, c)
+    w = np.where(angle < 1e-6, 1.0, angle / np.maximum(s, 1e-12))[:, None] * v
+    for i in np.flatnonzero(np.pi - angle < 1e-3):
+        w[i] = so3_log(R[i])
+    return w
+
+
 def so3_exp(w) -> np.ndarray:
     """Rotation matrix for a rotation vector."""
+    if w.ndim > 1:
+        return _exp_many(w)
     angle = sqrt(float(w @ w))
     K = skew(w)
     if angle < 1e-6:
@@ -36,6 +69,8 @@ def so3_exp(w) -> np.ndarray:
 
 def so3_log(R) -> np.ndarray:
     """Rotation vector for a rotation matrix, inverse of :func:`so3_exp`."""
+    if R.ndim > 2:
+        return _log_many(R)
     c = 0.5 * (R[0, 0] + R[1, 1] + R[2, 2] - 1.0)
     v = 0.5 * np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
     s = sqrt(float(v @ v))
@@ -77,9 +112,13 @@ class State:
     cannot see that joint turn, so its Jacobian for the rotation is exactly zero
     and the filter does not gain confidence in a yaw it never measured. With
     separate errors an EKF does, and ends up far too sure of itself.
+
+    A state can also hold many at once, one per row of ``vector``. ``x.plus(D)`` with a matrix
+    makes them, one per row of D, and ``minus`` of them gives such a matrix. Filters
+    that work with samples need this, because one by one would be slow.
     """
 
-    __slots__ = ("rotation", "vector", "layout", "gyro", "origin")
+    __slots__ = ("rotation", "vector", "layout", "gyro", "origin", "cloud")
 
     def __init__(self, rotation, vector, layout, gyro=None, origin=None):
         self.rotation = rotation  # from the body to the world frame
@@ -87,14 +126,24 @@ class State:
         self.layout = layout
         self.gyro = np.zeros(3) if gyro is None else gyro  # last raw gyro reading
         self.origin = np.zeros(3) if origin is None else origin
+        self.cloud = None  # what a filter wants to keep besides x and P
 
     @property
     def dim(self) -> int:
-        return 3 + len(self.vector)
+        return 3 + self.vector.shape[-1]
+
+    def with_gyro(self, gyro) -> State:
+        x = State(self.rotation, self.vector, self.layout, gyro, self.origin)
+        x.cloud = self.cloud
+        return x
+
+    def pick(self, i) -> State:
+        """One of many states, or several of them."""
+        return State(self.rotation[i], self.vector[i], self.layout, self.gyro, self.origin)
 
     def __getitem__(self, name) -> np.ndarray:
         s = self.layout[name]
-        return self.vector[s.start - 3 : s.stop - 3]
+        return self.vector[..., s.start - 3 : s.stop - 3]
 
     @property
     def velocity(self) -> np.ndarray:
@@ -136,16 +185,23 @@ class State:
         )
 
     def plus(self, d) -> State:
-        turn = so3_exp(d[:3])
-        vector = self.vector + d[3:]
-        vector[0:3] = turn @ self.vector[0:3] + d[3:6]
+        turn = so3_exp(d[..., :3])
+        vector = self.vector + d[..., 3:]
+        vector[..., 0:3] = rotate(turn, self.vector[..., 0:3]) + d[..., 3:6]
         return State(turn @ self.rotation, vector, self.layout, self.gyro, self.origin)
 
     def minus(self, other) -> np.ndarray:
-        turn = self.rotation @ other.rotation.T
-        d = np.concatenate([so3_log(turn), self.vector - other.vector])
-        d[3:6] = self.vector[0:3] - turn @ other.vector[0:3]
+        turn = self.rotation @ np.swapaxes(other.rotation, -1, -2)
+        d = np.concatenate([so3_log(turn), self.vector - other.vector], axis=-1)
+        d[..., 3:6] = self.vector[..., 0:3] - rotate(turn, other.vector[..., 0:3])
         return d
+
+
+def eyes(x) -> np.ndarray:
+    """An identity matrix as large as the state, or one for each of many states."""
+    if x.vector.ndim == 1:
+        return np.eye(x.dim)
+    return np.tile(np.eye(x.dim), (len(x.vector), 1, 1))
 
 
 def move_origin(x, P, origin):

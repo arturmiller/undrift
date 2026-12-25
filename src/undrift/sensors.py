@@ -110,12 +110,18 @@ class Sensor(Mounted):
         """The noise-free measurement in state ``x``."""
         raise NotImplementedError
 
+    def __call__(self, x) -> np.ndarray:
+        """The noise-free measurement in one state, or in many with a row for each."""
+        return self.expected(x) if x.vector.ndim == 1 else symbolic.expected_many(self, x)
+
     def jacobian(self, x) -> np.ndarray:
-        """Derivative of :meth:`expected`.
+        """Derivative of :meth:`expected`, or a derivative for each of many states.
 
         It is read from the code of :meth:`expected` where that is possible, see
         :mod:`undrift.symbolic`, and numeric otherwise. Override it if you must.
         """
+        if x.vector.ndim > 1:
+            return symbolic.jacobian_many(self, x)
         H = symbolic.jacobian(self, x)
         return self.numeric_jacobian(x) if H is None else H
 

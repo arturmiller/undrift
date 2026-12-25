@@ -20,7 +20,7 @@ auv = Robot(
     GPS("/fix", at=(0.0, 0.0, 0.3)),
 )
 
-track = auv.run(messages, start, filter="ekf")  # or "ukf"
+track = auv.run(messages, start, filter="ekf")  # or "ukf", "particles"
 ```
 
 **Status: early prototype.** Tested in simulation and on [one real robot](#a-real-robot). For ROS 2
@@ -141,6 +141,58 @@ good, the larger noise wins, because too little of it does more harm.
 A recording should last 10 to 20 minutes and look like normal use. The search takes
 roughly a quarter of an hour on two processor cores. It does not find `offset_lasts`, mounting positions or biases.
 
+## Which filter?
+
+| `filter=` | Good for |
+|---|---|
+| `"ekf"` | almost everything, and the fastest. The default |
+| `"ukf"` | a second opinion. It needs no derivatives and takes about three to four times as long |
+| `"particles"` | a robot that does not know where it is or which way it looks |
+
+A Kalman filter has one guess. That is not enough if the heading could be anything, or if a distance to
+a beacon fits to a whole circle. `"particles"` follows up to 1000 guesses at once, and the measurements
+decide which of them survive. Say how little is known at the start:
+
+```py
+start = Start(position, position_std=30, yaw_std_deg=100, velocity_std=2)
+track = rover.run(messages, start, filter="particles")
+```
+
+![Particles after one, two and three beacons](docs/particles.png)
+
+Each particle is a small EKF. As soon as all of them agree, one is left, and from then on it
+is as accurate and as fast as the EKF. If the filter gets lost on the way, particles appear again.
+With 1000 of them an IMU step takes about 4 ms, and the program needs up to 0.5 GB of memory.
+`Particles(n=1000, distance=5)` changes their number, and how far one EKF is trusted with sensors
+like beacons. [Results](#not-knowing-the-start)
+
+### Your own filter
+
+A filter says how the estimate changes with the motion, and what a sensor should measure. This is
+a whole EKF:
+
+```python
+from undrift import Expected, Filter
+
+
+class MyFilter(Filter):
+    def predict(self, x, P, motion, Q):
+        F = motion.jacobian(x)
+        return motion(x), F @ P @ F.T + Q
+
+    def expect(self, x, P, sensor):
+        H = sensor.jacobian(x)
+        return Expected(sensor(x), H @ P @ H.T, P @ H.T)
+```
+
+Use it with `rover.run(messages, start, filter=MyFilter())`. Everything else works as before: all sensors, late
+messages, faulty sensors, tuning and smoothing. `x` is the state and `P` its covariance.
+States have their own plus and minus: `x.plus(d)` and `x.minus(y)`.
+
+For filters that work with samples, `x.plus(D)` with a matrix gives many states, one for each row. `motion` and
+`sensor` take them all at once, also with [your own sensors](#your-own-sensor). The UKF in
+[filters.py](src/undrift/filters.py) shows how.
+
 ## Smoothing a recording
 
 `run` uses the measurements up to each moment, as a robot does while it drives. For a recording,
@@ -153,7 +205,7 @@ track = segway.smooth(messages, start)
 That helps most where a sensor was missing: the first GPS fix after a tunnel also tells where the
 robot was inside. It suits maps, evaluations, or a reference for other estimates, not control.
 
-- It works with both filters, with and without an IMU, and with several IMUs. The uncertainty is smoothed, too.
+- It works with EKF and UKF, with and without an IMU, and with several IMUs. The uncertainty is smoothed, too.
 - It takes two to three times as long as `run` and needs about twice the memory.
 - An error that lasts as long as the recording, such as a GPS that is off all the time, stays.
 - The end matters: if the last GPS readings are wrong, nothing after them tells, and the error spreads
@@ -250,9 +302,9 @@ filter states: 1 is ideal, above 1 means too confident.
 | Robot | Filter | Position error (RMS) | Consistency | Time per IMU step |
 |---|---|---|---|---|
 | Rover | EKF | 0.26 m | 0.79 | 0.14 ms |
-| Rover | UKF | 0.26 m | 0.80 | 1.98 ms |
-| AUV | EKF | 0.67 m | 1.12 | 0.15 ms |
-| AUV | UKF | 0.68 m | 1.15 | 1.85 ms |
+| Rover | UKF | 0.26 m | 0.80 | 0.5 ms |
+| AUV | EKF | 0.66 m | 1.12 | 0.15 ms |
+| AUV | UKF | 0.68 m | 1.15 | 0.5 ms |
 
 The error is 3D and leaves out the first 20 seconds. The simulated GPS alone is off by 1.2 m. At
 200 IMU readings per second, 5 ms per step is the limit. Times are from a 2.1 GHz server CPU.
@@ -354,6 +406,30 @@ undrift got the sensors as they are in all three. It learns their errors itself,
 difference. [How the comparison was made](examples/rexrov/robot_localization/README.md), and how fair
 it is.
 
+### Not knowing the start
+
+A simulated rover, 24 drives that were not used during development. Heading unknown means that any
+is possible, all unknown means in addition that the position is off by 30 m. *Found* means less than
+1 m of error after 40 seconds.
+
+| Start and sensors | Filter | Found | Median error | Median consistency |
+|---|---|---|---|---|
+| Known, GPS | all three | 24 of 24 | 0.20 m | 0.7 |
+| Heading unknown, GPS | EKF | 16 of 24 | 0.26 m | 2.1 |
+| Heading unknown, GPS | UKF | 12 of 24 | 15.71 m | 77.5 |
+| Heading unknown, GPS | Particles | 24 of 24 | 0.21 m | 0.8 |
+| Known, 3 beacons | all three | 24 of 24 | 0.10 m | 0.7 |
+| All unknown, 3 beacons | EKF | 14 of 24 | 0.25 m | 137.6 |
+| All unknown, 3 beacons | UKF | 17 of 24 | 0.18 m | 8.7 |
+| All unknown, 3 beacons | Particles | 23 of 24 | 0.10 m | 0.8 |
+
+The real Segway, first five minutes of 2013-01-10, with 12 random headings at the start: the particles find
+the right one every time within 20 seconds. The horizontal error is 4.5 to 4.6 m after two minutes, with
+the true heading it is 4.3 m. The EKF gets there in 9 cases (4.5 to 5.7 m). If the start is
+the wrong way round, by more than 160 degrees, its error is 14 to 21 m.
+
+Reproduce with `uv run examples/lost.py` and `uv run examples/nclt/heading.py`.
+
 ### Several IMUs
 
 Add as many as you like, at different rates. The AUV dives for 3.5 minutes without GPS, and in the
@@ -435,7 +511,10 @@ sensors learn are added to that, for example 3 values for a magnetometer.
   keeps sending wrong values is not found.
 - A sensor that is slightly wrong all the time, by less than a few standard deviations, is believed.
 - After a gap in all IMUs the estimate goes on, but it cannot know what happened in between.
-- The start yaw must be known to roughly 10 degrees. At 30 degrees the EKF gets overconfident.
+- With EKF and UKF the start yaw must be known to roughly 10 degrees. At 30 degrees the EKF gets
+  overconfident. `"particles"` needs no start yaw.
+- Particles find the right place almost always, not always. With beacons at the same height, for example, they
+  cannot tell above from below, and no filter can.
 - If both the start velocity and the scale of the wheels are unknown, the EKF is too sure of the speed.
 - GPS that wanders off slowly, by less than 0.3 of the speed of the robot, is followed.
 - The simulation in `undrift.sim` draws measurements from the same sensor models the filter

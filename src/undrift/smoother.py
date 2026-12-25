@@ -21,7 +21,6 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from .filters import Expected
-from .state import State
 from .watch import limit
 
 TOLERANCE = 10.0  # times the largest plausible squared error
@@ -87,9 +86,7 @@ class Recording:
                     how = record.motion
                     after, P_after = filter.predict(x, P, how, record.noise(x))
                     if record.gyro is not None:
-                        after = State(
-                            after.rotation, after.vector, after.layout, record.gyro, after.origin
-                        )
+                        after = after.with_gyro(record.gyro)
                 else:
                     how, after, P_after = record.cross, record.x, record.P
                 steps.append(Step(record.t, x, P, how, after, P_after))

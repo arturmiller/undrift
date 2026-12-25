@@ -11,9 +11,10 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .filters import FILTERS
+from .filters import EKF, UKF
 from .imu import Change, VirtualIMU
 from .motion import CoastingMotion, StrapdownMotion
+from .particles import Particles
 from .sensors import Learned
 from .smoother import Corrected, Predicted, Replaced
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
@@ -21,6 +22,7 @@ from .watch import Watch
 
 log = logging.getLogger("undrift")
 SAME_TIME = 1e-9  # seconds
+FILTERS = {"ekf": EKF, "ukf": UKF, "particles": Particles}
 
 
 class Estimate(NamedTuple):
@@ -134,6 +136,12 @@ class _Estimator:
         self.x, self.P = self.filter.predict(self.x, self.P, motion, noise(self.x))
         self.t = t
 
+    def _estimate(self) -> Estimate:
+        x = self.x
+        if x.cloud is not None:  # too large to keep for each estimate
+            x = State(x.rotation, x.vector, x.layout, x.gyro, x.origin)
+        return Estimate(self.t, x, self.P)
+
     def _apply_knowledge(self):
         """Things like no side slip, which come from no message."""
         for topic, due in self._next.items():
@@ -215,7 +223,7 @@ class Estimator(_Estimator):
             if isinstance(item, Change):
                 self.report(item.t, item.text)
             else:
-                estimates.append(Estimate(self.t, self.x, self.P))
+                estimates.append(self._estimate())
         if self.t is not None:
             self._correct_until(self.t)
             silent = self._now - self.t > 2 * self.imus.timeout
@@ -308,8 +316,7 @@ class Estimator(_Estimator):
             q[9:12], q[12:15] = self._imu.bias_walk**2 * dt
             motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt, self._fades)
             self._predict(motion, partial(_covariance, variances=q), t, self._imu_at(t)[:3])
-        x = self.x
-        self.x = State(x.rotation, x.vector, x.layout, self._imu_at(t)[:3], x.origin)
+        self.x = self.x.with_gyro(self._imu_at(t)[:3])
 
     def _change_imus(self, change):
         """Express the same estimate for the new set of IMUs."""
@@ -362,7 +369,7 @@ class CoastingEstimator(_Estimator):
         else:
             self.late_messages += 1
             return []
-        return [Estimate(self.t, self.x, self.P)]
+        return [self._estimate()]
 
     def _take(self, correction):
         self._history.append((correction, (self.t, self.x, self.P, self._memory())))

@@ -22,7 +22,7 @@ import weakref
 
 import numpy as np
 
-from .state import State, skew
+from .state import State, _skew_many, rotate, skew
 
 log = logging.getLogger("undrift")
 
@@ -688,6 +688,144 @@ class _Program:
         self.lines.append(f"{name} = {code}")
         self.known[e.key] = name
         return name
+
+
+def _flip(a):
+    return np.swapaxes(a, -1, -2)
+
+
+def _dot(a, b):
+    return np.sum(a * b, axis=-1, keepdims=True)
+
+
+def _stack_many(*parts):
+    n = np.broadcast_shapes(*(p.shape[:-1] for p in parts))
+    return np.concatenate([np.broadcast_to(p, (*n, p.shape[-1])) for p in parts], axis=-1)
+
+
+def _blocks_many(*parts):
+    n = np.broadcast_shapes(*(p.shape[:-2] for p in parts))
+    return np.concatenate([np.broadcast_to(p, (*n, *p.shape[-2:])) for p in parts], axis=-2)
+
+
+def _yaw_row_many(C):
+    x, y, z = np.moveaxis(C[..., 0], -1, 0)
+    level = x * x + y * y
+    return np.stack([-z * x / level, -z * y / level, np.ones_like(z)], axis=-1)[:, None]
+
+
+class _ManyProgram:
+    """Code for the measurement and its Jacobian in many states at once.
+
+    The first axis is that of the states. A single value has a last axis of length one,
+    so that it fits to vectors. What is the same for all states has no first axis.
+    """
+
+    def __init__(self, sensor, layout):
+        self.single = _Program(sensor, layout)
+        self.scope = {"np": np, "skew": _skew_many, "rotate": rotate, "dot": _dot}
+        self.scope |= {"flip": _flip, "stack": _stack_many, "one": np.atleast_1d}
+        self.scope |= {"blocks": _blocks_many, "yaw_row": _yaw_row_many}
+        self.lines, self.known = [], {}
+        h = record(sensor, layout)
+        result = self.emit(h)
+        self.expected = self.compile(sensor, result)
+        dim = max(s.stop for s in layout.values())
+        self.lines.append(f"H = np.zeros((len(x.vector), {sensor.dim}, {dim}))")
+        for name, M in derivative(h).items():
+            if not is_zero(M := expand(M)):
+                s = layout[name]
+                self.lines.append(f"H[..., {s.start}:{s.stop}] = {self.emit(M)}")
+        self.jacobian = self.compile(sensor, "H")
+
+    def compile(self, sensor, result):
+        body = "\n    ".join(self.lines)
+        source = f"def program(sensor, x):\n    {body}\n    return {result}\n"
+        scope = dict(self.scope)
+        exec(compile(source, f"<undrift {sensor.topic}, many>", "exec"), scope)  # noqa: S102
+        return scope["program"]
+
+    def emit(self, e) -> str:
+        if e.key in self.known:
+            return self.known[e.key]
+        a = [self.emit(q) for q in e.args]
+        name = f"v{len(self.known)}"
+        self.known[e.key] = name
+        if e.op == "const":
+            self.scope[name] = np.atleast_1d(value_of(e))
+            return name
+        rows = [e.data] if isinstance(e.data, int) else list(e.data or ()) if e.op == "index" else 0
+        code = {
+            "param": lambda: f"one(sensor.{e.data[0]})",
+            "sym": lambda: (
+                "np.arctan2(x.rotation[:, 1, 0], x.rotation[:, 0, 0])[:, None]"
+                if e.data[0] == "yaw"
+                else f"x.{e.data[0]}"
+                if e.data[0] in ("rotation", "origin", "gyro")
+                else f"x[{e.data[0]!r}]"
+            ),
+            "add": lambda: " + ".join(a),
+            "neg": lambda: f"-{a[0]}",
+            "mul": lambda: f"{a[0]} * {a[1]}",
+            "pow": lambda: f"{a[0]} ** {e.data!r}",
+            "mat": lambda: f"{a[0]} @ {a[1]}" if len(e.shape) > 1 else f"rotate({a[0]}, {a[1]})",
+            "dot": lambda: f"dot({a[0]}, {a[1]})",
+            "T": lambda: f"flip({a[0]})",
+            "skew": lambda: f"skew({a[0]})",
+            "norm": lambda: f"np.sqrt(dot({a[0]}, {a[0]}))",
+            "call": lambda: f"np.{e.data}({', '.join(a)})",
+            "index": lambda: f"{a[0]}[..., {rows}]",
+            "stack": lambda: f"stack({', '.join(a)})",
+            "scale": lambda: f"{a[0]}[..., None] * {a[1]}",
+            "rows": lambda: f"{a[0]}[..., {list(e.data)}, :]",
+            "row": lambda: f"{a[0]}[..., None, :]",
+            "unit": lambda: f"({a[0]} / np.sqrt(dot({a[0]}, {a[0]})))[..., None, :]",
+            "blocks": lambda: f"blocks({', '.join(a)})",
+            "yaw_row": lambda: "yaw_row(x.rotation)",
+        }[e.op]()
+        self.lines.append(f"{name} = {code}")
+        return name
+
+
+_many = weakref.WeakKeyDictionary()  # sensor: program for many states, or None
+
+
+def _many_program(sensor, x):
+    program = _many.get(sensor)
+    if sensor not in _many or (program and not program.single.fits(sensor, x)):
+        try:
+            program = _ManyProgram(sensor, x.layout)
+        except TraceError as e:
+            log.debug("%s: one state at a time, because %s", sensor.topic, e)
+            program = None
+        _many[sensor] = program
+    return program
+
+
+def jacobian_many(sensor, x) -> np.ndarray:
+    """The derivatives of the sensor in each of many states."""
+    program, first = _many_program(sensor, x), sensor.jacobian(x.pick(0))
+    if program:
+        with np.errstate(all="ignore"):
+            H = program.jacobian(sensor, x)
+        if np.allclose(H[0], first, rtol=1e-6, atol=1e-9):
+            return H
+    return np.array([sensor.jacobian(x.pick(i)) for i in range(len(x.vector))])
+
+
+def expected_many(sensor, x) -> np.ndarray:
+    """What the sensor should measure in each of many states, one row for each.
+
+    One by one if the function cannot be recorded, or if the first row turns out wrong.
+    """
+    n, program = len(x.vector), _many_program(sensor, x)
+    if program:
+        with np.errstate(all="ignore"):
+            Z = np.broadcast_to(program.expected(sensor, x), (n, sensor.dim))
+        truth = np.atleast_1d(sensor.expected(x.pick(0)))
+        if np.all(np.abs(Z[0] - truth) <= 1e-9 * (1.0 + np.abs(truth))):
+            return Z
+    return np.array([np.atleast_1d(sensor.expected(x.pick(i))) for i in range(n)])
 
 
 def evaluate(e, x, sensor=None):
