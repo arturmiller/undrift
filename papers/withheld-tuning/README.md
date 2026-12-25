@@ -59,8 +59,8 @@ Nothing in the experiments is random, so the settings and errors should be the s
 The results in this folder were made with the code of commit `f71c872`. Later versions of undrift
 may give other numbers.
 
-Checked so far: with the scripts in this folder, `withheld30` was repeated from the start, on the same
-computer. The settings and all errors came out identical. Steps 1 to 3, 5 and 6 were repeated as well. The other
+Checked so far: with the scripts in this folder, `withheld30` and `next` were repeated from the start, on
+the same computer. The settings and all errors came out identical. Steps 1 to 3, 5 and 6 were repeated as well. The other
 runs come from an earlier version of `experiments.py` with the same calculations.
 
 ## What to keep in mind
