@@ -74,7 +74,7 @@ def distance(x):
 rover.add(distance("/beacon"))
 ```
 
-In a simulated drive, the rover is off by 0.90 m after 40 seconds without GPS, and by 0.16 m with these
+In simulation, the rover is off by 0.90 m after 40 seconds without GPS, and by 0.16 m with these
 lines (\autoref{fig:example}). The simulated sensors behave as the filter assumes, real ones will do worse.
 
 ![Position error without and with the sensor defined in the text, root mean square over 24 simulated drives.\label{fig:example}](example.png){ width=95% }
