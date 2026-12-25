@@ -6,8 +6,9 @@ them for your own robot.
 
 ## Symbols
 
-Bold capitals are matrices, bold small letters are vectors. *Plain text* is what
-`print(robot.explain())` shows in a terminal. In the code, `x` is a `State` and `e` an `Estimate`.
+Bold capitals are matrices, bold small letters are vectors. Some browsers do not show the bold on
+GitHub. *Plain text* is what `print(robot.explain())` shows in a terminal. In the code, `x` is a
+`State` and `e` an `Estimate`.
 
 ### State
 
