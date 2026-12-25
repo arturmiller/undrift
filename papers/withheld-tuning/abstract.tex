@@ -1,0 +1,9 @@
+Without a reference, the noise parameters of a localization filter are usually chosen by how well the filter predicts the next measurement. This
+misses errors that build up slowly, such as the offset of a cheap GPS or a wrong wheel radius. We examine an alternative that has been
+used before in parts: withhold one sensor after the other for 30 seconds and score the predictive density of what it would
+have measured. We tune an extended Kalman filter for a Segway robot on 17 minutes of the public NCLT dataset and test it on eight other drives over 15 months.
+With the same search and score, withholding gives a mean horizontal error of \Wrms\,m, the next measurement \Orms\,m, and untuned defaults \Drms\,m; settings made by hand with a
+reference reach \Hrms\,m. Repeated with three recordings, withholding has the smaller error in \Wins{} of \Total{} cases, by \GainPct\,\% on average, and states its uncertainty
+more honestly, although it remains overconfident. An exact analysis of two scalar models shows why the withheld time must match the time in which
+errors build up, and that withholding does not repair a filter whose model lacks a lasting measurement error. The method is
+part of the open-source Python library undrift.

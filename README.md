@@ -23,8 +23,9 @@ auv = Robot(
 track = auv.run(messages, start, filter="ekf")  # or "ukf"
 ```
 
-**Status: early prototype, tested in simulation only.** For ROS 2 there is
-[undrift_ros](ros/undrift_ros/README.md).
+**Status: early prototype.** Tested in simulation and on [one real robot](#a-real-robot). For ROS 2
+there is [undrift_ros](ros/undrift_ros/README.md). Two drafts of [papers](papers/README.md) explain the
+idea and how well it works, with everything needed to repeat the experiments.
 
 ## Without an IMU
 

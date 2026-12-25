@@ -1,0 +1,11 @@
+\begin{tabular}{lrrrrrrrr}\toprule
+& IMU & \multicolumn{2}{c}{GPS (m)} & \multicolumn{2}{c}{Wheels} & No slip & Error & \\\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Criterion & $\sigma_a$ & white & $\sigma_o$ & m/s & scale & m/s & (m) & NEES \\\midrule
+Defaults & 0.0015 & 3 & -- & 0.03 & -- & 0.03 & 9.1 & 365 \\
+NIS & 0.15 & 5.1 & -- & 0.03 & -- & 0.09 & 9.1 & 204 \\
+Likelihood & 0.26 & 0.11 & 3 & 0.01 & yes & 0.09 & 7.2 & 4.5 \\
+Next measurement & 0.26 & 0.022 & 3 & 0.01 & yes & 0.051 & 6.8 & 3.9 \\
+Withheld 10\,s & 13 & 1.8 & -- & 0.09 & -- & 0.09 & 7.1 & 51 \\
+Withheld 30\,s & 0.85 & 0.6 & 3 & 0.09 & yes & 0.09 & 5.8 & 2.6 \\
+Withheld 60\,s & 4.5 & 0.34 & 3 & 0.09 & yes & 0.09 & 6.1 & 2.3 \\
+\bottomrule\end{tabular}
