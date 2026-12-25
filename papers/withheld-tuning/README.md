@@ -1,6 +1,6 @@
 # Tuning a localization filter on withheld measurements
 
-A case study with a cheap GPS. [Read the paper](paper.pdf) (11 pages, draft of December 2026, not
+A case study with a cheap GPS. [Read the paper](https://github.com/arturmiller/undrift/releases/download/papers/withheld-tuning.pdf) (11 pages, draft of December 2026, not
 submitted).
 
 **The question.** The noise settings of a filter are usually chosen by how well it predicts the next

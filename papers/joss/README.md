@@ -1,7 +1,7 @@
 # undrift, the library
 
 A short paper in the format of the [Journal of Open Source Software](https://joss.theoj.org) (JOSS).
-[Read it](paper.pdf), or see the source in [paper.md](paper.md). Draft of December 2026, not submitted.
+[Read it](https://github.com/arturmiller/undrift/releases/download/papers/undrift.pdf), or see the source in [paper.md](paper.md). Draft of December 2026, not submitted.
 
 ## Repeat it
 
@@ -10,7 +10,7 @@ A short paper in the format of the [Journal of Open Source Software](https://jos
   same code on every change.
 - The numbers from real drives come from [the other paper](../withheld-tuning/README.md).
 - The times per IMU reading come from `uv run examples/compare.py 8`.
-- GitHub builds the PDF with the tool of JOSS on every pull request that changes this folder. With
+- GitHub builds the PDF with the tool of JOSS on every change. With
   Docker: `docker run --rm -v $PWD/papers/joss:/data -e JOURNAL=joss openjournals/inara`
 
 ## Before a submission
