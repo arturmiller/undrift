@@ -211,6 +211,8 @@ This is where the matrices of a Kalman filter come from:
 | *h*, **H** | the function of each other sensor |
 | **R** | the covariance in the message, or `noise` |
 
+All symbols and terms are in the [glossary](docs/glossary.md).
+
 ## Conventions
 
 - Metres, seconds, radians. Names of angles in degrees end in `_deg`.
