@@ -3,7 +3,9 @@
 import re
 from pathlib import Path
 
-from undrift import Start
+import numpy as np
+
+from undrift import Start, sim
 
 
 def test_readme_code_runs(tmp_path, monkeypatch):
@@ -15,3 +17,10 @@ def test_readme_code_runs(tmp_path, monkeypatch):
     for block in blocks:
         exec(block, names)
     assert "/my_depth" in names["auv"].sensors
+
+    # The filter in the README is an EKF
+    truth = sim.rover_drive(5.0)
+    rover, start = names["rover"], sim.uncertain_start(truth)
+    messages = sim.record(rover, truth, {"/fix": 1, "/odom": 10})
+    own, ekf = (rover.run(messages, start, f) for f in (names["MyFilter"](), "ekf"))
+    np.testing.assert_allclose(own.position, ekf.position, atol=1e-6)

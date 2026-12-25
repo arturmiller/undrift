@@ -26,15 +26,15 @@ class Linear:
         self.F = F
 
     def __call__(self, x):
-        return (self.F @ x).view(Vector)
+        return (x @ self.F.T).view(Vector)
 
     def jacobian(self, x):
         return self.F
 
 
 class Position:
-    def expected(self, x):
-        return np.asarray(x)[:1]
+    def __call__(self, x):
+        return np.asarray(x)[..., :1]
 
     def jacobian(self, x):
         return np.array([[1.0, 0.0]])

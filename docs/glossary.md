@@ -152,6 +152,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **Offset** | Learned error that is added to a reading, for example the metres by which a GPS is off for a while. |
 | **Origin** | The point of the robot the filter uses inside. With IMUs their weighted centre, otherwise `base_link`. |
 | **Outlier** | A single reading that is far off. Left out if it is as unlikely as 4.5 standard deviations. |
+| **Particle** | One of many guesses about the state. Here each one is a small EKF. In the literature a Rao-Blackwellized particle filter, or a mixture of Kalman filters. |
 | **Patience** | Seconds a sensor may disagree before it is either ignored or followed. |
 | **POSIM** | Underwater simulator for ROS 2 and Gazebo, successor of the UUV Simulator. |
 | **Prediction** | The step from one time to the next, with the IMU or by coasting. The uncertainty grows. |

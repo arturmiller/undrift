@@ -142,6 +142,8 @@ class Robot:
         possible for recordings. Takes about twice as long as :meth:`run`.
         """
         estimator = self.estimator(start, filter)
+        if not estimator.filter.smooths:
+            raise ValueError("This filter cannot smooth. Use filter='ekf' or 'ukf'.")
         estimator.recording = Recording()
         track = _run(estimator, messages)
         times, track.estimates = [e.t for e in track.estimates], []

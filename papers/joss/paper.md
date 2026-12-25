@@ -120,7 +120,9 @@ Functions that cannot be recorded, for example with an `if` on the state, still 
 
 **The filter does not know the sensors.** Orientations are not vectors. Following @hertzberg2013, the state
 brings its own addition and subtraction, and filters use only these two. An extended and an unscented Kalman
-filter are included and exchanged with one argument.
+filter and a particle filter are included and exchanged with one argument. The latter helps robots that start without knowing
+where they are or which way they look: every particle is an extended Kalman filter, and they merge into one once they
+agree. A filter of one's own needs two short methods, a whole extended Kalman filter takes seven lines.
 
 **Sensors bring their errors.** A GPS may have an offset that lasts for a minute, wheels a wrong radius, a compass a
 disturbance from the robot itself. A sensor declares such errors, and the filter estimates them along with
@@ -136,7 +138,7 @@ compares the errors of each sensor with the assumptions, and `track.events` tell
 and why.
 
 **The price is speed and generality.** Pure Python is easy to install, read and change. One IMU reading takes about 0.14 ms
-on a 2.1 GHz server processor with the extended filter and 2 ms with the unscented one. This suffices for
+on a 2.1 GHz server processor with the extended filter and 0.5 ms with the unscented one. This suffices for
 200 readings per second but not for small computers with many sensors. There is one kind of state, a rigid body with
 sensor errors.
 

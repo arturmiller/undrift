@@ -1,5 +1,6 @@
 """The first minutes of a real drive, see tests/data/NCLT.md."""
 
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -37,6 +38,20 @@ def test_better_than_gps_and_honest(drive):
     assert track.events == []
     scale = track.estimates[-1].x["/odom scale"][0]
     assert abs(scale - 0.08) < 0.04  # from the reference
+
+
+def test_particles_find_the_heading(drive):
+    """Started almost the wrong way round, the EKF needs minutes."""
+    messages = [m for m in drive.messages if m.t < 60]
+    start = dataclasses.replace(drive.start, yaw_deg=drive.start.yaw_deg + 172, yaw_std_deg=100.0)
+    off = {}
+    for filter in ("ekf", "particles"):
+        track = nclt.segway().run(messages, start, filter)
+        truth = np.interp(track.t, drive.t, np.unwrap(drive.yaw))
+        turn = np.abs((track.yaw - truth + np.pi) % (2 * np.pi) - np.pi)
+        off[filter] = np.degrees(np.median(turn[track.t > 45]))
+    assert off["particles"] < 10
+    assert off["ekf"] > 30
 
 
 def test_the_diagnosis_finds_wrong_assumptions(drive):
