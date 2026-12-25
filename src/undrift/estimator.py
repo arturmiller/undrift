@@ -5,6 +5,7 @@ from __future__ import annotations
 import heapq
 import logging
 from collections import deque
+from functools import partial
 from itertools import count
 from typing import NamedTuple
 
@@ -14,6 +15,7 @@ from .filters import FILTERS
 from .imu import Change, VirtualIMU
 from .motion import CoastingMotion, StrapdownMotion
 from .sensors import Learned
+from .smoother import Corrected, Predicted, Replaced
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
 from .watch import Watch
 
@@ -83,8 +85,9 @@ class _Estimator:
         self.t = None
         self.late_messages = 0  # those that came too late to be used
         self.events = []
+        self.recording = None  # a smoother.Recording if the track is to be smoothed later
         self._order = count()
-        self._watch = Watch(robot.sensors, robot.patience, self._report)
+        self._watch = Watch(robot.sensors, robot.patience, self.report)
         self._next = {s.topic: -np.inf for s in robot.sensors.values() if hasattr(s, "every")}
 
     def _start(self, layout, extra_std, gyro=None):
@@ -116,7 +119,20 @@ class _Estimator:
         judged = self._watch.judge(self.t, sensor, self.x, self.P, z, R, self.filter.expect)
         if judged is not None:
             P, expected = judged
+            if P is not self.P:  # less sure than before, but the same state
+                self._record(Replaced(self.t, self.P, self.x, P))
+            self.P = P
+            self._record(Corrected(expected, z, R))
             self.x, self.P = self.filter.correct(self.x, P, expected, z, R)
+
+    def _record(self, what):
+        if self.recording is not None and self.t is not None:
+            self.recording.add(self.x, self.P, what)
+
+    def _predict(self, motion, noise, t, gyro=None):
+        self._record(Predicted(self.t, motion, noise, gyro))
+        self.x, self.P = self.filter.predict(self.x, self.P, motion, noise(self.x))
+        self.t = t
 
     def _apply_knowledge(self):
         """Things like no side slip, which come from no message."""
@@ -133,13 +149,16 @@ class _Estimator:
 
     def _memory(self):
         """What has to be restored when going back in time, besides the estimate."""
-        return dict(self._next), self._watch.state, self._watch.quality
+        recorded = len(self.recording) if self.recording else 0
+        return dict(self._next), self._watch.state, self._watch.quality, recorded
 
     def _recall(self, memory):
-        next_, self._watch.state, self._watch.quality = memory
+        next_, self._watch.state, self._watch.quality, recorded = memory
+        if self.recording is not None:
+            self.recording.cut(recorded)
         self._next = dict(next_)
 
-    def _report(self, t, text):
+    def report(self, t, text):
         if (t, text) in self.events[-20:]:
             return  # said already, before going back in time
         self.events.append((t, text))
@@ -175,7 +194,7 @@ class Estimator(_Estimator):
     def _begin(self, gyro):
         self._imu = self.imus.setup
         x, P = self._start(self.LAYOUT, self._imu.bias, gyro)
-        self.x, self.P = move_origin(x, P, self._imu.center)
+        self.x, self.P, _ = move_origin(x, P, self._imu.center)
 
     def process(self, message) -> list[Estimate]:
         """Take one message. Returns the new estimates, usually one per IMU reading."""
@@ -194,14 +213,14 @@ class Estimator(_Estimator):
         for item in self.imus.pull(self._now):
             self._take(item)
             if isinstance(item, Change):
-                self._report(item.t, item.text)
+                self.report(item.t, item.text)
             else:
                 estimates.append(Estimate(self.t, self.x, self.P))
         if self.t is not None:
             self._correct_until(self.t)
             silent = self._now - self.t > 2 * self.imus.timeout
             if silent and not self._silent:
-                self._report(self._now, "no IMU readings, the estimate stands still")
+                self.report(self._now, "no IMU readings, the estimate stands still")
             self._silent = silent
         return estimates
 
@@ -288,20 +307,20 @@ class Estimator(_Estimator):
             q[0:3], q[3:6] = (self._imu.noise**2 + self._shock()) * dt
             q[9:12], q[12:15] = self._imu.bias_walk**2 * dt
             motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt, self._fades)
-            Q = _covariance(self.x, q)
-            self.x, self.P = self.filter.predict(self.x, self.P, motion, Q)
-            self.t = t
+            self._predict(motion, partial(_covariance, variances=q), t, self._imu_at(t)[:3])
         x = self.x
         self.x = State(x.rotation, x.vector, x.layout, self._imu_at(t)[:3], x.origin)
 
     def _change_imus(self, change):
         """Express the same estimate for the new set of IMUs."""
         self._imu = change.setup
-        x, P = move_origin(self.x, self.P, self._imu.center)
+        x, P, T = move_origin(self.x, self.P, self._imu.center)
         vector = x.vector.copy()
         vector[6:12] += change.bias_step
         P[range(9, 15), range(9, 15)] += change.bias_variance
-        self.x, self.P = State(x.rotation, vector, x.layout, change.value[:3], x.origin), P
+        x = State(x.rotation, vector, x.layout, change.value[:3], x.origin)
+        self._record(Replaced(self.t, self.P @ T.T, x, P))
+        self.x, self.P = x, P
         self._reading = (change.t, change.value)
 
 
@@ -360,9 +379,7 @@ class CoastingEstimator(_Estimator):
         if dt <= 0:
             return
         motion = CoastingMotion(dt, self._fades)
-        Q = self._noise(motion(self.x).rotation, dt)
-        self.x, self.P = self.filter.predict(self.x, self.P, motion, Q)
-        self.t = t
+        self._predict(motion, lambda x: self._noise(motion(x).rotation, dt), t)
 
     def _noise(self, R, dt):
         """Random changes of speed and turn rate, and what they do to position and rotation."""

@@ -149,7 +149,7 @@ class State:
 
 
 def move_origin(x, P, origin):
-    """The same estimate, expressed for another point of the body."""
+    """The same estimate for another point of the body, and the Jacobian of this change."""
     origin = np.asarray(origin, dtype=float)
     offset = origin - x.origin
     vector = x.vector.copy()
@@ -158,4 +158,4 @@ def move_origin(x, P, origin):
     T = np.eye(x.dim)
     T[3:6] -= x.rotation @ skew(offset) @ x.angular_velocity_jacobian()
     T[6:9, 0:3] = -skew(x.rotation @ offset)
-    return State(x.rotation, vector, x.layout, x.gyro, origin), T @ P @ T.T
+    return State(x.rotation, vector, x.layout, x.gyro, origin), T @ P @ T.T, T

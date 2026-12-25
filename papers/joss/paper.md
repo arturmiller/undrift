@@ -126,6 +126,10 @@ filter are included and exchanged with one argument.
 disturbance from the robot itself. A sensor declares such errors, and the filter estimates them along with
 the position.
 
+**Recordings know more.** `rover.smooth(messages, start)` needs no further input and also uses, for each moment, the
+measurements that came later (a Rauch-Tung-Striebel smoother). On the nine real drives described below, it
+reduces the mean error from 6.0 m to 5.1 m. Eight drives get better. One gets worse, because it ends with wrong GPS readings.
+
 **The library helps with the noise and with doubt.** `rover.tune(recording, start)` withholds one sensor after the
 other for 30 seconds and searches for the settings that predict it best, without a known true position. `track.diagnosis()`
 compares the errors of each sensor with the assumptions, and `track.events` tells which sensor was ignored
@@ -134,7 +138,7 @@ and why.
 **The price is speed and generality.** Pure Python is easy to install, read and change. One IMU reading takes about 0.14 ms
 on a 2.1 GHz server processor with the extended filter and 2 ms with the unscented one. This suffices for
 200 readings per second but not for small computers with many sensors. There is one kind of state, a rigid body with
-sensor errors, and no smoothing of past states.
+sensor errors.
 
 # Research impact statement
 

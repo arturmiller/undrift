@@ -141,6 +141,29 @@ good, the larger noise wins, because too little of it does more harm.
 A recording should last 10 to 20 minutes and look like normal use. The search takes
 roughly a quarter of an hour on two processor cores. It does not find `offset_lasts`, mounting positions or biases.
 
+## Smoothing a recording
+
+`run` uses the measurements up to each moment, as a robot does while it drives. For a recording,
+`smooth` also uses what came later. The description of the robot stays the same:
+
+```py
+track = segway.smooth(messages, start)
+```
+
+That helps most where a sensor was missing: the first GPS fix after a tunnel also tells where the
+robot was inside. It suits maps, evaluations, or a reference for other estimates, not control.
+
+- It works with both filters, with and without an IMU, and with several IMUs. The uncertainty is smoothed, too.
+- It takes two to three times as long as `run` and needs about twice the memory.
+- An error that lasts as long as the recording, such as a GPS that is off all the time, stays.
+- The end matters: if the last GPS readings are wrong, nothing after them tells, and the error spreads
+  backwards by some minutes.
+- If the filter lost its way completely, what came later no longer fits the time before. Then it
+  counts less there, and `track.events` says so.
+
+In the simulated rover the error goes from 0.32 m to 0.12 m, and its largest value during 40 seconds without
+GPS from 0.90 m to 0.14 m (24 drives, RMS). [Real drives](#smoothing) gain less.
+
 ## Your own sensor
 
 Say what it should measure. The exact Jacobian is derived from your function.
@@ -286,6 +309,29 @@ of 2013-01-10, without the reference. It found `accel_noise=0.85` instead of 0.0
 `tune` itself was developed with the first six of these days, the last two were new. The tuned filter
 is still somewhat too sure of itself. Reproduce with `uv run examples/nclt/tune.py`.
 
+### Smoothing
+
+The same drives and settings by hand as above, plus two more days. Horizontal error for the whole drive, RMS:
+
+| Day | Filter | Consistency | Smoothed | Consistency |
+|---|---|---|---|---|
+| 2012-01-08 | 4.8 m | 1.0 | 3.5 m | 1.3 |
+| 2012-04-29 | 3.9 m | 0.7 | 2.7 m | 0.7 |
+| 2012-06-15 | 5.0 m | 0.8 | 4.1 m | 0.9 |
+| 2012-08-04 | 8.3 m | 1.9 | 10.0 m | 4.4 |
+| 2012-09-28 | 3.7 m | 0.5 | 2.5 m | 0.6 |
+| 2012-11-17 | 4.2 m | 0.9 | 3.0 m | 1.1 |
+| 2013-01-10 | 4.0 m | 0.5 | 3.1 m | 0.7 |
+| 2013-02-23 | 8.9 m | 2.6 | 8.1 m | 4.2 |
+| 2013-04-05 | 10.9 m | 2.3 | 8.8 m | 2.8 |
+
+Eight drives get better. The one of 2012-08-04 gets worse: it ends with GPS readings that are 70 m off, and nothing
+after them could correct that. In its first 68 of 80 minutes the smoother is better, too (3.1 m instead of 3.9 m).
+
+![Error of a real drive](docs/smooth.png)
+
+Reproduce with `uv run examples/nclt/smooth.py table`, without `table` for the figure.
+
 ### RexROV in Gazebo
 
 A dive in POSIM, a simulator that shares no code with undrift: 153 m, 174 seconds of it without
@@ -392,7 +438,8 @@ sensors learn are added to that, for example 3 values for a magnetometer.
 - GPS that wanders off slowly, by less than 0.3 of the speed of the robot, is followed.
 - The simulation in `undrift.sim` draws measurements from the same sensor models the filter
   uses, with faults only where stated. Mounting errors are not simulated yet.
-- Late messages are inserted in time, but estimates that were already returned do not change.
+- Late messages are inserted in time, but estimates that were already returned do not change. For
+  recordings there is `smooth`.
 
 ## Next
 
