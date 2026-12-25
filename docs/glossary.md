@@ -51,7 +51,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | $\Delta t$ | `Δt` | a short time, usually from one IMU reading to the next | s | `dt` |
 | $\dot{\mathbf{p}}$ | `dp/dt` | a dot means change per second | | |
 | $\mathbf{F}$ | `F` | transition: what the errors become after $\Delta t$ | | `motion.jacobian(x)` |
-| | `A` | the blocks of $\mathbf{F} \approx \mathbf{I} + \mathbf{A} \, \Delta t$ | | `error_dynamics` |
+| | `A` | the blocks of $\mathbf{F} \approx \mathbf{I} + \mathbf{A} \Delta t$ | | `error_dynamics` |
 | $\mathbf{Q}$ | `Q` | covariance that is added in each prediction | | `Q` |
 
 ### Measurement
