@@ -32,7 +32,7 @@ MAGNETIC_DECLINATION = -7.2  # degrees, there and then
 
 def segway():
     return Robot(
-        # Its accelerations are smoothed inside the device and lag by 0.14 s. The large
+        # Its accelerations are smoothed inside the device and lag by about 0.1 s. The large
         # noise says so, otherwise the filter trusts them more than the wheels.
         IMU("/imu", at=(-0.11, 0.18, 0.71), gyro_noise=5e-4, accel_noise=1.0,
             gyro_bias=5e-3, accel_bias=0.2),

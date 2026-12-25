@@ -1,0 +1,29 @@
+\paragraph{How large is the benefit?} In the position it is moderate, \GainPct\,\% on average. Most of the gain over the defaults comes from
+two other decisions: to give the filter a state for the GPS offset and the wheel scale, and to search the noise at all. A practitioner who
+does only that with a standard likelihood already gets most of the accuracy. Withholding adds robustness in the decision about what
+belongs into the state, and a more honest uncertainty.
+
+\paragraph{Remaining overconfidence.} The tuned filter still states a variance that is \Wnees{} times too small, up to \Wworst{} on the worst drive.
+On 2013-02-23 and 2013-04-05 the GPS wanders off slowly for minutes. The filter follows it, since
+neither the wheels nor the IMU contradict a drift that is slower than their own errors. No tuning on a drive without such an event
+can prepare for it.
+
+\paragraph{What the criterion cannot find.} Predictions over half a minute say little about how long an error lasts. In preliminary
+runs, the search extended the time constant $\tau$ of the GPS offset to 100--180\,s. This lowered the criterion on the recording but raised the error
+on other days, so $\tau$ is fixed at 60\,s. The autocorrelation in Figure~\ref{fig:gps} suggests a somewhat shorter time.
+
+\paragraph{Threats to validity.}
+\begin{itemize}
+\item \emph{One robot, one place, one GPS.} All real data come from the same Segway. Nothing here shows that the result holds for
+cars, drones or underwater vehicles.
+\item \emph{Development on the test data.} The filter was developed on four of the drives, and the score ($\nu$, weights, fixed $\tau$) was chosen while looking at
+six of the test drives. Only 2012-08-04 and 2013-02-23 were used after that. On these two, withholding gives \WnewA{} and \WnewB\,m, the next
+measurement \OnewA{} and \OnewB\,m.
+\item \emph{One search.} All criteria share a coarse coordinate search that was built for ours. A better
+optimizer might change the ranking of close results. The NIS has many minima, and the search returns only one of them.
+\item \emph{Interaction with the outlier test.} Rejected measurements still count in the scores, but which ones are rejected
+depends on the settings.
+\end{itemize}
+
+\paragraph{Cost.} The search takes \TuneMin{} minutes for a 17-minute recording on two processor cores, since each candidate needs a replay
+of the whole drive in Python.

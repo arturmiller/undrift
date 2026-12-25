@@ -1,0 +1,8 @@
+We asked whether a localization filter should be tuned on how well it predicts sensors that it does not receive. On nine real drives the answer is a qualified yes.
+Compared with the next measurement as the criterion, withholding each sensor for 30\,s gave a smaller error in \Wins{} of \Total{} cases, on average by
+\GainPct\,\%, and a more honest uncertainty. The duration matters: 10\,s were too short to notice that GPS errors last, 30 and 60\,s were about
+equally good. Withholding does not replace a suitable model. An error that stays for a minute has to be a state of the filter, and the
+recording has to contain the difficulties of later use.
+
+The most useful next steps are a second robot, preferably under water, a comparison with other filters on identical inputs, tuning on several
+recordings at once, and the variational and Bayesian methods of Section~\ref{sec:related} as further baselines.
