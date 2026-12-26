@@ -13,7 +13,7 @@
 | $`\mathbf{p}`$ | position in the world | 3 | $`3`$ m |
 | $`\mathbf{b}_\omega`$ | bias of the gyro | 3 | $`0.002`$ rad/s |
 | $`\mathbf{b}_a`$ | bias of the accelerometer | 3 | $`0.05`$ m/s² |
-| $`\mathbf{b}_{\mathrm{magnetometer}}`$ | bias of `/model/rexrov/magnetometer`, learned | 3 | $`0.05`$ |
+| $`\mathbf{b}_{\mathrm{magnetometer}}`$ | bias of `/model/rexrov/magnetometer` | 3 | $`0.05`$ |
 
 Positions and velocities are those of `base_link`. Inside, the filter uses the centre of the IMUs instead and measures all mounting positions from there.
 

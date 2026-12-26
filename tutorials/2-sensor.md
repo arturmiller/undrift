@@ -11,7 +11,7 @@ marks what is left out.
 ## Box plus and box minus
 
 The state holds an orientation $`\mathbf{C}`$, a velocity $`\mathbf{v}`$, a position $`\mathbf{p}`$, and whatever else is
-estimated, such as the errors $`\mathbf{b}`$ of the sensors:
+estimated, such as the errors $`\mathbf{b}`$ that the sensors bring:
 
 ```math
 \mathbf{x} = \left(\mathbf{C}, \mathbf{v}, \mathbf{p}, \mathbf{b}\right)
@@ -126,14 +126,18 @@ Measures where its antenna is.
 class GPS(Sensor):
     dim = 3
     noise = (0.5, 0.5, 1.0)
+    offset = Vector(3)
+
+    def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
+        ...
+        self.offset = Vector(3, start=size, lasts=offset_lasts)
     ...
     def expected(self, x):
-        position = x.position_at(self.at)
-        return position + self.own(x, "offset") if self.learns else position
+        return x.position_at(self.at) + x[self.offset]
 ```
 
 ```math
-h(\mathbf{x}) = \mathbf{p} + \mathbf{C} \, \mathbf{r}
+h(\mathbf{x}) = \mathbf{p} + \mathbf{C} \, \mathbf{r} + \mathbf{o}
 \qquad
 \mathbf{H}_{\mathbf{C}} = -\left[\mathbf{C} \, \mathbf{r}\right]_\times
 \qquad
@@ -146,8 +150,10 @@ h(\mathbf{x}) = \mathbf{p} + \mathbf{C} \, \mathbf{r}
   $`\mathbf{E} \approx \mathbf{I} + \left[\boldsymbol{\theta}\right]_\times`$, so the antenna moves by
   $`\left[\boldsymbol{\theta}\right]_\times \mathbf{C} \mathbf{r} = -\left[\mathbf{C} \mathbf{r}\right]_\times \boldsymbol{\theta}`$.
   That is $`\mathbf{H}_{\mathbf{C}}`$: an antenna beside the centre also says something about the orientation.
-- With `offset=5.0` the sensor has an error $`\mathbf{o}`$ that stays for a while. It is part of the state, `self.own`
-  reads it, and $`h`$ becomes $`\mathbf{p} + \mathbf{C} \mathbf{r} + \mathbf{o}`$.
+- $`\mathbf{o}`$ is an error that stays for a while. A `Vector` in the class is something that the sensor *brings into
+  the state*: three more values, and `x[self.offset]` reads them. $`\boxplus`$, $`\mathbf{H}`$ and the filter handle
+  them from there. Without the sensor they are gone.
+- It is switched off until you ask for it, for example with `offset=5.0`. Then it is zero and not in the state.
 
 Without the extras, this sensor is two lines. Here it is once more, made with `@sensor`, next to the built-in one:
 
@@ -231,10 +237,11 @@ Sends sound to the sea floor and measures how fast the vehicle moves over it. It
 # sensors/body_velocity.py
 class _BodyVelocity(Sensor):
     axes = (0, 1, 2)
-    ...
+    scale = Vector(1)
+
     def expected(self, x):
         velocity = (self.R_mount.T @ x.velocity_at(self.at))[list(self.axes)]
-        return velocity * (1 + self.own(x, "scale")) if self.learns else velocity
+        return velocity * (1 + x[self.scale])
 ```
 
 ```py
@@ -243,6 +250,10 @@ class DVL(_BodyVelocity):
     dim = 3
     axes = (0, 1, 2)
     noise = 0.02
+    bias = Vector(3)
+    ...
+    def expected(self, x):
+        return super().expected(x) + x[self.bias]
 ```
 
 ```math
@@ -271,7 +282,9 @@ Nothing, because the velocity turns along. That is right: a DVL cannot know whic
 for orientation and velocity, $`\mathbf{H}_{\mathbf{C}}`$ would not be zero, and an EKF would slowly become sure of a
 heading that nobody has measured.
 
-With `scale=0.02` the sensor learns a factor $`1 + s`$, for example because the speed of sound is not exactly known.
+The formula leaves out two errors that a DVL can bring, both switched off at first. `scale=0.02` adds a factor
+$`1 + s`$, for example because the speed of sound is not exactly known, and `bias=0.05` adds the same 5 cm/s or so to
+every reading. The DVL cannot find them alone: another sensor has to tell the way, such as GPS.
 
 **Message:** velocity in m/s along x, y and z of the sensor.
 
@@ -369,16 +382,17 @@ Measures the magnetic field of the earth, and so tells where north is.
 class Magnetometer(Sensor):
     dim = 3
     noise = 0.02
+    bias = Vector(3)
 
     def __init__(
         ...
         super().__init__(topic, at, rpy_deg, noise)
         self.strength = float(np.linalg.norm(field))
         self.field = np.asarray(field, dtype=float) / self.strength
-        self.learns = {"bias": ((bias,) * 3, bias_walk)}
+        self.bias = Vector(3, start=bias, drift=bias_walk)
     ...
     def expected(self, x):
-        return self.R_mount.T @ (x.rotation.T @ self.field + self.own(x, "bias"))
+        return self.R_mount.T @ (x.rotation.T @ self.field + x[self.bias])
 ```
 
 ```math
@@ -391,8 +405,8 @@ h(\mathbf{x}) = \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{m} + \mathbf{b}\ri
   matters. $`\mathbf{C}^\top \mathbf{m}`$ is that direction as seen from the robot.
 - $`\mathbf{b}`$ is the field of the robot itself, of its motors and its iron. It turns with the robot, so it is added
   after $`\mathbf{C}^\top`$. That one difference lets the filter tell both apart as soon as the robot turns.
-- `learns` is all it takes: $`\mathbf{b}`$ becomes three more values of the state, starts at about 5 percent, and
-  $`\boxplus`$, $`\mathbf{H}`$ and the filter handle it from there.
+- With `bias=0.05` it is part of the state, about 5 percent of the earth's field at the start, and may drift slowly.
+  Without, $`\mathbf{b}`$ is zero. That is right for a device that was calibrated on the robot.
 
 **Message:** the field along x, y and z of the sensor, in the same unit as `field`.
 
@@ -405,6 +419,8 @@ A device that has already computed a heading.
 class Compass(Sensor):
     dim = 2  # cosine and sine, so there is no jump at 180 degrees
     noise = 0.02
+    needs_mount = False
+    bias = Vector(1)
     ...
     def read(self, value, covariance=None):
         if covariance is not None:
@@ -413,7 +429,7 @@ class Compass(Sensor):
         return super().read([np.cos(heading), np.sin(heading)], covariance)
     ...
     def expected(self, x):
-        heading = x.yaw + self.own(x, "bias")[0]
+        heading = x.yaw + x[self.bias][0]
         return np.array([np.cos(heading), np.sin(heading)])
 ```
 
@@ -426,7 +442,8 @@ h(\mathbf{x}) = \begin{pmatrix} \cos\left(\psi + b\right) \\ \sin\left(\psi + b\
 The state has $`\boxminus`$ for its angles, but a measurement is a plain vector, and the filter computes
 $`\mathbf{z} - h(\mathbf{x})`$ with an ordinary minus. So the measured heading $`z_\psi`$ becomes a point on the unit
 circle, where 179 and -179 degrees are neighbours. For small errors the distance of two such points is the angle
-between them, so the noise stays what it was. $`b`$ is a constant error of a few degrees, learned as above.
+between them, so the noise stays what it was. $`b`$ is a constant error, for example of a few degrees with
+`bias_deg=3`.
 
 **Message:** the heading in radians, from east to the left. A nautical compass counts from north to the right:
 `np.radians(90 - degrees)`.
@@ -438,16 +455,23 @@ times per second or more, and undrift does not correct the state with them but m
 but a function $`f`$ from one state to the next:
 
 ```py
+# sensors/imu.py
+class IMU(Mounted):
+    gyro_bias = Vector(3)
+    accel_bias = Vector(3)
+```
+
+```py
 # motion.py
 class StrapdownMotion(_Motion):
     ...
     def __call__(self, x):
         dt = self.dt
-        acc = rotate(x.rotation, self.accel - x["accel_bias"]) + GRAVITY
+        acc = rotate(x.rotation, self.accel - x[IMU.accel_bias]) + GRAVITY
         vector = x.vector.copy()
         vector[..., 0:3] += acc * dt
         vector[..., 3:6] += x["velocity"] * dt + 0.5 * acc * dt**2
-        R = x.rotation @ so3_exp((self.gyro - x["gyro_bias"]) * dt)
+        R = x.rotation @ so3_exp((self.gyro - x[IMU.gyro_bias]) * dt)
         return State(R, self._faded(vector), x.layout, self.gyro, x.origin)
 ```
 
@@ -462,6 +486,8 @@ f(\mathbf{x}) = \begin{pmatrix} \mathbf{C} \exp\left(\left[\left(\boldsymbol{\om
 - The velocity grows by $`\mathbf{a} \Delta t`$, the position by the way that belongs to it.
 - `R`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}`$, because the
   gyro measures in the axes of the robot.
+- $`\mathbf{b}_\omega`$ and $`\mathbf{b}_a`$ are brought by the IMU, in the same way as the DVL brings its bias. The
+  only difference is that they are switched on from the start, because every IMU has them.
 - `_faded` lets errors such as the `offset` of a GPS slowly go to zero. The biases stay.
 
 Again a matrix is needed, and again it follows from the function, now with both operators:
@@ -473,7 +499,8 @@ Again a matrix is needed, and again it follows from the function, now with both 
 This one is written by hand in [motion.py](../src/undrift/motion.py), and a test compares it with the formula above.
 What a filter does with $`\mathbf{F}`$ and $`\mathbf{H}`$ is the topic of the [next tutorial](3-filter.md).
 
-**Message:** turn rate around x, y and z in rad/s, then acceleration in m/s². Several IMUs are averaged into one.
+**Message:** turn rate around x, y and z in rad/s, then acceleration in m/s². Several IMUs are averaged into one,
+with one common pair of biases.
 
 ## Make your own
 
@@ -601,13 +628,32 @@ def distance_of_antenna(x):
 may always be too long or too short by about half a metre:
 
 ```python
-@sensor(dim=1, noise=0.1, learns={"offset": (0.5, 0.0)})
+from undrift import Vector
+
+
+@sensor(dim=1, noise=0.1, offset=Vector(1, start=0.5))
 def distance_with_offset(x, offset):
     return np.linalg.norm(x.position - BEACON) + offset[0]
 ```
 
-The second number says how fast it changes, 0 is never. For errors that come and go use `fading(0.5, 60)`: about half
-a metre, and a different one after a minute.
+The offset is now part of the state, and `x["/beacon offset"]` is its value if the topic is `/beacon`. There are two
+ways to let it change: `drift=0.01` is a random walk per square root of second, and `lasts=60` is for errors that come
+and go, here about half a metre, and a different one after a minute.
+
+As a class, for a sensor with a mounting position and settings of its own, the same looks like this:
+
+```python
+from undrift import Sensor
+
+
+class Beacon(Sensor):
+    dim = 1
+    noise = 0.1
+    offset = Vector(1, start=0.5)
+
+    def expected(self, x):
+        return np.linalg.norm(x.position_at(self.at) - BEACON) + x[self.offset]
+```
 
 **They measure angles.** 179 and -179 degrees are nearly the same, but their difference is not. So use cosine and
 sine, in the function and in the message. This is a camera that sees the beacon to its side:

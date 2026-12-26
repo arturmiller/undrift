@@ -13,7 +13,7 @@ import numpy as np
 
 from .filters import EKF, UKF, Particles
 from .motion import CoastingMotion, StrapdownMotion
-from .sensors import Learned
+from .parts import brought_by, layout_of, values_of
 from .sensors.virtual_imu import Change, VirtualIMU
 from .smoother import Corrected, Predicted, Replaced
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
@@ -51,34 +51,17 @@ def _covariance(x, variances):
     return T * variances @ T.T
 
 
-def add_learned(layout, n, robot):
-    """Append what the sensors learn.
-
-    Returns the new layout, the standard deviations, and for the whole state the
-    random walks and the rates at which errors fade.
-    """
-    layout = dict(layout)
-    learned, walks, fades = [np.zeros(0)], [np.zeros(n)], [np.zeros(n)]
-    for sensor in robot.sensors.values():
-        for name, values in sensor.learns.items():
-            values = Learned(*values)
-            sigma = np.atleast_1d(np.asarray(values.std, dtype=float))
-            layout[f"{sensor.topic} {name}"] = slice(n, n + len(sigma))
-            learned.append(sigma)
-            walks.append(np.broadcast_to(np.asarray(values.walk, dtype=float), len(sigma)))
-            fades.append(np.full(len(sigma), 1.0 / values.lasts))
-            n += len(sigma)
-    return layout, learned, np.concatenate(walks), np.concatenate(fades)
-
-
 class _Estimator:
     """What estimators with and without an IMU have in common.
 
     Both keep the last ``max_delay`` seconds. If a correction arrives late, they
     go back to the state before it and repeat everything since then.
+
+    ``motion`` is what predicts, the IMUs or :class:`~undrift.Coasting`. Like the sensors
+    it brings parts of the state.
     """
 
-    def __init__(self, robot, start, filter, max_delay):
+    def __init__(self, robot, motion, start, filter, max_delay):
         self.robot = robot
         self.filter = FILTERS[filter]() if isinstance(filter, str) else filter
         self.start = start
@@ -87,28 +70,28 @@ class _Estimator:
         self.late_messages = 0  # those that came too late to be used
         self.events = []
         self.recording = None  # a smoother.Recording if the track is to be smoothed later
+        self.layout = layout_of([motion, *robot.sensors.values()])
+        self._use(motion)
         self._order = count()
         self._watch = Watch(robot.sensors, robot.patience, self.report)
         self._next = {s.topic: -np.inf for s in robot.sensors.values() if hasattr(s, "every")}
 
-    def _start(self, layout, extra_std, gyro=None):
+    def _use(self, motion):
+        """Take over the uncertainties of what motion and sensors bring."""
+        owners = [motion, *self.robot.sensors.values()]
+        self._brought_std, self._drift, fades = values_of(self.layout, owners)
+        self._fades = fades if np.any(fades) else None
+
+    def _start(self, gyro=None):
         """State and covariance at ``base_link`` for the start guess."""
         s = self.start
-        layout, learned, self._walk, fades = add_learned(layout, 9 + 3 * len(extra_std), self.robot)
-        n = max(part.stop for part in layout.values())
-        self._fades = fades if np.any(fades) else None  # of the errors that the sensors learn
-        std = np.concatenate(
-            [
-                np.radians([s.tilt_std_deg, s.tilt_std_deg, s.yaw_std_deg]),
-                np.repeat([s.velocity_std, s.position_std, *extra_std], 3),
-                *learned,
-            ]
-        )
-        vector = np.concatenate([s.velocity, s.position, np.zeros(n - 9)])
+        std = self._brought_std.copy()
+        std[0:3] = np.radians([s.tilt_std_deg, s.tilt_std_deg, s.yaw_std_deg])
+        std[3:6], std[6:9] = s.velocity_std, s.position_std
         x = State(
             rotation_from_rpy(*np.radians([s.roll_deg, s.pitch_deg, s.yaw_deg])),
-            vector,
-            layout,
+            np.concatenate([s.velocity, s.position, np.zeros(len(std) - 9)]),
+            self.layout,
             gyro,
         )
         return x, _covariance(x, std**2)
@@ -184,17 +167,9 @@ class Estimator(_Estimator):
     in time if they are late.
     """
 
-    LAYOUT = {
-        "rotation": slice(0, 3),
-        "velocity": slice(3, 6),
-        "position": slice(6, 9),
-        "gyro_bias": slice(9, 12),
-        "accel_bias": slice(12, 15),
-    }
-
     def __init__(self, robot, start, filter="ekf", max_delay=1.0):
-        super().__init__(robot, start, filter, max_delay)
         self.imus = VirtualIMU(robot.imus.values())
+        super().__init__(robot, self.imus.setup, start, filter, max_delay)
         self._reading = self._previous = None  # of the virtual IMU
         self._now = -np.inf
         self._silent = False
@@ -204,9 +179,13 @@ class Estimator(_Estimator):
         self._begin(np.zeros(3))
 
     def _begin(self, gyro):
-        self._imu = self.imus.setup
-        x, P = self._start(self.LAYOUT, self._imu.bias, gyro)
+        self._use(self.imus.setup)
+        x, P = self._start(gyro)
         self.x, self.P, _ = move_origin(x, P, self._imu.center)
+
+    def _use(self, imu):
+        self._imu = imu
+        super()._use(imu)
 
     def process(self, message) -> list[Estimate]:
         """Take one message. Returns the new estimates, usually one per IMU reading."""
@@ -253,7 +232,9 @@ class Estimator(_Estimator):
             items.append(item)
             if before[0] <= correction.t + SAME_TIME:
                 break
-        self.t, self.x, self.P, self._previous, self._reading, known, self._imu = before
+        self.t, self.x, self.P, self._previous, self._reading, known, imu = before
+        if imu is not self._imu:
+            self._use(imu)
         self._recall(known)
         while self._done and self._done[-1].t > self.t + SAME_TIME:
             heapq.heappush(self._waiting, self._done.pop())
@@ -315,20 +296,22 @@ class Estimator(_Estimator):
     def _advance(self, t):
         dt = t - self.t
         if dt > 0:
-            q = self._walk**2 * dt
+            q = self._drift**2 * dt
             q[0:3], q[3:6] = (self._imu.noise**2 + self._shock()) * dt
-            q[9:12], q[12:15] = self._imu.bias_walk**2 * dt
             motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt, self._fades)
             self._predict(motion, partial(_covariance, variances=q), t, self._imu_at(t)[:3])
         self.x = self.x.with_gyro(self._imu_at(t)[:3])
 
     def _change_imus(self, change):
         """Express the same estimate for the new set of IMUs."""
-        self._imu = change.setup
+        self._use(change.setup)
         x, P, T = move_origin(self.x, self.P, self._imu.center)
         vector = x.vector.copy()
-        vector[6:12] += change.bias_step
-        P[range(9, 15), range(9, 15)] += change.bias_variance
+        for i, part in enumerate(brought_by(self._imu)):
+            if part.key in x.layout:
+                own, where = slice(3 * i, 3 * i + 3), np.r_[x.layout[part.key]]
+                vector[where - 3] += change.bias_step[own]
+                P[where, where] += change.bias_variance[own]
         x = State(x.rotation, vector, x.layout, change.value[:3], x.origin)
         self._record(Replaced(self.t, self.P @ T.T, x, P))
         self.x, self.P = x, P
@@ -338,21 +321,14 @@ class Estimator(_Estimator):
 class CoastingEstimator(_Estimator):
     """For robots without an IMU: between messages the robot carries on as before."""
 
-    LAYOUT = {
-        "rotation": slice(0, 3),
-        "velocity": slice(3, 6),
-        "position": slice(6, 9),
-        "angular_velocity": slice(9, 12),
-    }
-
     def __init__(self, robot, start, filter="ekf", max_delay=1.0):
-        super().__init__(robot, start, filter, max_delay)
+        super().__init__(robot, robot.coasting, start, filter, max_delay)
         if not any(s.gives_level for s in robot.sensors.values()):
             raise ValueError(
                 "Without an IMU nothing tells roll and pitch. Add an IMU, FlatGround(), "
                 "or your own sensor with gives_level=True."
             )
-        self.x, self.P = self._start(self.LAYOUT, [robot.coasting.turn_std])
+        self.x, self.P = self._start()
         self._history = deque()  # (correction, what the state was before it)
 
     def process(self, message) -> list[Estimate]:
@@ -395,12 +371,13 @@ class CoastingEstimator(_Estimator):
     def _noise(self, R, dt):
         """Random changes of speed and turn rate, and what they do to position and rotation."""
         c, eye = self.robot.coasting, np.eye(3)
-        rot, vel, pos, omega = (slice(i, i + 3) for i in (0, 3, 6, 9))
-        Q = np.diag(self._walk**2 * dt)
+        rot, vel, pos, omega = (
+            self.layout[k] for k in ("rotation", "velocity", "position", c.angular_velocity.key)
+        )
+        Q = np.diag(self._drift**2 * dt)
         Q[vel, vel] = c.accel_noise**2 * dt * eye
         Q[pos, pos] = c.accel_noise**2 * dt**3 / 3 * eye
         Q[pos, vel] = Q[vel, pos] = c.accel_noise**2 * dt**2 / 2 * eye
-        Q[omega, omega] = c.turn_noise**2 * dt * eye
         Q[rot, rot] = c.turn_noise**2 * dt**3 / 3 * eye
         Q[rot, omega] = c.turn_noise**2 * dt**2 / 2 * R
         Q[omega, rot] = Q[rot, omega].T

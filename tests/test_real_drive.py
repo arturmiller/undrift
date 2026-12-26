@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from undrift import GPS, Message, Robot, Start, Wheels, fading, sim
+from undrift import GPS, Message, Robot, Start, Vector, Wheels, sim
 from undrift.motion import CoastingMotion, StrapdownMotion
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "examples/nclt"))
@@ -87,7 +87,7 @@ def rover_sensors(**gps):
     )
 
 
-def test_offset_and_scale_are_learned_honestly():
+def test_offset_and_scale_are_estimated_honestly():
     truth = sim.rover_drive(60)
     robot = Robot(*rover_sensors(offset=3.0, offset_lasts=30.0))
     values, scales = [], []
@@ -107,7 +107,7 @@ def test_fading_jacobian_matches_numeric(motion):
         from test_no_imu import rover
 
         robot = rover()
-        robot.sensors["/fix"].learns = {"offset": fading((3.0, 3.0, 6.0), 60.0)}
+        robot.sensors["/fix"].offset = Vector(3, start=(3.0, 3.0, 6.0), lasts=60.0)
     estimator = robot.estimator(Start(velocity=(1, 2, 3), yaw_deg=40))
     x = estimator.x.plus(np.random.default_rng(0).normal(size=estimator.x.dim) * 0.3)
     inputs = (np.array([0.3, -0.2, 0.9, 0.5, 1.0, 9.5]),) if motion is StrapdownMotion else ()

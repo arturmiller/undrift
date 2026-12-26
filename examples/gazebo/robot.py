@@ -11,7 +11,7 @@ rov = Robot(
     GPS("/fix", at=(-0.2, 0, 0.3), frame=LocalFrame(*ZERO)),
     DVL("/dvl", at=(0, 0, -0.14)),
     Depth("/depth", at=(-0.2, 0, 0)),
-    Magnetometer("/mag", at=(-0.1, 0, 0), field=FIELD),
+    Magnetometer("/mag", at=(-0.1, 0, 0), field=FIELD, bias=0.05),
 )
 
 # Wrong on purpose: by 3 metres and 10 degrees

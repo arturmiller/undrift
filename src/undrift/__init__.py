@@ -3,6 +3,7 @@
 from .estimator import Estimate, Estimator
 from .filters import EKF, UKF, Expected, Filter, Particles
 from .geo import LocalFrame
+from .parts import Vector
 from .robot import Coasting, Message, Robot, Start, Track
 from .sensors import (
     DVL,
@@ -11,14 +12,12 @@ from .sensors import (
     Compass,
     Depth,
     FlatGround,
-    Learned,
     Magnetometer,
     MissingMountError,
     NoSideSlip,
     Pressure,
     Sensor,
     Wheels,
-    fading,
     sensor,
 )
 from .state import State
@@ -39,7 +38,6 @@ __all__ = [
     "Expected",
     "Filter",
     "FlatGround",
-    "Learned",
     "LocalFrame",
     "Magnetometer",
     "Message",
@@ -52,7 +50,7 @@ __all__ = [
     "Start",
     "State",
     "Track",
+    "Vector",
     "Wheels",
-    "fading",
     "sensor",
 ]

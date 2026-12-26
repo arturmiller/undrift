@@ -15,8 +15,8 @@ from pathlib import Path
 import numpy as np
 
 from . import symbolic
-from .estimator import CoastingEstimator, Estimator, add_learned
 from .motion import GRAVITY
+from .parts import CORE, layout_of, values_of
 from .sensors.virtual_imu import VirtualIMU
 from .symbolic import Expr, constant, expand, is_identity, is_zero, mat, neg, value_of
 
@@ -513,7 +513,10 @@ BODY
 
 
 def error_dynamics(with_imu) -> dict:
-    """The blocks of A in F = I + A dt, as {(row, column): expression}."""
+    """The blocks of A in F = I + A dt, as {(row, column): expression}.
+
+    With an IMU also those of its biases, which are not in the state if switched off.
+    """
 
     def sym(name, shape=(3,)):
         return Expr("sym", data=(name,), shape=shape)
@@ -544,13 +547,13 @@ def explain(robot, start=None) -> Explanation:
         sensors[short].topic = short
     robot.sensors = sensors
     with_imu = bool(robot.imus)
-    base = Estimator.LAYOUT if with_imu else CoastingEstimator.LAYOUT
     imu = VirtualIMU([_placed(i)[0] for i in robot.imus.values()]).setup if with_imu else None
-    layout, learned, walks, robot.fades = add_learned(
-        base, max(s.stop for s in base.values()), robot
-    )
-    _state(out, robot, layout, start, imu, learned)
-    (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu, walks)
+    owners = [imu or robot.coasting, *robot.sensors.values()]
+    layout = layout_of(owners)
+    std, drift, fades = values_of(layout, owners)
+    _state(out, robot, layout, start, imu, std)
+    core = (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu)
+    _noise(out, core, drift, layout, fades)
     for s in robot.sensors.values():
         _correction(out, s, layout, robot.topics[s.topic])
     _update(out, robot)
@@ -569,7 +572,7 @@ def _placed(sensor):
 _MATH_NUMBER = re.compile(r"\d[\d.]*( \\cdot 10\^\{-?\d+\}|\^\{-?\d+\})?")
 
 
-def _state(out, robot, layout, start, imu, learned):
+def _state(out, robot, layout, start, imu, brought):
     size = max(s.stop for s in layout.values())
     out.heading(f"State: {size} values")
     names = [symbol(n, size=s.stop - s.start) for n, s in layout.items()]
@@ -581,17 +584,14 @@ def _state(out, robot, layout, start, imu, learned):
         tilt, yaw = number(np.radians(start.tilt_std_deg)), number(np.radians(start.yaw_std_deg))
         std = {"rotation": f"{tilt} (tilt), {yaw} (yaw)", "velocity": number(start.velocity_std),
                "position": number(start.position_std)}  # fmt: skip
-    if imu is not None:
-        std["gyro_bias"], std["accel_bias"] = map(number, imu.bias)
-    else:
-        std["angular_velocity"] = number(robot.coasting.turn_std)
-    for name, sigma in zip([n for n in layout if " " in n], learned[1:], strict=True):
-        std[name] = ", ".join(dict.fromkeys(map(number, sigma)))
+    for name, part in layout.items():
+        if name not in CORE:
+            std[name] = _each(brought[part])
     rows = []
     for name, part in layout.items():
         topic, _, what = name.rpartition(" ")
         n = part.stop - part.start
-        meaning = MEANING.get(name, f"{what} of `{robot.topics.get(topic)}`, learned")
+        meaning = MEANING.get(name, f"{what} of `{robot.topics.get(topic)}`")
         value = std.get(name, "from `Start`")
         if name in std:
             value = _MATH_NUMBER.sub(r"$\g<0>$", value)
@@ -619,6 +619,11 @@ def _state(out, robot, layout, start, imu, learned):
     )  # fmt: skip
 
 
+def _each(values) -> str:
+    """One number if all are the same, otherwise the different ones."""
+    return ", ".join(dict.fromkeys(map(number, values)))
+
+
 def _matrix(out, layout, A):
     """A as a matrix of blocks, for the parts that change or have an effect."""
     names = [n for n in layout if any(n in key for key in A)]
@@ -640,11 +645,13 @@ def _matrix(out, layout, A):
     )  # fmt: skip
 
 
-def _noise(out, rows, walks, layout, fades):
+def _noise(out, core, drift, layout, fades):
+    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in core]
     for name, part in layout.items():
-        walk = walks[part.start] if part.start < len(walks) else 0.0
-        if " " in name:
-            rows.append([f"${symbol(name, size=part.stop - part.start)}$", f"${number(walk)}$"])
+        if name not in CORE:
+            value = _MATH_NUMBER.sub(r"$\g<0>$", _each(drift[part]))
+            tex = symbol(name, size=part.stop - part.start)
+            rows.append([f"${tex}$", f"{value} {UNITS.get(name, '')}".strip()])
     out.text(r"Noise $\mathbf{Q}$, as standard deviation after one second:")
     out.table(["Part", r"$\sigma$"], rows)
     for name, part in layout.items():
@@ -654,31 +661,34 @@ def _noise(out, rows, walks, layout, fades):
                      f"after ${number(1 / fades[part.start])}$ s.")  # fmt: skip
 
 
-def _imu_motion(out, robot, layout, imu, walks):
+def _imu_motion(out, robot, layout, imu):
     topics = ", ".join(f"`{t}`" for t in robot.imus)
     out.heading(f"Motion: driven by {_untex(topics)}")
     if len(robot.imus) > 1:
         out.text("The IMUs are averaged into one at their weighted centre.")
     out.text(r"With the turn rate $\boldsymbol{\omega}_m$ and the acceleration $\mathbf{a}_m$ "
              "that the IMU measures:")  # fmt: skip
+    turn, turn_plain = r"\boldsymbol{\omega}_m", "ω_m"
+    accel, accel_plain = r"\mathbf{a}_m", "a_m"
+    if "gyro_bias" in layout:
+        turn, turn_plain = turn + r" - \mathbf{b}_\omega", turn_plain + " - b_ω"
+    if "accel_bias" in layout:
+        accel = rf"\left({accel} - \mathbf{{b}}_a\right)"
+        accel_plain = f"({accel_plain} - b_a)"
     out.math(
         [
-            (r"\dot{\mathbf{C}} &= \mathbf{C} \left[\boldsymbol{\omega}_m - "
-             r"\mathbf{b}_\omega\right]_\times", "dC/dt = C [ω_m - b_ω]×"),
-            (r"\dot{\mathbf{v}} &= \mathbf{C} \left(\mathbf{a}_m - \mathbf{b}_a\right) "
-             r"+ \mathbf{g}",
-             "dv/dt = C (a_m - b_a) + g"),
+            (rf"\dot{{\mathbf{{C}}}} &= \mathbf{{C}} \left[{turn}\right]_\times",
+             f"dC/dt = C [{turn_plain}]×"),
+            (rf"\dot{{\mathbf{{v}}}} &= \mathbf{{C}} {accel} + \mathbf{{g}}",
+             f"dv/dt = C {accel_plain} + g"),
             (r"\dot{\mathbf{p}} &= \mathbf{v}", "dp/dt = v"),
         ]
     )  # fmt: skip
     _matrix(out, layout, error_dynamics(True))
-    values = [("rotation", imu.noise[0]), ("velocity", imu.noise[1]),
-              ("gyro_bias", imu.bias_walk[0]), ("accel_bias", imu.bias_walk[1])]  # fmt: skip
-    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
-    _noise(out, rows, walks, layout, robot.fades)
+    return [("rotation", imu.noise[0]), ("velocity", imu.noise[1])]
 
 
-def _coasting_motion(out, robot, layout, imu, walks):
+def _coasting_motion(out, robot, layout, imu):
     out.heading("Motion: carries on as before")
     out.text("There is no IMU, so the robot is assumed to keep its speed and turn rate:")
     out.math(
@@ -692,10 +702,7 @@ def _coasting_motion(out, robot, layout, imu, walks):
         ]
     )  # fmt: skip
     _matrix(out, layout, error_dynamics(False))
-    c = robot.coasting
-    values = [("velocity", c.accel_noise), ("angular_velocity", c.turn_noise)]
-    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
-    _noise(out, rows, walks, layout, robot.fades)
+    return [("velocity", robot.coasting.accel_noise)]
 
 
 def _angles(R) -> str:

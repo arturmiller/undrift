@@ -21,18 +21,20 @@ from undrift import (
     Pressure,
     Robot,
     Start,
+    Vector,
     Wheels,
     sensor,
 )
-from undrift.estimator import CoastingEstimator, Estimator, add_learned
 from undrift.motion import GRAVITY, CoastingMotion, StrapdownMotion
+from undrift.parts import layout_of
+from undrift.sensors.virtual_imu import VirtualIMU
 from undrift.state import State, skew, so3_exp
 
 BEACON = np.array([20.0, 40.0, -15.0])
 SCALE = np.array([1.0, 2.0, 3.0])
 
 
-@sensor(dim=1, noise=0.2, learns={"offset": (1.0, 0.0)})
+@sensor(dim=1, noise=0.2, offset=Vector(1, start=1.0))
 def beacon_range(x, offset):
     """Distance to a buoy at a known position."""
     return np.linalg.norm(x.position_at((0, 0, 0.3)) - BEACON) + offset[0]
@@ -47,7 +49,7 @@ def odd(x):
     return np.stack([a, b])
 
 
-@sensor(dim=3, noise=0.1, learns={"scale_error": ((0.1, 0.1, 0.1), 0.0)})
+@sensor(dim=3, noise=0.1, scale_error=Vector(3, start=0.1))
 def value_by_value(x, scale_error):
     """Products and squares of each value, a turned vector and its length."""
     v = (1 + scale_error) * (x.rotation.T @ x["velocity"]) / SCALE
@@ -179,8 +181,8 @@ def sections(robot, start=None):
 
 
 def some_state(robot, rng):
-    base = Estimator.LAYOUT if robot.imus else CoastingEstimator.LAYOUT
-    layout = add_learned(base, max(s.stop for s in base.values()), robot)[0]
+    motion = VirtualIMU(robot.imus.values()).setup if robot.imus else robot.coasting
+    layout = layout_of([motion, *robot.sensors.values()])
     size = max(s.stop for s in layout.values()) - 3
     x = State(so3_exp(rng.normal(size=3)), rng.normal(size=size), layout, rng.normal(size=3))
     if not robot.imus:
@@ -217,8 +219,8 @@ SENSORS = [
     lambda: FlatGround(),
     lambda: Depth("/depth", at=(0.4, -0.2, 0.3)),
     lambda: Pressure("/pressure", at=(0, 0, 0)),
-    lambda: Magnetometer("/mag", field=(0.0, 2e-5, -4e-5), **MOUNT),
-    lambda: Compass("/compass"),
+    lambda: Magnetometer("/mag", field=(0.0, 2e-5, -4e-5), bias=0.05, **MOUNT),
+    lambda: Compass("/compass", bias_deg=3),
     lambda: beacon_range("/range"),
     lambda: odd("/odd"),
     lambda: value_by_value("/far/away"),
@@ -288,9 +290,10 @@ def test_the_shown_equations_of_motion_are_those_of_the_code(with_imu):
 
 
 def full_robot():
-    return Robot(IMU("/imu", at=(0, 0, 0)), DVL("/dvl", at=(1, 0, 0)), Compass("/left/compass"),
-                 Compass("/right/compass"), beacon_range("/range"), branching("/some_topic"),
-                 odd("/odd"), value_by_value("/far/away"), GPS("/gps", at="tf"))  # fmt: skip
+    return Robot(IMU("/imu", at=(0, 0, 0)), DVL("/dvl", at=(1, 0, 0)),
+                 Compass("/left/compass", bias_deg=3), Compass("/right/compass", bias_deg=3),
+                 beacon_range("/range"), branching("/some_topic"), odd("/odd"),
+                 value_by_value("/far/away"), GPS("/gps", at="tf"))  # fmt: skip
 
 
 def test_sensors_with_the_same_ending_are_told_apart():

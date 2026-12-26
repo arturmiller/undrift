@@ -6,7 +6,7 @@ The robot looks along the phone: forward is the top edge, up comes out of the sc
 import numpy as np
 from marker import BACK, DELAY, FOCAL, LENS, TURNS, Eye, Marker
 
-from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Start, fading, sensor
+from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Start, Vector, sensor
 from undrift.state import rotation_from_rpy
 
 # ---------------------------------------------------------------- what undrift is told
@@ -27,7 +27,7 @@ def in_a_hand(x):
     return x.velocity
 
 
-@sensor(dim=2, noise=0.3, learns={"error": fading(0.2, 20)})
+@sensor(dim=2, noise=0.3, error=Vector(1, start=0.2, lasts=20))
 def walking_speed(x, error):
     """GPS also tells how fast the phone moves to the east and to the north."""
     return x.velocity[:2] + error
@@ -300,8 +300,8 @@ class Phone:
             "rotation": rotation,
             "size": self.size,
             "seen": self.t - self.seen < 0.5,
-            "lens": FOCAL / (1 - marker.own(x, "lens")[0]),
-            "delay": DELAY + marker.own(x, "delay")[0],
+            "lens": FOCAL / (1 - x[marker.lens][0]),
+            "delay": DELAY + x[marker.delay][0],
         }
 
     def state(self):

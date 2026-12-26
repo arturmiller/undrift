@@ -4,13 +4,13 @@ import numpy as np
 import pytest
 from test_sensors import SENSORS, busy_state
 
-from undrift import DVL, Compass, FlatGround, Magnetometer, sensor, symbolic
+from undrift import DVL, Compass, FlatGround, Magnetometer, Vector, sensor, symbolic
 
 BEACON = np.array([20.0, 40.0, -15.0])
 ALL = [
     *SENSORS,
-    Magnetometer("/mag", at=(0, 0, 0), rpy_deg=(10, 20, 30), field=(1, 18, -46)),
-    Compass("/compass"),
+    Magnetometer("/mag", at=(0, 0, 0), rpy_deg=(10, 20, 30), field=(1, 18, -46), bias=0.05),
+    Compass("/compass", bias_deg=3),
 ]
 
 
@@ -67,8 +67,8 @@ def test_own_functions(function):
     np.testing.assert_allclose(H, s.numeric_jacobian(x), atol=1e-7)
 
 
-def test_learned_errors():
-    @sensor(dim=1, noise=1.0, learns={"scale": (0.1, 0.0), "offset": (1.0, 0.0)})
+def test_errors_in_the_state():
+    @sensor(dim=1, noise=1.0, scale=Vector(1, start=0.1), offset=Vector(1, start=1.0))
     def depth(x, scale, offset):
         return -x.position[2] * (1 + scale[0]) + offset[0]
 

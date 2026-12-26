@@ -16,16 +16,21 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..parts import Vector
 from ..state import skew
 
 
-class Setup(NamedTuple):
-    """What the virtual IMU is like with the IMUs in use. Gyro first, then accelerometer."""
+class Setup:
+    """What the virtual IMU is like with the IMUs in use. It brings one common pair of biases."""
 
-    center: np.ndarray  # relative to base_link
-    noise: np.ndarray
-    bias: np.ndarray
-    bias_walk: np.ndarray
+    topic = ""  # there is only one, so its biases need no topic to tell them apart
+    gyro_bias = Vector(3)
+    accel_bias = Vector(3)
+
+    def __init__(self, center, noise, gyro_bias, accel_bias):
+        self.center = center  # relative to base_link
+        self.noise = noise  # gyro, accelerometer
+        self.gyro_bias, self.accel_bias = gyro_bias, accel_bias
 
 
 class Reading(NamedTuple):
@@ -85,12 +90,13 @@ class _Stream:
 
     def bias_difference(self):
         """Best guess of this IMU's bias minus the common bias, and its variance."""
-        prior = np.repeat(self.imu.bias, 3) ** 2
+        biases = self.imu.gyro_bias, self.imu.accel_bias
+        prior = np.concatenate([b.start for b in biases]) ** 2
         if self.age == 0.0:
             return np.zeros(6), prior
         time = min(self.age, self.AVERAGING_TIME)
-        noise = self.imu.noise**2 / time + self.imu.bias_walk**2 * time
-        noise = np.repeat(noise, 3)
+        drift = np.concatenate([b.drift for b in biases])
+        noise = np.repeat(self.imu.noise**2, 3) / time + drift**2 * time
         return self.offset * prior / (prior + noise), prior * noise / (prior + noise)
 
 
@@ -116,11 +122,18 @@ class VirtualIMU:
         self.weights = 1.0 / noise**2 / np.sum(1.0 / noise**2, axis=0)  # (IMU, gyro/accel)
         center = self.weights[:, 1] @ np.array([s.imu.at for s in streams])
 
-        def combined(name):
-            values = np.array([getattr(s.imu, name) for s in streams])
-            return np.sqrt(np.sum((self.weights * values) ** 2, axis=0))
+        def bias(name, weights):
+            own = [getattr(s.imu, name) for s in streams]
+            start = np.linalg.norm([w * b.start for w, b in zip(weights, own, strict=True)], axis=0)
+            drift = np.linalg.norm([w * b.drift for w, b in zip(weights, own, strict=True)], axis=0)
+            return Vector(3, start, drift)
 
-        self.setup = Setup(center, combined("noise"), combined("bias"), combined("bias_walk"))
+        self.setup = Setup(
+            center,
+            np.linalg.norm(self.weights * noise, axis=0),
+            bias("gyro_bias", self.weights[:, 0]),
+            bias("accel_bias", self.weights[:, 1]),
+        )
 
     @property
     def topics(self) -> list[str]:
