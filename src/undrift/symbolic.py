@@ -137,7 +137,7 @@ def constant(value, name=None) -> Expr:
 
 
 def value_of(e):
-    """The numbers of a constant or a parameter, otherwise None."""
+    """The numbers of a constant or of a parameter that stays as it is, otherwise None."""
     if e.op == "const":
         return e.data[1] if isinstance(e.data, tuple) else e.data
     return e.data[2] if e.op == "param" else None
@@ -171,7 +171,7 @@ def is_identity(e) -> bool:
 
 def depends_on_state(e) -> bool:
     if e.op == "sym":
-        return e.data[0] not in ("origin", "gyro")
+        return e.data[0] not in ("origin", "gyro", "accel")
     return any(depends_on_state(a) for a in e.args)
 
 
@@ -227,7 +227,7 @@ def mul(a, b) -> Expr:
         return constant(np.zeros(shape))
     for one, other in ((a, b), (b, a)):
         v = value_of(one)
-        if v is not None and v.size == 1 and v == 1 and other.shape == shape:
+        if v is not None and other.shape == shape and np.all(v == 1):
             return other
         if one.op == "neg":
             return neg(mul(one.args[0], other))
@@ -598,7 +598,7 @@ class SymbolicState(State):
 def _inputs(sensor) -> dict:
     """What the function reads besides the state: attributes of the sensor and outer variables."""
     function = type(sensor).expected
-    function = getattr(function, "function", function)  # the one that @sensor has got
+    function = getattr(function, "function", function)  # the one that @sensor or @imu has got
     code = function.__code__
     outer = {n: function.__globals__[n] for n in code.co_names if n in function.__globals__}
     for name, cell in zip(code.co_freevars, function.__closure__ or (), strict=True):
@@ -611,7 +611,8 @@ def record(sensor, layout, origin=None) -> Expr:
     twin = copy.copy(sensor)
     for name, value in vars(sensor).items():
         if isinstance(value, np.ndarray) and value.dtype == float and name not in ("R", "value"):
-            setattr(twin, name, Expr("param", data=(name, sensor.topic, value), shape=value.shape))
+            known = None if name in sensor.readings else value
+            setattr(twin, name, Expr("param", data=(name, sensor.topic, known), shape=value.shape))
     _names.clear()
     _names.update({id(v): n for n, v in _inputs(sensor).items() if isinstance(v, np.ndarray)})
     try:

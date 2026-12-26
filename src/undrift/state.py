@@ -63,6 +63,8 @@ def so3_exp(w) -> np.ndarray:
     if w.ndim > 1:
         return _exp_many(w)
     angle = sqrt(float(w @ w))
+    if angle == 0.0:
+        return np.eye(3)
     K = skew(w)
     if angle < 1e-6:
         return np.eye(3) + K + 0.5 * K @ K
@@ -179,17 +181,19 @@ class State:
 
     @property
     def angular_velocity(self) -> np.ndarray:
-        """Angular velocity in the body frame, estimated or from the gyro without its bias."""
+        """Angular velocity in the body frame, estimated or from the gyro without its errors."""
         if "angular_velocity" in self.layout:
             return self["angular_velocity"]
-        return self.gyro - self["gyro_bias"] if "gyro_bias" in self.layout else self.gyro
+        imu = getattr(self.layout, "imu", None)
+        return self.gyro if imu is None else imu.turn_rate(self)
 
     def angular_velocity_jacobian(self) -> np.ndarray:
         J = np.zeros((3, self.dim))
+        imu = getattr(self.layout, "imu", None)
         if "angular_velocity" in self.layout:
             J[:, self.layout["angular_velocity"]] = np.eye(3)
-        elif "gyro_bias" in self.layout:
-            J[:, self.layout["gyro_bias"]] = -np.eye(3)
+        elif imu is not None:
+            J = imu.derivative(self, self.gyro, np.zeros(3))[:3]
         return J
 
     def position_at(self, point) -> np.ndarray:

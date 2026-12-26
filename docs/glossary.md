@@ -20,6 +20,9 @@ GitHub. *Plain text* is what `print(robot.explain())` shows in a terminal. In th
 | $\mathbf{p}$ | `p` | position of `base_link` in the world | m | `x.position` |
 | $\mathbf{b}_\omega$ | `b_ω` | bias of the gyro, only with an IMU | rad/s | `x["gyro_bias"]` |
 | $\mathbf{b}_a$ | `b_a` | bias of the accelerometer, only with an IMU | m/s² | `x["accel_bias"]` |
+| $\mathbf{s}_\omega$ | `s_ω` | scale error of the gyro, one for each axis, if switched on | | `x["gyro_scale"]` |
+| $\mathbf{s}_a$ | `s_a` | scale error of the accelerometer, one for each axis, if switched on | | `x["accel_scale"]` |
+| $\boldsymbol{\theta}_\omega$ | `θ_ω` | how far the gyro is turned against the accelerometer, if switched on | rad | `x["gyro_tilt"]` |
 | $\boldsymbol{\omega}$ | `ω` | turn rate in the robot frame, part of the state only without an IMU | rad/s | `x["angular_velocity"]` |
 | $\psi$ | `ψ` | yaw, computed from $\mathbf{C}$ | rad | `x.yaw` |
 

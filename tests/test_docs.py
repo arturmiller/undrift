@@ -56,7 +56,7 @@ def test_tutorial_covers_all(kind, page):
     bases = (undrift.sensors.Mounted, undrift.Filter)
     built_in = [n for n, c in vars(getattr(undrift, kind)).items()
                 if isinstance(c, type) and issubclass(c, bases)
-                and n not in ("Mounted", "Sensor", "Filter")]  # fmt: skip
+                and n not in ("Mounted", "Sensor", "InertialUnit", "Filter")]  # fmt: skip
     text = (ROOT / "tutorials" / page).read_text(encoding="utf-8")
     missing = [n for n in built_in if f"\n## {n}\n" not in text]
     assert built_in and not missing

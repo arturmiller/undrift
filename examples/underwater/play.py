@@ -13,7 +13,7 @@ from cockpit import Cockpit, pose
 
 from undrift import DVL, GPS, IMU, Depth, Magnetometer, Message, Robot, Start
 from undrift.motion import GRAVITY
-from undrift.parts import brought_by, layout_of, values_of
+from undrift.parts import layout_of, values_of
 from undrift.state import State, rotation_from_rpy, so3_log
 
 # ---------------------------------------------------------------- what undrift is told
@@ -53,7 +53,7 @@ class Vehicle:
         self.yaw, self.position = 0.0, np.array([0.0, 0.0, -0.1])
         self.path = deque(maxlen=3)  # the last poses, to differentiate them
         imu = robot.imus["/imu"]
-        imu_bias = np.concatenate([bias.start for bias in brought_by(imu)])
+        imu_bias = np.concatenate([imu.gyro_bias.start, imu.accel_bias.start])
         self.imu_bias = self.random.normal(size=6) * imu_bias
         # What the sensors bring, for example the field of the vehicle itself
         self.layout = layout_of(robot.sensors.values())
