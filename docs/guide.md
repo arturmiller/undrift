@@ -224,14 +224,14 @@ vessel.explain(start).save("vessel.tex")  # also .md, .html and .txt
 
 For a DVL this gives, with its mounting position **r** and orientation **M**:
 
-$$
+```math
 \begin{aligned}
 h(\mathbf{x}) &= \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \left[\boldsymbol{\omega}_m - \mathbf{b}_\omega\right]_\times \mathbf{r}\right) \\
 \mathbf{H}_{\mathbf{C}} &= \mathbf{0} \\
 \mathbf{H}_{\mathbf{v}} &= \mathbf{M}^\top \mathbf{C}^\top \\
 \mathbf{H}_{\mathbf{b}_\omega} &= \mathbf{M}^\top \left[\mathbf{r}\right]_\times
 \end{aligned}
-$$
+```
 
 The zero is worth a look: turn the robot together with its velocity, and a DVL measures the same as
 before. So it says nothing about the orientation. All equations of the

@@ -1,6 +1,6 @@
 # 2. Sensors
 
-In undrift a sensor is one function: what should it measure if the robot is in state $\mathbf{x}$? No Jacobian, no
+In undrift a sensor is one function: what should it measure if the robot is in state $`\mathbf{x}`$? No Jacobian, no
 angles that jump from 180 to -180 degrees, no index into a matrix. This tutorial shows why that is enough. It walks
 through the code of all ten sensors that undrift has, with the formulas behind it. At the end you
 [make your own](#make-your-own).
@@ -10,20 +10,20 @@ marks what is left out.
 
 ## Box plus and box minus
 
-The state holds an orientation $\mathbf{C}$, a velocity $\mathbf{v}$, a position $\mathbf{p}$, and whatever else is
-estimated, such as the errors $\mathbf{b}$ of the sensors:
+The state holds an orientation $`\mathbf{C}`$, a velocity $`\mathbf{v}`$, a position $`\mathbf{p}`$, and whatever else is
+estimated, such as the errors $`\mathbf{b}`$ of the sensors:
 
-$$
+```math
 \mathbf{x} = \left(\mathbf{C}, \mathbf{v}, \mathbf{p}, \mathbf{b}\right)
-$$
+```
 
 An orientation is a rotation matrix. It has nine numbers but only three degrees of freedom, and the sum of two
-rotation matrices is not a rotation. So $\mathbf{x} + \boldsymbol{\delta}$ makes no sense. Instead, the state has two
+rotation matrices is not a rotation. So $`\mathbf{x} + \boldsymbol{\delta}`$ makes no sense. Instead, the state has two
 operators of its own.
 
-**Box plus** $\boxplus$ changes a state by a small vector
-$\boldsymbol{\delta} = \left(\boldsymbol{\theta}, \delta\mathbf{v}, \delta\mathbf{p}, \delta\mathbf{b}\right)$. **Box
-minus** $\boxminus$ is the way back: the vector that leads from one state to another.
+**Box plus** $`\boxplus`$ changes a state by a small vector
+$`\boldsymbol{\delta} = \left(\boldsymbol{\theta}, \delta\mathbf{v}, \delta\mathbf{p}, \delta\mathbf{b}\right)`$. **Box
+minus** $`\boxminus`$ is the way back: the vector that leads from one state to another.
 
 ```py
 # state.py
@@ -42,22 +42,22 @@ class State:
         return d
 ```
 
-As a formula, with $\mathbf{E} = \exp\left(\left[\boldsymbol{\theta}\right]_\times\right)$ for the turn around
-$\boldsymbol{\theta}$ by its length:
+As a formula, with $`\mathbf{E} = \exp\left(\left[\boldsymbol{\theta}\right]_\times\right)`$ for the turn around
+$`\boldsymbol{\theta}`$ by its length:
 
-$$
+```math
 \mathbf{x} \boxplus \boldsymbol{\delta} = \begin{pmatrix} \mathbf{E} \, \mathbf{C} \\ \mathbf{E} \, \mathbf{v} + \delta\mathbf{v} \\ \mathbf{p} + \delta\mathbf{p} \\ \mathbf{b} + \delta\mathbf{b} \end{pmatrix}
 \qquad
 \mathbf{x}_2 \boxminus \mathbf{x}_1 = \begin{pmatrix} \log\left(\mathbf{C}_2 \mathbf{C}_1^\top\right) \\ \mathbf{v}_2 - \mathbf{C}_2 \mathbf{C}_1^\top \mathbf{v}_1 \\ \mathbf{p}_2 - \mathbf{p}_1 \\ \mathbf{b}_2 - \mathbf{b}_1 \end{pmatrix}
-$$
+```
 
-- `turn` is $\mathbf{E}$. It is multiplied, not added, so the result is always a rotation again.
-- `vector` holds everything but the orientation. For position and biases, $\boxplus$ is an ordinary plus. `layout`
+- `turn` is $`\mathbf{E}`$. It is multiplied, not added, so the result is always a rotation again.
+- `vector` holds everything but the orientation. For position and biases, $`\boxplus`$ is an ordinary plus. `layout`
   says what is where, and `origin` is the point of the robot that position and velocity belong to.
 - The velocity is turned along with the robot. That looks like a detail, and [pays off with the DVL](#dvl).
 
 Both fit together as plus and minus do:
-$\mathbf{x}_1 \boxplus \left(\mathbf{x}_2 \boxminus \mathbf{x}_1\right) = \mathbf{x}_2$. Try it with a robot that
+$`\mathbf{x}_1 \boxplus \left(\mathbf{x}_2 \boxminus \mathbf{x}_1\right) = \mathbf{x}_2`$. Try it with a robot that
 looks to 350 degrees and turns by 30:
 
 ```python
@@ -85,13 +85,13 @@ Not 380, and not -330. Nobody had to think of it.
 
 ## Why one function is enough
 
-A Kalman filter needs two things from a sensor: the measurement to expect, $h(\mathbf{x})$, and the Jacobian
-$\mathbf{H}$, which says how it changes if the state is slightly different. "Slightly different" is what $\boxplus$
-means, so $\mathbf{H}$ follows from $h$:
+A Kalman filter needs two things from a sensor: the measurement to expect, $`h(\mathbf{x})`$, and the Jacobian
+$`\mathbf{H}`$, which says how it changes if the state is slightly different. "Slightly different" is what $`\boxplus`$
+means, so $`\mathbf{H}`$ follows from $`h`$:
 
-$$
+```math
 \mathbf{H} = \left. \frac{\partial \, h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
-$$
+```
 
 In code, one column for each direction in which the state can change:
 
@@ -110,8 +110,8 @@ class Sensor(Mounted):
         return J
 ```
 
-This works for every sensor, because it uses nothing but `expected`, which is $h$, and `plus`. undrift usually does
-better: it reads the formula from your code and differentiates that, with the same $\boxplus$. The result is exact and
+This works for every sensor, because it uses nothing but `expected`, which is $`h`$, and `plus`. undrift usually does
+better: it reads the formula from your code and differentiates that, with the same $`\boxplus`$. The result is exact and
 faster, and you can [look at it](#look-at-the-equations).
 
 So a sensor has to say three things: how many values it has (`dim`), how much they scatter (`noise`), and `expected`.
@@ -132,22 +132,22 @@ class GPS(Sensor):
         return position + self.own(x, "offset") if self.learns else position
 ```
 
-$$
+```math
 h(\mathbf{x}) = \mathbf{p} + \mathbf{C} \, \mathbf{r}
 \qquad
 \mathbf{H}_{\mathbf{C}} = -\left[\mathbf{C} \, \mathbf{r}\right]_\times
 \qquad
 \mathbf{H}_{\mathbf{p}} = \mathbf{I}
-$$
+```
 
-- $\mathbf{r}$ is `at`, the place of the antenna on the robot. $\mathbf{C} \mathbf{r}$ turns it into the world, and
+- $`\mathbf{r}`$ is `at`, the place of the antenna on the robot. $`\mathbf{C} \mathbf{r}`$ turns it into the world, and
   `x.position_at` does both.
-- $\mathbf{H}$ is not in the code. For a small turn
-  $\mathbf{E} \approx \mathbf{I} + \left[\boldsymbol{\theta}\right]_\times$, so the antenna moves by
-  $\left[\boldsymbol{\theta}\right]_\times \mathbf{C} \mathbf{r} = -\left[\mathbf{C} \mathbf{r}\right]_\times \boldsymbol{\theta}$.
-  That is $\mathbf{H}_{\mathbf{C}}$: an antenna beside the centre also says something about the orientation.
-- With `offset=5.0` the sensor has an error $\mathbf{o}$ that stays for a while. It is part of the state, `self.own`
-  reads it, and $h$ becomes $\mathbf{p} + \mathbf{C} \mathbf{r} + \mathbf{o}$.
+- $`\mathbf{H}`$ is not in the code. For a small turn
+  $`\mathbf{E} \approx \mathbf{I} + \left[\boldsymbol{\theta}\right]_\times`$, so the antenna moves by
+  $`\left[\boldsymbol{\theta}\right]_\times \mathbf{C} \mathbf{r} = -\left[\mathbf{C} \mathbf{r}\right]_\times \boldsymbol{\theta}`$.
+  That is $`\mathbf{H}_{\mathbf{C}}`$: an antenna beside the centre also says something about the orientation.
+- With `offset=5.0` the sensor has an error $`\mathbf{o}`$ that stays for a while. It is part of the state, `self.own`
+  reads it, and $`h`$ becomes $`\mathbf{p} + \mathbf{C} \mathbf{r} + \mathbf{o}`$.
 
 Without the extras, this sensor is two lines. Here it is once more, made with `@sensor`, next to the built-in one:
 
@@ -182,17 +182,17 @@ class Depth(Sensor):
         return -x.position_at(self.at)[2:]
 ```
 
-$$
+```math
 h(\mathbf{x}) = -\left(\mathbf{p} + \mathbf{C} \, \mathbf{r}\right)_z
-$$
+```
 
-This is the third row of the GPS, with a minus, because depth counts down and $z$ counts up. This is the whole class.
+This is the third row of the GPS, with a minus, because depth counts down and $`z`$ counts up. This is the whole class.
 
 **Message:** metres, positive under water.
 
 ## Pressure
 
-The same, one step earlier: the device gives the pressure $P$ of the water.
+The same, one step earlier: the device gives the pressure $`P`$ of the water.
 
 ```py
 # sensors/pressure.py
@@ -210,13 +210,13 @@ class Pressure(Depth):
         return super().read(depth, covariance)
 ```
 
-$$
+```math
 z = \frac{P - P_0}{\rho \, g}
 \qquad
 \sigma_z = \frac{\sigma_P}{\rho \, g}
-$$
+```
 
-There is no `expected`, because $h$ is that of `Depth`. Only the *message* is converted, in `read`: the pressure $P_0$
+There is no `expected`, because $`h`$ is that of `Depth`. Only the *message* is converted, in `read`: the pressure $`P_0`$
 at the surface is taken off, and the rest is divided by the pressure of one metre of water, `per_metre`. The noise is
 divided by the same factor, and as `R` is a variance, by its square.
 
@@ -245,33 +245,33 @@ class DVL(_BodyVelocity):
     noise = 0.02
 ```
 
-$$
+```math
 h(\mathbf{x}) = \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \boldsymbol{\omega} \times \mathbf{r}\right)
 \qquad
 \boldsymbol{\omega} = \boldsymbol{\omega}_m - \mathbf{b}_\omega
-$$
+```
 
 Read it from the inside:
 
-1. $\mathbf{C}^\top \mathbf{v}$ is the velocity as seen from the robot.
-2. $\boldsymbol{\omega} \times \mathbf{r}$ is added because a sensor away from the centre also moves when the robot
-   turns. The turn rate $\boldsymbol{\omega}$ is that of the gyro without its bias. Both steps are `x.velocity_at`.
-3. $\mathbf{M}^\top$, in code `R_mount.T`, turns the result into the axes of the sensor, which usually hangs upside
+1. $`\mathbf{C}^\top \mathbf{v}`$ is the velocity as seen from the robot.
+2. $`\boldsymbol{\omega} \times \mathbf{r}`$ is added because a sensor away from the centre also moves when the robot
+   turns. The turn rate $`\boldsymbol{\omega}`$ is that of the gyro without its bias. Both steps are `x.velocity_at`.
+3. $`\mathbf{M}^\top`$, in code `R_mount.T`, turns the result into the axes of the sensor, which usually hangs upside
    down (`rpy_deg=(180, 0, 0)`).
 
-And here the choice of $\boxplus$ pays off. What happens to $h$ if the robot is turned by $\boldsymbol{\theta}$?
+And here the choice of $`\boxplus`$ pays off. What happens to $`h`$ if the robot is turned by $`\boldsymbol{\theta}`$?
 
-$$
+```math
 \left(\mathbf{E} \, \mathbf{C}\right)^\top \left(\mathbf{E} \, \mathbf{v}\right) = \mathbf{C}^\top \mathbf{E}^\top \mathbf{E} \, \mathbf{v} = \mathbf{C}^\top \mathbf{v}
 \qquad \Rightarrow \qquad
 \mathbf{H}_{\mathbf{C}} = \mathbf{0}
-$$
+```
 
 Nothing, because the velocity turns along. That is right: a DVL cannot know which way is north. With separate errors
-for orientation and velocity, $\mathbf{H}_{\mathbf{C}}$ would not be zero, and an EKF would slowly become sure of a
+for orientation and velocity, $`\mathbf{H}_{\mathbf{C}}`$ would not be zero, and an EKF would slowly become sure of a
 heading that nobody has measured.
 
-With `scale=0.02` the sensor learns a factor $1 + s$, for example because the speed of sound is not exactly known.
+With `scale=0.02` the sensor learns a factor $`1 + s`$, for example because the speed of sound is not exactly known.
 
 **Message:** velocity in m/s along x, y and z of the sensor.
 
@@ -293,11 +293,11 @@ class Wheels(_BodyVelocity):
         return np.append(speed, self.R_mount[:, 2] @ x.angular_velocity)
 ```
 
-$$
+```math
 h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_x^\top \, \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \boldsymbol{\omega} \times \mathbf{r}\right) \\ \mathbf{e}_z^\top \, \mathbf{M}^\top \boldsymbol{\omega} \end{pmatrix}
-$$
+```
 
-`axes = (0,)` picks the first value, in the formula $\mathbf{e}_x^\top$. The second row is the turn rate around the
+`axes = (0,)` picks the first value, in the formula $`\mathbf{e}_x^\top`$. The second row is the turn rate around the
 vertical axis of the sensor.
 
 **Message:** speed in m/s, then the turn rate in rad/s, positive to the left.
@@ -319,11 +319,11 @@ class NoSideSlip(_BodyVelocity):
         self.value = np.zeros(self.dim)
 ```
 
-$$
+```math
 h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_y^\top \\ \mathbf{e}_z^\top \end{pmatrix} \left(\mathbf{C}^\top \mathbf{v} + \boldsymbol{\omega} \times \mathbf{r}\right)
 \qquad
 \mathbf{z} = \begin{pmatrix} 0 \\ 0 \end{pmatrix}
-$$
+```
 
 These are the two values that the wheels leave out. The trick is the measurement: it is always zero (`self.value`),
 and is applied every 0.1 seconds. To the filter, knowledge is a sensor like any other. `at` has to be a point that
@@ -348,13 +348,13 @@ class FlatGround(Sensor):
         return x.rotation[2, :2]  # the forward and left axes point neither up nor down
 ```
 
-$$
+```math
 h(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{zx} \\ \mathbf{C}_{zy} \end{pmatrix} = \begin{pmatrix} -\sin\left(\mathrm{pitch}\right) \\ \cos\left(\mathrm{pitch}\right) \sin\left(\mathrm{roll}\right) \end{pmatrix}
 \qquad
 \mathbf{z} = \begin{pmatrix} 0 \\ 0 \end{pmatrix}
-$$
+```
 
-The columns of $\mathbf{C}$ are the axes of the robot in the world, and the last row says how far each of them points
+The columns of $`\mathbf{C}`$ are the axes of the robot in the world, and the last row says how far each of them points
 up. For the forward and the left axis that should be about zero. No roll or pitch has to be computed, and none can
 jump. The noise of 0.04 is how much the ground really varies, about 2 degrees.
 
@@ -381,18 +381,18 @@ class Magnetometer(Sensor):
         return self.R_mount.T @ (x.rotation.T @ self.field + self.own(x, "bias"))
 ```
 
-$$
+```math
 h(\mathbf{x}) = \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{m} + \mathbf{b}\right)
 \qquad
 \mathbf{m} = \frac{\mathbf{B}}{\left\lVert \mathbf{B} \right\rVert}
-$$
+```
 
-- $\mathbf{B}$ is `field`, the field of the earth at this place as east, north and up. Only its direction $\mathbf{m}$
-  matters. $\mathbf{C}^\top \mathbf{m}$ is that direction as seen from the robot.
-- $\mathbf{b}$ is the field of the robot itself, of its motors and its iron. It turns with the robot, so it is added
-  after $\mathbf{C}^\top$. That one difference lets the filter tell both apart as soon as the robot turns.
-- `learns` is all it takes: $\mathbf{b}$ becomes three more values of the state, starts at about 5 percent, and
-  $\boxplus$, $\mathbf{H}$ and the filter handle it from there.
+- $`\mathbf{B}`$ is `field`, the field of the earth at this place as east, north and up. Only its direction $`\mathbf{m}`$
+  matters. $`\mathbf{C}^\top \mathbf{m}`$ is that direction as seen from the robot.
+- $`\mathbf{b}`$ is the field of the robot itself, of its motors and its iron. It turns with the robot, so it is added
+  after $`\mathbf{C}^\top`$. That one difference lets the filter tell both apart as soon as the robot turns.
+- `learns` is all it takes: $`\mathbf{b}`$ becomes three more values of the state, starts at about 5 percent, and
+  $`\boxplus`$, $`\mathbf{H}`$ and the filter handle it from there.
 
 **Message:** the field along x, y and z of the sensor, in the same unit as `field`.
 
@@ -417,25 +417,25 @@ class Compass(Sensor):
         return np.array([np.cos(heading), np.sin(heading)])
 ```
 
-$$
+```math
 h(\mathbf{x}) = \begin{pmatrix} \cos\left(\psi + b\right) \\ \sin\left(\psi + b\right) \end{pmatrix}
 \qquad
 \mathbf{z} = \begin{pmatrix} \cos z_\psi \\ \sin z_\psi \end{pmatrix}
-$$
+```
 
-The state has $\boxminus$ for its angles, but a measurement is a plain vector, and the filter computes
-$\mathbf{z} - h(\mathbf{x})$ with an ordinary minus. So the measured heading $z_\psi$ becomes a point on the unit
+The state has $`\boxminus`$ for its angles, but a measurement is a plain vector, and the filter computes
+$`\mathbf{z} - h(\mathbf{x})`$ with an ordinary minus. So the measured heading $`z_\psi`$ becomes a point on the unit
 circle, where 179 and -179 degrees are neighbours. For small errors the distance of two such points is the angle
-between them, so the noise stays what it was. $b$ is a constant error of a few degrees, learned as above.
+between them, so the noise stays what it was. $`b`$ is a constant error of a few degrees, learned as above.
 
 **Message:** the heading in radians, from east to the left. A nautical compass counts from north to the right:
 `np.radians(90 - degrees)`.
 
 ## IMU
 
-The exception. An IMU measures the turn rate $\boldsymbol{\omega}_m$ and the acceleration $\mathbf{a}_m$ a hundred
-times per second or more, and undrift does not correct the state with them but moves it forward. So there is no $h$
-but a function $f$ from one state to the next:
+The exception. An IMU measures the turn rate $`\boldsymbol{\omega}_m`$ and the acceleration $`\mathbf{a}_m`$ a hundred
+times per second or more, and undrift does not correct the state with them but moves it forward. So there is no $`h`$
+but a function $`f`$ from one state to the next:
 
 ```py
 # motion.py
@@ -451,27 +451,27 @@ class StrapdownMotion(_Motion):
         return State(R, self._faded(vector), x.layout, self.gyro, x.origin)
 ```
 
-$$
+```math
 f(\mathbf{x}) = \begin{pmatrix} \mathbf{C} \exp\left(\left[\left(\boldsymbol{\omega}_m - \mathbf{b}_\omega\right) \Delta t\right]_\times\right) \\ \mathbf{v} + \mathbf{a} \, \Delta t \\ \mathbf{p} + \mathbf{v} \, \Delta t + \tfrac{1}{2} \, \mathbf{a} \, \Delta t^2 \\ \mathbf{b} \end{pmatrix}
 \qquad
 \mathbf{a} = \mathbf{C} \left(\mathbf{a}_m - \mathbf{b}_a\right) + \mathbf{g}
-$$
+```
 
-- `acc`: the measured acceleration without its bias, turned into the world, plus gravity. At rest $\mathbf{a}_m$ shows
+- `acc`: the measured acceleration without its bias, turned into the world, plus gravity. At rest $`\mathbf{a}_m`$ shows
   9.81 upwards, and the sum is zero.
-- The velocity grows by $\mathbf{a} \Delta t$, the position by the way that belongs to it.
-- `R`: the robot turns by the angle that the gyro has measured. The turn is on the right of $\mathbf{C}$, because the
+- The velocity grows by $`\mathbf{a} \Delta t`$, the position by the way that belongs to it.
+- `R`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}`$, because the
   gyro measures in the axes of the robot.
 - `_faded` lets errors such as the `offset` of a GPS slowly go to zero. The biases stay.
 
 Again a matrix is needed, and again it follows from the function, now with both operators:
 
-$$
+```math
 \mathbf{F} = \left. \frac{\partial \, \left(f\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) \boxminus f(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
-$$
+```
 
 This one is written by hand in [motion.py](../src/undrift/motion.py), and a test compares it with the formula above.
-What a filter does with $\mathbf{F}$ and $\mathbf{H}$ is the topic of the [next tutorial](3-filter.md).
+What a filter does with $`\mathbf{F}`$ and $`\mathbf{H}`$ is the topic of the [next tutorial](3-filter.md).
 
 **Message:** turn rate around x, y and z in rad/s, then acceleration in m/s². Several IMUs are averaged into one.
 
@@ -479,9 +479,9 @@ What a filter does with $\mathbf{F}$ and $\mathbf{H}$ is the topic of the [next 
 
 Now one that undrift does not know: a radio beacon that tells how far away it is.
 
-$$
+```math
 h(\mathbf{x}) = \left\lVert \mathbf{p} - \mathbf{p}_{\mathrm{beacon}} \right\rVert
-$$
+```
 
 ```python
 BEACON = np.array([20.0, 5.0, 1.0])  # east, north, up, in metres
@@ -569,7 +569,7 @@ distance: /beacon
 ```
 
 This is the Jacobian from above, for your sensor:
-$\mathbf{H}_{\mathbf{p}} = \mathbf{d}^\top / \left\lVert \mathbf{d} \right\rVert$. If this is not what you meant, you
+$`\mathbf{H}_{\mathbf{p}} = \mathbf{d}^\top / \left\lVert \mathbf{d} \right\rVert`$. If this is not what you meant, you
 have found a mistake before the robot has.
 
 ### What a sensor can use
