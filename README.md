@@ -48,6 +48,7 @@ pip install git+https://github.com/arturmiller/undrift
 | [3. Make a filter](tutorials/3-filter.md) | if you want to try your own ideas |
 | [4. Steer an underwater vehicle](tutorials/4-underwater.md) | with the keyboard, and switch its sensors off |
 | [5. Your phone as a robot](tutorials/5-phone.md) | live, with nothing but its browser |
+| [6. An underwater world in Gazebo](tutorials/6-gazebo.md) | with ROS 2, and the curves of its sensors in a second window |
 
 ## Read more
 

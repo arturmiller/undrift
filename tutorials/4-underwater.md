@@ -78,6 +78,8 @@ Then open <http://localhost:8000>. The vehicle appears after about a minute. It 
 one, and on two processor cores the time in the simulation runs at about 70 % of the real one. Append `ukf` or
 `particles` for another filter. More about [the RexROV and what was changed in it](../examples/rexrov/README.md).
 
+The window of Gazebo itself, and the curves of all sensors in a second one, are in [tutorial 6](6-gazebo.md).
+
 ## If it does not work
 
 - **The page says "Waiting for the first measurements":** Gazebo is still starting. If it takes longer than three

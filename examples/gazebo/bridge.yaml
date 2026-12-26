@@ -1,0 +1,72 @@
+# Which topics go from Gazebo to ROS, and back
+
+# The sensors. sensors.py makes /fix, /dvl, /depth and /mag from those in /gazebo
+- ros_topic_name: /imu
+  gz_topic_name: /imu
+  ros_type_name: sensor_msgs/msg/Imu
+  gz_type_name: gz.msgs.IMU
+  direction: GZ_TO_ROS
+- ros_topic_name: /gazebo/dvl
+  gz_topic_name: /dvl
+  ros_type_name: marine_acoustic_msgs/msg/Dvl
+  gz_type_name: gz.msgs.DVLVelocityTracking
+  direction: GZ_TO_ROS
+- ros_topic_name: /gazebo/mag
+  gz_topic_name: /mag
+  ros_type_name: sensor_msgs/msg/MagneticField
+  gz_type_name: gz.msgs.Magnetometer
+  direction: GZ_TO_ROS
+- ros_topic_name: /gazebo/depth
+  gz_topic_name: /height
+  ros_type_name: ros_gz_interfaces/msg/Altimeter
+  gz_type_name: gz.msgs.Altimeter
+  direction: GZ_TO_ROS
+- ros_topic_name: /gazebo/fix
+  gz_topic_name: /gps
+  ros_type_name: sensor_msgs/msg/NavSatFix
+  gz_type_name: gz.msgs.NavSat
+  direction: GZ_TO_ROS
+
+# The true position, and the keys pressed in the window of Gazebo
+- ros_topic_name: /truth
+  gz_topic_name: /truth
+  ros_type_name: nav_msgs/msg/Odometry
+  gz_type_name: gz.msgs.Odometry
+  direction: GZ_TO_ROS
+- ros_topic_name: /key
+  gz_topic_name: /keyboard/keypress
+  ros_type_name: std_msgs/msg/Int32
+  gz_type_name: gz.msgs.Int32
+  direction: GZ_TO_ROS
+
+# The thrust of each thruster in newton
+- ros_topic_name: /thrust/front_left
+  gz_topic_name: /model/rov/joint/front_left/cmd_thrust
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /thrust/front_right
+  gz_topic_name: /model/rov/joint/front_right/cmd_thrust
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /thrust/rear_left
+  gz_topic_name: /model/rov/joint/rear_left/cmd_thrust
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /thrust/rear_right
+  gz_topic_name: /model/rov/joint/rear_right/cmd_thrust
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /thrust/up_left
+  gz_topic_name: /model/rov/joint/up_left/cmd_thrust
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /thrust/up_right
+  gz_topic_name: /model/rov/joint/up_right/cmd_thrust
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ

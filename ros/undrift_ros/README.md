@@ -38,7 +38,7 @@ They are looked up on the running system, so there is nothing to configure.
 | `sensor_msgs/MagneticField` | `Magnetometer` |
 | `geometry_msgs/PointStamped` | `GPS` in local metres, `Depth` |
 | `geometry_msgs/TwistStamped`, `TwistWithCovarianceStamped`, `nav_msgs/Odometry` | `Wheels`, `DVL` |
-| `posim_interfaces/DVL` | `DVL` |
+| `marine_acoustic_msgs/Dvl`, `posim_interfaces/DVL` | `DVL` |
 | `std_msgs/Float64` | your own sensor, with the time of arrival |
 
 Any other type takes a function:
@@ -61,6 +61,8 @@ pip install git+https://github.com/arturmiller/undrift
 cd ~/ros2_ws/src && git clone https://github.com/arturmiller/undrift
 cd .. && colcon build --packages-select undrift_ros
 ```
+
+For a complete example with a simulated vehicle, see [tutorial 6](../../tutorials/6-gazebo.md).
 
 ## Good to know
 
