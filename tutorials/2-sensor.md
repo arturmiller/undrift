@@ -646,7 +646,7 @@ for estimate in estimator.process(message):
 - `print(track.diagnosis())` shows for each sensor how many readings were left out and how large the errors are. Many
   left out: is the noise larger than you said, or is a sign or an axis wrong?
 - `track.events` says if a sensor was ignored for a longer time, and why.
-- You do not know the noise? undrift can [find it in a recording](../docs/guide.md#let-undrift-find-the-noise).
+- You do not know the noise? Start with a large one. Too much costs a little accuracy, too little does more harm.
 - An `if` on the state works, but undrift cannot look into it. It then uses a numeric derivative, which is slower.
 
 **Next:** [Filters](3-filter.md), or [steer an underwater vehicle](4-underwater.md)

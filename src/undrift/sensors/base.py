@@ -91,10 +91,6 @@ class Sensor(Mounted):
         R = np.atleast_2d(np.asarray(covariance, dtype=float))
         return z, R if np.all(np.isfinite(R)) else self.R
 
-    def message_noise(self) -> np.ndarray:
-        """The covariance of the noise in the unit of the messages."""
-        return self.R
-
     def message_value(self, z) -> np.ndarray:
         """What a message would hold for measurement ``z``. The simulator needs it."""
         return z

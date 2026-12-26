@@ -62,27 +62,9 @@ last day the GPS wanders off slowly for minutes, and the filter follows it.
 
 Reproduce with `uv run examples/nclt/nclt.py`, which downloads about 100 MB per day.
 
-**The same without tuning by hand.** `segway.tune` started from the defaults and got the 17 minutes
-of 2013-01-10, without the reference. It found `accel_noise=0.85` instead of 0.0015, a GPS with
-`noise=0.6, offset=3` and the scale of the wheels. With these settings on the other days:
-
-| Day | GPS alone | Defaults | Consistency | Tuned | Consistency | By hand |
-|---|---|---|---|---|---|---|
-| 2012-01-08 | 9.5 m | 10.0 m | 336.5 | 5.6 m | 3.0 | 4.7 m |
-| 2012-04-29 | 4.7 m | 5.7 m | 168.5 | 4.2 m | 1.7 | 3.9 m |
-| 2012-06-15 | 4.9 m | 5.2 m | 121.4 | 3.7 m | 1.6 | 3.9 m |
-| 2012-09-28 | 7.4 m | 6.2 m | 198.8 | 4.5 m | 1.9 | 3.4 m |
-| 2012-11-17 | 13.8 m | 6.6 m | 186.8 | 4.2 m | 2.2 | 3.9 m |
-| 2013-04-05 | 23.6 m | 15.8 m | 1787.3 | 9.7 m | 4.7 | 9.6 m |
-| 2012-08-04 | 10.6 m | 8.8 m | 730.6 | 4.6 m | 1.9 | 5.1 m |
-| 2013-02-23 | 13.9 m | 14.6 m | 947.6 | 9.6 m | 6.7 | 9.3 m |
-
-`tune` itself was developed with the first six of these days, the last two were new. The tuned filter
-is still somewhat too sure of itself. Reproduce with `uv run examples/nclt/tune.py`.
-
 ## Smoothing
 
-The same drives and settings by hand as above, plus two more days. Horizontal error for the whole drive, RMS:
+The same drives and settings as above, plus two more days. Horizontal error for the whole drive, RMS:
 
 | Day | Filter | Consistency | Smoothed | Consistency |
 |---|---|---|---|---|

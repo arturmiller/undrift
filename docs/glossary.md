@@ -168,12 +168,10 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **Start** | Where the robot begins and how sure that is. |
 | **State** | All that the filter estimates: orientation, velocity, position, and biases or the turn rate, and learned errors. |
 | **Strapdown** | The IMU is fixed to the robot and turns with it, so its readings are turned into the world by computation. |
-| **Surprise** | The number `tune` makes as small as possible: how badly the filter predicts a sensor that is withheld. A negative log-likelihood per value, without the constant. |
 | **TF** | The part of ROS that knows how the frames of a robot lie to each other. `at="tf"` takes mounting positions from it. |
 | **Tilt** | Roll and pitch together: how far the robot is from level. |
 | **Topic** | Name under which a sensor sends its messages, such as `/imu`. |
 | **Track** | The estimates of a whole run. |
-| **Tuning** | Finding the noise of the sensors. `robot.tune` does it from a recording. |
 | **Turn rate** | How fast the robot turns, in rad/s. Also *angular velocity*. |
 | **UKF** | Unscented Kalman filter. Sends a set of sample states through the functions, so it needs no Jacobians. |
 | **Virtual IMU** | The average of several IMUs. The filter sees only this one. |

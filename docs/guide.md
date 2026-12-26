@@ -8,7 +8,6 @@ What undrift can do, topic by topic. If you are new here, start with the [tutori
 - [Heading](#heading)
 - [Faulty sensors](#faulty-sensors)
 - [Errors that do not average out](#errors-that-do-not-average-out)
-- [Let undrift find the noise](#let-undrift-find-the-noise)
 - [Which filter?](#which-filter)
 - [Smoothing a recording](#smoothing-a-recording)
 - [The equations](#the-equations)
@@ -142,25 +141,6 @@ Topic                       Used  Left out   Error   Alike
 *Error* compares the errors with the stated uncertainty, 1 is ideal. *Alike* says how much each error
 is like the one before, 0 is ideal. Here the errors of the GPS do not change from one reading to the
 next, so it needs an `offset`.
-
-## Let undrift find the noise
-
-The noise in a datasheet is that of a sensor at rest. On a moving robot it can be hundreds of times
-larger, and guessing it is tedious. `tune` finds it from a recording, without a true position:
-
-```py
-tuning = segway.tune(messages, start)
-print(tuning)
-segway = tuning.robot
-```
-
-It withholds one sensor after the other for 30 seconds and looks for the settings with which the
-filter predicts them best. Where nothing is learned yet, it also tries an `offset` for GPS and a
-`scale` for wheels and DVL. The result is printed as arguments to copy. If two settings are equally
-good, the larger noise wins, because too little of it does more harm.
-
-A recording should last 10 to 20 minutes and look like normal use. The search takes
-roughly a quarter of an hour on two processor cores. It does not find `offset_lasts`, mounting positions or biases.
 
 ## Which filter?
 

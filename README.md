@@ -25,8 +25,8 @@ track = rover.run(messages, start)  # position, orientation, velocity, and how s
 ```
 
 - **Any robot, any sensor.** Cars, boats, underwater vehicles. A sensor of your own is a function of one line.
-- **No matrices to fill in.** undrift derives the equations and [shows them to you](docs/guide.md#the-equations). It can
-  even [find the noise](docs/guide.md#let-undrift-find-the-noise) of your sensors in a recording.
+- **No matrices to fill in.** undrift derives the equations and
+  [shows them to you](docs/guide.md#the-equations).
 - **It notices trouble.** Outliers, stuck sensors and GPS that jumps are left out, and undrift tells you.
 - **Easy to install.** Python and NumPy, nothing else. [ROS 2](ros/undrift_ros/README.md) if you like.
 
@@ -52,7 +52,6 @@ pip install git+https://github.com/arturmiller/undrift
 
 ## Read more
 
-- **[Papers](papers/README.md)**: the idea behind undrift, and an experiment on real drives. Both are drafts.
 - **[Guide](docs/guide.md)**: everything undrift can do, and its [limits](docs/guide.md#known-limits).
 - **[Glossary](docs/glossary.md)**: all symbols and terms, from *bias* to *yaw*.
 

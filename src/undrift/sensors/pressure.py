@@ -26,8 +26,5 @@ class Pressure(Depth):
         depth = (np.asarray(value, dtype=float) - self.surface) / self.per_metre
         return super().read(depth, covariance)
 
-    def message_noise(self):
-        return self.R * self.per_metre**2
-
     def message_value(self, z):
         return z * self.per_metre + self.surface
