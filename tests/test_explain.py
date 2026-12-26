@@ -314,7 +314,10 @@ def test_it_changes_nothing_on_the_robot():
 
 def test_it_writes_every_format(tmp_path):
     e = full_robot().explain(Start())
-    assert e._repr_markdown_() == e.markdown()
+    jupyter, github = e._repr_markdown_(), e.markdown()
+    assert "```" not in jupyter and "$`" not in jupyter
+    assert re.sub(r"```math|```", "$$", github).replace("$`", "$").replace("`$", "$") == jupyter
+    assert "$" not in re.sub(r"```.*?```|\$`[^`]+`\$", "", github, flags=re.S)
     for ending in ("md", "tex", "html", "txt"):
         e.save(tmp_path / f"robot.{ending}")
         assert "compass" in (tmp_path / f"robot.{ending}").read_text(encoding="utf-8")
