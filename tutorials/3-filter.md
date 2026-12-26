@@ -5,7 +5,7 @@ first page, for plain vectors, because $\boxplus$ and $\boxminus$ do the rest. T
 three filters that undrift has, with the formulas behind it. At the end you [change one](#make-your-own).
 
 The [tutorial about sensors](2-sensor.md#box-plus-and-box-minus) explains $\boxplus$ and $\boxminus$. The code in the
-first part is copied from [src/undrift/filters](../src/undrift/filters), without its comments for users. `...` marks
+first part is copied from [src/undrift/filters](../src/undrift/filters), without its docstrings. `...` marks
 what is left out.
 
 ## What a filter does
@@ -162,7 +162,7 @@ w = \frac{1}{2n}
 $$
 
 Together these $2n$ steps are just as wide as $\mathbf{P}$. `x.plus(D)` takes all of them at once, one in each row of
-`D`, and gives $2n$ states. Each of them has a valid orientation. With an ordinary plus, not one would.
+`D`, and gives $2n$ states. Each of them has a valid orientation. With an ordinary plus, the turned ones would not.
 
 **Predict.** All states go through the real function $f$. The new guess is their mean, and the new covariance says how
 far they are from it:

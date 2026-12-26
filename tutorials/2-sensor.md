@@ -5,7 +5,7 @@ angles that jump from 180 to -180 degrees, no index into a matrix. This tutorial
 through the code of all ten sensors that undrift has, with the formulas behind it. At the end you
 [make your own](#make-your-own).
 
-All code in the first part is copied from [src/undrift](../src/undrift), only without its comments for users. `...`
+All code in the first part is copied from [src/undrift](../src/undrift), only without its docstrings. `...`
 marks what is left out.
 
 ## Box plus and box minus
