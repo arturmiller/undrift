@@ -11,11 +11,10 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .filters import EKF, UKF
-from .imu import Change, VirtualIMU
+from .filters import EKF, UKF, Particles
 from .motion import CoastingMotion, StrapdownMotion
-from .particles import Particles
 from .sensors import Learned
+from .sensors.virtual_imu import Change, VirtualIMU
 from .smoother import Corrected, Predicted, Replaced
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
 from .watch import Watch

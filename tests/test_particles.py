@@ -15,7 +15,7 @@ from undrift import (
     sensor,
     sim,
 )  # fmt: skip
-from undrift.particles import Cloud
+from undrift.filters.particles import Cloud
 
 BEACONS = np.array([[20.0, 5.0, 1.0], [-30.0, 60.0, 2.0], [40.0, 80.0, 1.0]])
 RATES = {"/fix": 1, "/odom": 10, "/height": 1, "/beacon0": 1, "/beacon1": 1, "/beacon2": 1}

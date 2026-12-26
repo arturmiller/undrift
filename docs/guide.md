@@ -39,7 +39,8 @@ auv = Robot(
 track = auv.run(messages, start, filter="ekf")  # or "ukf", "particles"
 ```
 
-Your own [sensors](../tutorials/2-sensor.md) and [filters](../tutorials/3-filter.md) have a tutorial each.
+[Sensors](../tutorials/2-sensor.md) and [filters](../tutorials/3-filter.md) have a tutorial each: what there is, and how to
+make your own.
 
 ## Conventions
 
@@ -223,14 +224,14 @@ vessel.explain(start).save("vessel.tex")  # also .md, .html and .txt
 
 For a DVL this gives, with its mounting position **r** and orientation **M**:
 
-$$
+```math
 \begin{aligned}
 h(\mathbf{x}) &= \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \left[\boldsymbol{\omega}_m - \mathbf{b}_\omega\right]_\times \mathbf{r}\right) \\
 \mathbf{H}_{\mathbf{C}} &= \mathbf{0} \\
 \mathbf{H}_{\mathbf{v}} &= \mathbf{M}^\top \mathbf{C}^\top \\
 \mathbf{H}_{\mathbf{b}_\omega} &= \mathbf{M}^\top \left[\mathbf{r}\right]_\times
 \end{aligned}
-$$
+```
 
 The zero is worth a look: turn the robot together with its velocity, and a DVL measures the same as
 before. So it says nothing about the orientation. All equations of the
@@ -280,6 +281,8 @@ sensors learn are added to that, for example 3 values for a magnetometer.
   overconfident. `"particles"` needs no start yaw.
 - Particles find the right place almost always, not always. With beacons at the same height, for example, they
   cannot tell above from below, and no filter can.
+- With an unknown heading, particles often get lost if a GPS reading is the very first message, before the IMU
+  has measured any motion. If GPS and wheels start at the same time, list the wheels first in `Robot`.
 - If both the start velocity and the scale of the wheels are unknown, the EKF is too sure of the speed.
 - GPS that wanders off slowly, by less than 0.3 of the speed of the robot, is followed.
 - The simulation in `undrift.sim` draws measurements from the same sensor models the filter

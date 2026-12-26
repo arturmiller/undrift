@@ -16,8 +16,8 @@ import numpy as np
 
 from . import symbolic
 from .estimator import CoastingEstimator, Estimator, add_learned
-from .imu import VirtualIMU
 from .motion import GRAVITY
+from .sensors.virtual_imu import VirtualIMU
 from .symbolic import Expr, constant, expand, is_identity, is_zero, mat, neg, value_of
 
 NAMES = {  # LaTeX, plain text
@@ -331,6 +331,11 @@ class Explanation:
         self.blocks.append(("table", header, rows))
 
     def markdown(self) -> str:
+        """For GitHub, which reads the inside of plain dollars as Markdown and breaks formulas."""
+        text = self._markdown("```math\n{}\n```")
+        return re.sub(r"\$([^$]+)\$", r"$`\1`$", text)
+
+    def _markdown(self, formula) -> str:
         out = [f"# {self.title}"]
         for kind, *b in self.blocks:
             if kind == "heading":
@@ -338,7 +343,7 @@ class Explanation:
             elif kind == "text":
                 out.append(b[0])
             elif kind == "math":
-                out.append(f"$$\n{_aligned(b[0])}\n$$")
+                out.append(formula.format(_aligned(b[0])))
             else:
                 rows = ["| " + " | ".join(r) + " |" for r in [b[0], ["---"] * len(b[0]), *b[1]]]
                 out.append("\n".join(rows))
@@ -402,7 +407,7 @@ class Explanation:
     __repr__ = __str__
 
     def _repr_markdown_(self) -> str:
-        return self.markdown()
+        return self._markdown("$$\n{}\n$$")  # Jupyter knows only dollars
 
     def save(self, path):
         """Write a file. Its ending decides the format: .md, .tex, .html or .txt."""

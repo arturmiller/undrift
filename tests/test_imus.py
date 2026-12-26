@@ -16,7 +16,7 @@ from test_robots import (
 )
 
 from undrift import IMU, Robot, Start, sim
-from undrift.imu import Reading, VirtualIMU
+from undrift.sensors.virtual_imu import Reading, VirtualIMU
 from undrift.state import move_origin
 
 
