@@ -20,6 +20,7 @@ from .sensors import (
     Wheels,
     sensor,
 )
+from .sensors.base import imu
 from .state import State, so3_exp
 
 __version__ = "0.0.1"
@@ -52,6 +53,7 @@ __all__ = [
     "Track",
     "Vector",
     "Wheels",
+    "imu",
     "sensor",
     "so3_exp",
 ]

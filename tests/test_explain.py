@@ -216,7 +216,14 @@ def symbols(x):
              "ω_m": x.gyro, "e_x": np.eye(3)[0], "e_y": np.eye(3)[1], "e_z": np.eye(3)[2],
              "BEACON": BEACON, "SCALE": SCALE, "g": GRAVITY,
              "∂ψ/∂θ": np.array([-c, -s, 0]) * e_x[2] / h + np.eye(3)[2:]}  # fmt: skip
-    for part, symbol in (("gyro_bias", "b_ω"), ("accel_bias", "b_a"), ("angular_velocity", "ω")):
+    for part, symbol in (
+        ("gyro_bias", "b_ω"),
+        ("accel_bias", "b_a"),
+        ("gyro_scale", "s_ω"),
+        ("accel_scale", "s_a"),
+        ("gyro_tilt", "θ_ω"),
+        ("angular_velocity", "ω"),
+    ):
         if part in x.layout:
             names[symbol] = x[part]
     for name in x.layout:
@@ -279,20 +286,19 @@ def test_the_shown_measurement_equations_are_those_of_the_code(make, with_imu):
         np.testing.assert_allclose(noise, s.R, rtol=2e-3)
 
 
-@pytest.mark.parametrize("with_imu", [True, False])
-def test_the_shown_equations_of_motion_are_those_of_the_code(with_imu):
-    robot = (
-        Robot(IMU("/imu", at=(0, 0, 0)), GPS("/gps", at=(0, 0, 1)))
-        if with_imu
-        else Robot(GPS("/gps", at=(0, 0, 1)))
-    )
+@pytest.mark.parametrize("errors", [{}, dict(gyro_scale=1, accel_scale=1, gyro_tilt=1), None])
+def test_the_shown_equations_of_motion_are_those_of_the_code(errors):
+    robot = Robot(GPS("/gps", at=(0, 0, 1)))
+    if errors is not None:
+        robot.add(IMU("/imu", at=(0, 0, 0), **errors))
     shown = next(v for k, v in sections(robot).items() if k.startswith("Motion"))
     x, dt = some_state(robot, np.random.default_rng(1)), 1e-6
     accel = np.array([0.3, -0.4, 9.0])
-    motion = StrapdownMotion(np.r_[x.gyro, accel], dt) if with_imu else CoastingMotion(dt)
+    motion = StrapdownMotion(np.r_[x.gyro, accel], dt) if robot.imus else CoastingMotion(dt)
     calculate, after = Calculator({**symbols(x), "a_m": accel}), motion(x)
     names = {"C": "rotation", "v": "velocity", "p": "position", "b_ω": "gyro_bias",
-             "b_a": "accel_bias", "ω": "angular_velocity"}  # fmt: skip
+             "b_a": "accel_bias", "ω": "angular_velocity", "s_ω": "gyro_scale",
+             "s_a": "accel_scale", "θ_ω": "gyro_tilt"}  # fmt: skip
     for left, right in shown.items():
         if left.startswith("d"):
             before, now = ((s.rotation if left == "dC/dt" else s[names[left[1:-3]]])

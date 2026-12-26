@@ -46,7 +46,7 @@ def robot():
         # Browsers round to 0.1 m/s² and 0.1 degrees/s, so that nobody can recognize a phone
         # by its sensors. The noise has to cover that. x of the phone is to its right.
         IMU("/imu", at=MIDDLE, rpy_deg=(0, 0, -90), gyro_noise=1e-2, accel_noise=1e-2,
-            gyro_bias=0.02, accel_bias=0.1, accel_bias_walk=1e-3),
+            gyro_bias=0.02, accel_bias=Vector(3, start=0.1, drift=1e-3)),
         GPS("/fix", at=MIDDLE, offset=1.5),
         Compass("/compass", bias_deg=10.0, bias_walk=0.01),
         standing_still("/still"),

@@ -18,16 +18,20 @@ from . import symbolic
 from .motion import GRAVITY
 from .parts import CORE, layout_of, values_of
 from .sensors.virtual_imu import VirtualIMU
-from .symbolic import Expr, constant, expand, is_identity, is_zero, mat, neg, value_of
+from .symbolic import Expr, add, constant, expand, is_identity, is_zero, mat, neg, value_of
 
 NAMES = {  # LaTeX, plain text
     "rotation": (r"\mathbf{C}", "C"),
     "velocity": (r"\mathbf{v}", "v"),
     "position": (r"\mathbf{p}", "p"),
     "gyro_bias": (r"\mathbf{b}_\omega", "b_ω"),
+    "gyro_scale": (r"\mathbf{s}_\omega", "s_ω"),
+    "gyro_tilt": (r"\boldsymbol{\theta}_\omega", "θ_ω"),
     "accel_bias": (r"\mathbf{b}_a", "b_a"),
+    "accel_scale": (r"\mathbf{s}_a", "s_a"),
     "angular_velocity": (r"\boldsymbol{\omega}", "ω"),
     "gyro": (r"\boldsymbol{\omega}_m", "ω_m"),
+    "accel": (r"\mathbf{a}_m", "a_m"),
     "origin": (r"\mathbf{c}", "c"),
     "yaw": (r"\psi", "ψ"),
     "at": (r"\mathbf{r}", "r"),
@@ -41,6 +45,9 @@ MEANING = {
     "position": "position in the world",
     "gyro_bias": "bias of the gyro",
     "accel_bias": "bias of the accelerometer",
+    "gyro_scale": "wrong scale of the gyro",
+    "accel_scale": "wrong scale of the accelerometer",
+    "gyro_tilt": "how the gyro is turned against the accelerometer",
     "angular_velocity": "turn rate of the robot",
 }
 UNITS = {"rotation": "rad", "velocity": "m/s", "position": "m", "gyro_bias": "rad/s",
@@ -520,28 +527,33 @@ BODY
 # ---------------------------------------------------------------- the robot
 
 
-def error_dynamics(with_imu) -> dict:
-    """The blocks of A in F = I + A dt, as {(row, column): expression}.
-
-    With an IMU also those of its biases, which are not in the state if switched off.
-    """
-
-    def sym(name, shape=(3,)):
-        return Expr("sym", data=(name,), shape=shape)
-
-    C, v = sym("rotation", (3, 3)), sym("velocity")
+def error_dynamics(layout) -> dict:
+    """The blocks of A in F = I + A dt, as {(row, column): expression}."""
+    x = symbolic.SymbolicState(layout)
+    C, v = x.rotation, x["velocity"]
     A = {("position", "rotation"): neg(v.skew()), ("position", "velocity"): constant(np.eye(3))}
-    if with_imu:
-        g = constant(GRAVITY, GRAVITY_NAME)
-        A["rotation", "gyro_bias"] = neg(C)
-        A["velocity", "rotation"] = g.skew()
-        A["velocity", "gyro_bias"] = neg(mat(v.skew(), C))
-        A["velocity", "accel_bias"] = neg(C)
+    if layout.imu:
+        A["velocity", "rotation"] = constant(GRAVITY, GRAVITY_NAME).skew()
+        turn_rate, accel = _corrected(layout)
+        for error, M in symbolic.derivative(turn_rate).items():
+            A["rotation", error] = expand(mat(C, M))
+            A["velocity", error] = expand(mat(v.skew(), mat(C, M)))
+        for error, M in symbolic.derivative(accel).items():
+            M = expand(mat(C, M))
+            both = A.get(("velocity", error))
+            A["velocity", error] = M if both is None else add(both, M)
     else:
         A["rotation", "angular_velocity"] = C
-        turn = Expr("skew", (sym("angular_velocity"),), shape=(3, 3))
+        turn = Expr("skew", (x["angular_velocity"],), shape=(3, 3))
         A["velocity", "velocity"] = mat(C, mat(turn, C.T))
     return A
+
+
+def _corrected(layout):
+    """Turn rate and acceleration as the IMU gets them from its reading."""
+    x, imu = symbolic.SymbolicState(layout), layout.imu
+    accel = Expr("sym", data=("accel",), shape=(3,))
+    return [symbolic.wrap(r) for r in imu.correct(x.gyro, accel, imu.errors(x))]
 
 
 def explain(robot, start=None) -> Explanation:
@@ -599,7 +611,8 @@ def _state(out, robot, layout, start, imu, brought):
     for name, part in layout.items():
         topic, _, what = name.rpartition(" ")
         n = part.stop - part.start
-        meaning = MEANING.get(name, f"{what} of `{robot.topics.get(topic)}`")
+        owner = f"`{robot.topics[topic]}`" if topic else "the IMU"
+        meaning = MEANING.get(name, f"{what} of {owner}")
         value = std.get(name, "from `Start`")
         if name in std:
             value = _MATH_NUMBER.sub(r"$\g<0>$", value)
@@ -676,13 +689,14 @@ def _imu_motion(out, robot, layout, imu):
         out.text("The IMUs are averaged into one at their weighted centre.")
     out.text(r"With the turn rate $\boldsymbol{\omega}_m$ and the acceleration $\mathbf{a}_m$ "
              "that the IMU measures:")  # fmt: skip
-    turn, turn_plain = r"\boldsymbol{\omega}_m", "ω_m"
-    accel, accel_plain = r"\mathbf{a}_m", "a_m"
-    if "gyro_bias" in layout:
-        turn, turn_plain = turn + r" - \mathbf{b}_\omega", turn_plain + " - b_ω"
-    if "accel_bias" in layout:
-        accel = rf"\left({accel} - \mathbf{{b}}_a\right)"
-        accel_plain = f"({accel_plain} - b_a)"
+    try:
+        turn_rate, accel = _corrected(layout)
+        blocks = error_dynamics(layout)
+    except symbolic.TraceError as e:
+        out.text(f"The formula of the IMU cannot be shown: {_prose(e)}.")
+        return [("rotation", imu.noise[0]), ("velocity", imu.noise[1])]
+    turn, turn_plain = LATEX(turn_rate), PLAIN(turn_rate)
+    accel, accel_plain = _Writer()(accel, _Writer.POWER), _Writer(True)(accel, _Writer.POWER)
     out.math(
         [
             (rf"\dot{{\mathbf{{C}}}} &= \mathbf{{C}} \left[{turn}\right]_\times",
@@ -692,7 +706,8 @@ def _imu_motion(out, robot, layout, imu):
             (r"\dot{\mathbf{p}} &= \mathbf{v}", "dp/dt = v"),
         ]
     )  # fmt: skip
-    _matrix(out, layout, error_dynamics(True))
+    _matrix(out, layout, blocks)
+    _say_what_J_is(out, blocks.values())
     return [("rotation", imu.noise[0]), ("velocity", imu.noise[1])]
 
 
@@ -709,7 +724,7 @@ def _coasting_motion(out, robot, layout, imu):
             (r"\dot{\boldsymbol{\omega}} &= \mathbf{0}", "dω/dt = 0"),
         ]
     )  # fmt: skip
-    _matrix(out, layout, error_dynamics(False))
+    _matrix(out, layout, error_dynamics(layout))
     return [("velocity", robot.coasting.accel_noise)]
 
 
@@ -731,6 +746,12 @@ def _angles(R) -> str:
 
 def _contains(e, op) -> bool:
     return e.op == op or any(_contains(a, op) for a in e.args)
+
+
+def _say_what_J_is(out, matrices):
+    if any(_contains(M, "turn_jacobian") for M in matrices):
+        out.text(r"$\mathbf{J}(\boldsymbol{\theta})$ is the left Jacobian of the turn "
+                 r"$\boldsymbol{\theta}$. For small turns it is about $\mathbf{I}$.")  # fmt: skip
 
 
 def _parameters(e, found=None) -> dict:
@@ -771,9 +792,7 @@ def _correction(out, sensor, layout, topic):
         lines.append((rf"\mathbf{{H}}_{{{symbol(name, size=size)}}} &= {latex(M)}",
                       f"H[{symbol(name, True)}] = {text(M)}"))  # fmt: skip
     out.math([*lines, _measurement_noise(sensor)])
-    if any(_contains(M, "turn_jacobian") for M in blocks.values()):
-        out.text(r"$\mathbf{J}(\boldsymbol{\theta})$ is the left Jacobian of the turn "
-                 r"$\boldsymbol{\theta}$. For small turns it is about $\mathbf{I}$.")  # fmt: skip
+    _say_what_J_is(out, blocks.values())
     unseen = [f"${symbol(n)}$" for n, M in blocks.items() if is_zero(M)]
     if unseen:
         out.text(f"It says nothing about {' and '.join(unseen)}: that block is exactly zero.")

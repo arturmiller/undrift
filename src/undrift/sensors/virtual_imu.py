@@ -2,8 +2,9 @@
 
 Turned into the same frame and averaged, the readings of several IMUs are what
 a single IMU at their weighted centre would measure: the lever-arm terms of the
-accelerations are linear in the mounting position, so they cancel there. The
-filter only ever sees that one IMU, and its state does not grow.
+accelerations are linear in the mounting position, so they cancel there. Their
+errors are averaged as well. The filter only ever sees that one IMU, and its state
+does not grow.
 
 If an IMU stops, the centre and the common bias change. To know the new bias,
 the offset between each IMU and the average is tracked all along.
@@ -16,21 +17,11 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ..parts import Vector
+from ..parts import Vector, declared_in
 from ..state import skew
+from .base import InertialUnit
 
-
-class Setup:
-    """What the virtual IMU is like with the IMUs in use. It brings one common pair of biases."""
-
-    topic = ""  # there is only one, so its biases need no topic to tell them apart
-    gyro_bias = Vector(3)
-    accel_bias = Vector(3)
-
-    def __init__(self, center, noise, gyro_bias, accel_bias):
-        self.center = center  # relative to base_link
-        self.noise = noise  # gyro, accelerometer
-        self.gyro_bias, self.accel_bias = gyro_bias, accel_bias
+BIASES = ("gyro_bias", "accel_bias")  # what the offsets between the IMUs tell about
 
 
 class Reading(NamedTuple):
@@ -45,9 +36,8 @@ class Change(NamedTuple):
 
     t: float
     value: np.ndarray  # the last reading again, from the new set
-    bias_step: np.ndarray
-    bias_variance: np.ndarray
-    setup: Setup
+    steps: dict  # name of each error: how much it changes, and how uncertain that is
+    setup: InertialUnit
     text: str
 
 
@@ -88,16 +78,16 @@ class _Stream:
         self.age += dt
         self.offset += min(1.0, dt / min(self.age, self.AVERAGING_TIME)) * (sample - self.offset)
 
-    def bias_difference(self):
+    def bias_difference(self, name):
         """Best guess of this IMU's bias minus the common bias, and its variance."""
-        biases = self.imu.gyro_bias, self.imu.accel_bias
-        prior = np.concatenate([b.start for b in biases]) ** 2
+        i, bias = BIASES.index(name), getattr(self.imu, name)
+        prior = bias.start**2
         if self.age == 0.0:
-            return np.zeros(6), prior
+            return np.zeros(3), prior
         time = min(self.age, self.AVERAGING_TIME)
-        drift = np.concatenate([b.drift for b in biases])
-        noise = np.repeat(self.imu.noise**2, 3) / time + drift**2 * time
-        return self.offset * prior / (prior + noise), prior * noise / (prior + noise)
+        noise = self.imu.noise[i] ** 2 / time + bias.drift**2 * time
+        offset = self.offset[3 * i : 3 * i + 3]
+        return offset * prior / (prior + noise), prior * noise / (prior + noise)
 
 
 class VirtualIMU:
@@ -106,9 +96,15 @@ class VirtualIMU:
     The first IMU in use sets the pace, the others are interpolated. An IMU that
     is silent for ``timeout`` seconds is dropped, so a failure delays the output
     by that long once. It is used again after ``settle`` seconds of readings.
+
+    ``setup`` is what the virtual IMU is like with those in use, in the axes of the robot.
     """
 
     def __init__(self, imus, timeout=0.1, settle=2.0):
+        imus = list(imus)
+        if len({type(imu) for imu in imus}) > 1:
+            raise TypeError("Several IMUs are averaged, so they have to be of the same type.")
+        self.kind = type(imus[0])
         self.timeout, self.settle = timeout, settle
         self.streams = {imu.topic: _Stream(imu) for imu in imus}
         self.t = None  # time of the last reading that was returned
@@ -122,18 +118,17 @@ class VirtualIMU:
         self.weights = 1.0 / noise**2 / np.sum(1.0 / noise**2, axis=0)  # (IMU, gyro/accel)
         center = self.weights[:, 1] @ np.array([s.imu.at for s in streams])
 
-        def bias(name, weights):
+        def common(name, part):
+            weights = self.weights[:, self.kind.concerns[name], None]
             own = [getattr(s.imu, name) for s in streams]
-            start = np.linalg.norm([w * b.start for w, b in zip(weights, own, strict=True)], axis=0)
-            drift = np.linalg.norm([w * b.drift for w, b in zip(weights, own, strict=True)], axis=0)
-            return Vector(3, start, drift)
+            start = np.linalg.norm(weights * [p.start for p in own], axis=0)
+            drift = np.linalg.norm(weights * [p.drift for p in own], axis=0)
+            return Vector(part.size, start, drift, own[0].lasts)
 
-        self.setup = Setup(
-            center,
-            np.linalg.norm(self.weights * noise, axis=0),
-            bias("gyro_bias", self.weights[:, 0]),
-            bias("accel_bias", self.weights[:, 1]),
-        )
+        gyro_noise, accel_noise = np.linalg.norm(self.weights * noise, axis=0)
+        errors = {name: common(name, part) for name, part in declared_in(self.kind).items()}
+        # There is only one, so its errors need no topic to tell them apart
+        self.setup = self.kind("", center, (0, 0, 0), gyro_noise, accel_noise, **errors)
 
     @property
     def topics(self) -> list[str]:
@@ -190,7 +185,7 @@ class VirtualIMU:
         for s in self.streams.values():
             if len(self.streams) > 1 and s.last >= t - self.timeout:
                 sample = s.at(t) - value
-                sample[3:] -= lever_term @ (s.imu.at - self.setup.center)
+                sample[3:] -= lever_term @ (s.imu.at - self.setup.at)
                 s.learn_offset(sample, dt)
 
     def _join(self, now):
@@ -219,7 +214,12 @@ class VirtualIMU:
         if self.t is None:
             return "skipped"
         weights = np.repeat(self.weights, 3, axis=1)
-        difference, variance = np.array([s.bias_difference() for s in streams]).swapaxes(0, 1)
+        # How other errors differ is unknown, so they become as uncertain as at the start
+        steps = {name: (0.0, getattr(self.setup, name).start ** 2) for name in self.kind.concerns}
+        for name in steps.keys() & set(BIASES):
+            own = self.weights[:, self.kind.concerns[name], None]
+            difference, variance = np.swapaxes([s.bias_difference(name) for s in streams], 0, 1)
+            steps[name] = np.sum(own * difference, axis=0), np.sum(own**2 * variance, axis=0)
         shift = np.sum(weights * [s.offset for s in streams], axis=0)
         for s in self.streams.values():
             s.offset = s.offset - shift  # now relative to the new average
@@ -227,8 +227,7 @@ class VirtualIMU:
         return Change(
             self.t,
             self._previous,
-            np.sum(weights * difference, axis=0),
-            np.sum(weights**2 * variance, axis=0),
+            steps,
             self.setup,
             text,
         )

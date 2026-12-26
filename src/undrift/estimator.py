@@ -13,7 +13,7 @@ import numpy as np
 
 from .filters import EKF, UKF, Particles
 from .motion import CoastingMotion, StrapdownMotion
-from .parts import brought_by, layout_of, values_of
+from .parts import layout_of, values_of
 from .sensors.virtual_imu import Change, VirtualIMU
 from .smoother import Corrected, Predicted, Replaced
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
@@ -181,7 +181,7 @@ class Estimator(_Estimator):
     def _begin(self, gyro):
         self._use(self.imus.setup)
         x, P = self._start(gyro)
-        self.x, self.P, _ = move_origin(x, P, self._imu.center)
+        self.x, self.P, _ = move_origin(x, P, self._imu.at)
 
     def _use(self, imu):
         self._imu = imu
@@ -305,13 +305,13 @@ class Estimator(_Estimator):
     def _change_imus(self, change):
         """Express the same estimate for the new set of IMUs."""
         self._use(change.setup)
-        x, P, T = move_origin(self.x, self.P, self._imu.center)
+        x, P, T = move_origin(self.x, self.P, self._imu.at)
         vector = x.vector.copy()
-        for i, part in enumerate(brought_by(self._imu)):
-            if part.key in x.layout:
-                own, where = slice(3 * i, 3 * i + 3), np.r_[x.layout[part.key]]
-                vector[where - 3] += change.bias_step[own]
-                P[where, where] += change.bias_variance[own]
+        for name, (step, variance) in change.steps.items():
+            if name in x.layout:
+                where = np.r_[x.layout[name]]
+                vector[where - 3] += step
+                P[where, where] += variance
         x = State(x.rotation, vector, x.layout, change.value[:3], x.origin)
         self._record(Replaced(self.t, self.P @ T.T, x, P))
         self.x, self.P = x, P

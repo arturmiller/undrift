@@ -132,7 +132,9 @@ segway = Robot(
 )
 ```
 
-A DVL has a `tilt`, a `scale` and a `bias`. Your own sensor brings whatever you give it, see
+A DVL has a `tilt`, a `scale` and a `bias`. An IMU can also have a wrong scale, and a gyro that is turned
+against the accelerometer: `IMU(..., gyro_scale=0.01, accel_scale=0.01, gyro_tilt=0.02)`. How the whole IMU
+is mounted is taken as given, all else is measured against it. Your own sensor brings whatever you give it, see
 [the tutorial](../tutorials/2-sensor.md#three-things-that-real-sensors-do). An error can only be found
 if another sensor gives it away, for example GPS that of a DVL.
 
@@ -245,16 +247,17 @@ in its yaw as soon as a DVL was added.
 
 Several IMUs are turned into the same frame and averaged. The result is what one IMU at their
 weighted centre would measure, because the lever-arm terms cancel there. So the state stays at 15
-values. The offset between the IMUs is tracked all along, so when one fails, the bias of the
-others is already known.
+values, and the errors in it are those of the average, in the axes of the robot. The offset between
+the IMUs is tracked all along, so when one fails, the bias of the others is already known.
 
 Jacobians are derived block by block with the same plus and minus, not value by value. Terms that
 cancel are gone before any number is computed, so a zero is exactly zero. The result is Python code
 that takes about 0.03 ms per sensor.
 
 The core of the state is orientation, velocity and position. All else is a `Vector` that somebody
-brings: the IMU its two biases, `Coasting` the turn rate if there is no IMU (so 12 values), and any
-other sensor what it needs, for example 3 values for the bias of a magnetometer.
+brings: the IMU its two biases, and more if switched on, `Coasting` the turn rate if there is no
+IMU (so 12 values), and any other sensor what it needs, for example 3 values for the bias of a
+magnetometer.
 
 ## Known limits
 
