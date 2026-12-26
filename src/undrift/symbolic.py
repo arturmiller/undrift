@@ -192,6 +192,9 @@ def _sum(terms, shape) -> Expr:
             kept.append((sign, e))
     if not kept:
         return constant(np.zeros(shape))
+    plain = all(e.op == "const" and not isinstance(e.data, tuple) for _, e in kept)
+    if plain and (len(kept) > 1 or kept[0][1].shape != tuple(shape)):  # such as 1 + [0]
+        return constant(np.broadcast_to(sum(sign * e.data for sign, e in kept), shape))
     kept.sort(key=lambda t: t[0] < 0)  # positive ones first, which reads better
     parts = [e if sign > 0 else Expr("neg", (e,), shape=e.shape) for sign, e in kept]
     if len(parts) == 1 and parts[0].shape == tuple(shape):
@@ -221,7 +224,7 @@ def mul(a, b) -> Expr:
         return constant(np.zeros(shape))
     for one, other in ((a, b), (b, a)):
         v = value_of(one)
-        if v is not None and v.shape == () and v == 1:
+        if v is not None and v.size == 1 and v == 1 and other.shape == shape:
             return other
         if one.op == "neg":
             return neg(mul(one.args[0], other))
@@ -565,7 +568,10 @@ class SymbolicState(State):
     def dim(self) -> int:
         return max(s.stop for s in self.layout.values())
 
-    def __getitem__(self, name) -> Expr:
+    def __getitem__(self, part) -> Expr:
+        name = getattr(part, "key", part)
+        if name is not part and name not in self.layout:
+            return constant(np.zeros(part.size))
         s = self.layout[name]
         return Expr("sym", data=(name,), shape=(s.stop - s.start,))
 

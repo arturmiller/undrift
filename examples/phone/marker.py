@@ -7,7 +7,7 @@ angle of the lens are known. Both are only roughly known, so undrift learns them
 import cv2
 import numpy as np
 
-from undrift import Learned
+from undrift import Vector
 from undrift.sensors import Sensor
 
 NUMBER = 23
@@ -32,13 +32,12 @@ class Marker(Sensor):
 
     dim = 9
     noise = (0.02, 0.02, 0.04) + 6 * (0.1,)
-    learns = {
-        "place": Learned((0.15,) * 3),  # metres
-        "turn": Learned((0.15,) * 3),  # radians
-        "size": Learned(0.1),  # 0.1: it is 10 % larger than thought
-        "lens": Learned(0.08),
-        "delay": Learned(0.04),  # seconds
-    }
+    # What is only roughly known, and how wrong it may be
+    place = Vector(3, start=0.15)  # metres
+    turn = Vector(3, start=0.15)  # radians
+    size = Vector(1, start=0.1)  # 0.1: it is 10 % larger than thought
+    lens = Vector(1, start=0.08)
+    delay = Vector(1, start=0.04)  # seconds
 
     def __init__(self, topic):
         super().__init__(topic, at=LENS)
@@ -51,18 +50,18 @@ class Marker(Sensor):
 
     def pose(self, x):
         """Where the square is, with what was learned."""
-        turn = self.own(x, "turn")
+        turn = x[self.turn]
         rotation = self.rotation + np.cross(turn, self.rotation.T).T
-        return self.position + self.own(x, "place"), rotation
+        return self.position + x[self.place], rotation
 
     def expected(self, x):
         position, rotation = self.pose(x)
-        delay = self.own(x, "delay")
+        delay = x[self.delay]
         R = x.rotation @ self.R_mount
         seen = [position - x.position_at(self.at) + x.velocity * delay, *rotation.T[:2]]
         w = self.R_mount.T @ x.angular_velocity
         middle, right, up = (v + delay * np.cross(w, v) for v in (R.T @ v for v in seen))
-        size, lens = self.own(x, "size")[0], self.own(x, "lens")[0]
+        size, lens = x[self.size][0], x[self.lens][0]
         middle = middle * (1 - size) * np.array([1.0, 1.0, 1 - lens])
         return np.concatenate([middle, right, up])
 

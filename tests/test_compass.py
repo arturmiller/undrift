@@ -1,21 +1,23 @@
-"""Heading sensors, and errors that are learned along the way."""
+"""Heading sensors, and errors that are estimated along the way."""
 
 import numpy as np
 import pytest
 from test_no_imu import rover as rover_without_imu
 from test_robots import AUV_RATES, FRONT, SURFACE_ONLY, auv, drive
 
-from undrift import IMU, Compass, Magnetometer, Robot, Start, sensor, sim
+from undrift import IMU, Compass, Magnetometer, Robot, Start, Vector, sensor, sim
+from undrift.parts import CORE
 from undrift.state import State
 
 FIELD = (0.2e-6, 18.0e-6, -46.0e-6)  # tesla, about right for Helgoland
 
 
 def magnetometer(**options):
-    return Magnetometer("/mag", at=(0, 0, 0), rpy_deg=(10, 20, -120), field=FIELD, **options)
+    options = {"field": FIELD, "bias": 0.05, **options}
+    return Magnetometer("/mag", at=(0, 0, 0), rpy_deg=(10, 20, -120), **options)
 
 
-@pytest.mark.parametrize("make", [magnetometer, lambda: Compass("/compass")])
+@pytest.mark.parametrize("make", [magnetometer, lambda: Compass("/compass", bias_deg=3)])
 def test_jacobian_matches_numeric(make):
     s = make()
     x = Robot(IMU(FRONT, at=(0, 0, 0)), s).estimator(Start()).x
@@ -26,7 +28,7 @@ def test_jacobian_matches_numeric(make):
 
 def test_magnetometer_points_north():
     s = Magnetometer("/mag", at=(0, 0, 0), field=FIELD)
-    facing_north = State(sim.rotation_from_rpy(0, 0, np.pi / 2), np.zeros(6), sim.LAYOUT)
+    facing_north = State(sim.rotation_from_rpy(0, 0, np.pi / 2), np.zeros(6), CORE)
     x, y, z = s.expected(facing_north)
     assert x > 0.3 and abs(y) < 0.01 and z < -0.9  # ahead, not to the side, and down
     np.testing.assert_allclose(s.read(FIELD)[0], s.field)
@@ -34,7 +36,7 @@ def test_magnetometer_points_north():
 
 def test_compass_does_not_jump_at_180_degrees():
     s = Compass("/compass")
-    near = State(sim.rotation_from_rpy(0, 0, np.pi - 0.01), np.zeros(6), sim.LAYOUT)
+    near = State(sim.rotation_from_rpy(0, 0, np.pi - 0.01), np.zeros(6), CORE)
     np.testing.assert_allclose(s.read(-np.pi + 0.01)[0], s.expected(near), atol=0.021)
 
 
@@ -64,14 +66,14 @@ def test_magnetometer_is_honest():
 
 def test_compass_on_a_robot_without_imu():
     truth = sim.rover_drive(60)
-    robot = rover_without_imu(yaw_rate=False).add(Compass("/compass"))
+    robot = rover_without_imu(yaw_rate=False).add(Compass("/compass", bias_deg=3))
     track = drive(robot, truth, {"/fix": 1, "/odom": 20, "/compass": 10}, seed=0)
     assert track.estimates[0].x.dim == 13
     assert sim.rms(track, truth) < 0.5
 
 
-def test_own_sensor_learns_an_offset():
-    @sensor(dim=1, noise=0.05, learns={"offset": (1.0, 0.0)})
+def test_own_sensor_brings_an_offset():
+    @sensor(dim=1, noise=0.05, offset=Vector(1, start=1.0))
     def depth(x, offset):
         return -x.position[2] + offset[0]
 

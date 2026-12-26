@@ -11,9 +11,9 @@ from collections import deque
 import numpy as np
 from cockpit import Cockpit, pose
 
-from undrift import DVL, GPS, IMU, Depth, Learned, Magnetometer, Message, Robot, Start
+from undrift import DVL, GPS, IMU, Depth, Magnetometer, Message, Robot, Start
 from undrift.motion import GRAVITY
-from undrift.sim import LAYOUT
+from undrift.parts import brought_by, layout_of, values_of
 from undrift.state import State, rotation_from_rpy, so3_log
 
 # ---------------------------------------------------------------- what undrift is told
@@ -23,7 +23,7 @@ SENSORS = {
     "GPS": GPS("/fix", at=(0.0, 0.0, 0.3)),
     "DVL": DVL("/dvl", at=(0.0, 0.0, -0.2), rpy_deg=(180, 0, 0)),
     "Depth": Depth("/depth", at=(-0.3, 0.0, 0.1)),
-    "Magnetometer": Magnetometer("/mag", at=(0.2, 0.0, 0.1), field=FIELD),
+    "Magnetometer": Magnetometer("/mag", at=(0.2, 0.0, 0.1), field=FIELD, bias=0.05),
 }
 auv = Robot(IMU("/imu", at=(0.4, 0.1, 0.0)), *SENSORS.values())
 
@@ -53,12 +53,12 @@ class Vehicle:
         self.yaw, self.position = 0.0, np.array([0.0, 0.0, -0.1])
         self.path = deque(maxlen=3)  # the last poses, to differentiate them
         imu = robot.imus["/imu"]
-        self.imu_bias = self.random.normal(size=6) * np.repeat(imu.bias, 3)
-        self.errors = {}  # what the sensors learn, for example the field of the vehicle itself
-        for topic, sensor in robot.sensors.items():
-            for name, values in sensor.learns.items():
-                std = np.atleast_1d(Learned(*values).std)
-                self.errors[f"{topic} {name}"] = self.random.normal(size=len(std)) * std
+        imu_bias = np.concatenate([bias.start for bias in brought_by(imu)])
+        self.imu_bias = self.random.normal(size=6) * imu_bias
+        # What the sensors bring, for example the field of the vehicle itself
+        self.layout = layout_of(robot.sensors.values())
+        size = values_of(self.layout, robot.sensors.values())[0][9:]
+        self.errors = self.random.normal(size=len(size)) * size
 
     def step(self, wanted, off=()) -> list[Message]:
         """Move on by one step. Returns what the sensors measure, except those in ``off``."""
@@ -87,12 +87,8 @@ class Vehicle:
         noise = np.repeat(imu.noise, 3) / np.sqrt(STEP) * self.random.normal(size=6)
         messages = [Message(t, imu.topic, np.concatenate([gyro, accel]) + self.imu_bias + noise)]
 
-        layout, values = dict(LAYOUT), [(p2 - p0) / (2 * STEP), p]
-        for name, error in self.errors.items():
-            first = 3 + sum(map(len, values))
-            layout[name] = slice(first, first + len(error))
-            values.append(error)
-        self.true = State(R, np.concatenate(values), layout, gyro)
+        velocity = (p2 - p0) / (2 * STEP)
+        self.true = State(R, np.concatenate([velocity, p, self.errors]), self.layout, gyro)
         for topic, sensor in self.robot.sensors.items():
             if topic in off or self.k % EVERY[topic]:
                 continue

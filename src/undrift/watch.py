@@ -367,7 +367,7 @@ def diagnosis(quality) -> str:
     if lasting:
         hints.append(
             f"{', '.join(lasting)}: the errors last longer than one reading, so they do not "
-            "average out. Let the filter learn them (offset, scale), or raise the noise."
+            "average out. Let the filter estimate them (offset, scale, bias), or raise the noise."
         )
     if large:
         hints.append(f"{', '.join(large)}: errors larger than stated. Raise the noise.")

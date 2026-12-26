@@ -12,13 +12,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from .motion import GRAVITY
+from .parts import CORE, brought_by, layout_of, values_of
 from .robot import Message, Start
-from .sensors import Learned
 from .state import State, move_origin, rotation_from_rpy, so3_log
 
 RATE = 2000  # Hz, truth
 IMU_RATE = 200  # Hz, unless given
-LAYOUT = {"rotation": slice(0, 3), "velocity": slice(3, 6), "position": slice(6, 9)}
 
 
 @dataclass
@@ -37,7 +36,7 @@ class Truth:
     def state(self, t, origin=(0.0, 0.0, 0.0)) -> State:
         i = self.index(t)
         vector = np.concatenate([self.velocity[i], self.position[i]])
-        x = State(self.R[i], vector, LAYOUT, self.gyro[i])
+        x = State(self.R[i], vector, CORE, self.gyro[i])
         return move_origin(x, np.zeros((9, 9)), origin)[0]
 
     def imu(self, at, R_mount):
@@ -76,9 +75,10 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
         rng = np.random.default_rng([seed, 2, number])
         rate = rates.get(topic, IMU_RATE)
         k = np.arange(round(delays.get(topic, 0) * RATE), len(truth.t), round(RATE / rate))
-        noise, start, walk = (np.repeat(v, 3) for v in (imu.noise, imu.bias, imu.bias_walk))
+        noise, biases = np.repeat(imu.noise, 3), brought_by(imu)
+        start, drift = (np.concatenate([getattr(b, n) for b in biases]) for n in ("start", "drift"))
         bias = rng.normal(size=6) * start
-        bias = bias + np.cumsum(rng.normal(size=(len(k), 6)) * walk / np.sqrt(rate), axis=0)
+        bias = bias + np.cumsum(rng.normal(size=(len(k), 6)) * drift / np.sqrt(rate), axis=0)
         z = truth.imu(imu.at, imu.R_mount)[k] + bias
         z += rng.normal(size=z.shape) * noise * np.sqrt(rate)
         works = available.get(topic, lambda t, x: True)
@@ -94,18 +94,14 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
         works = available.get(topic, lambda t, x: True)
         std = np.sqrt(np.diag(sensor.R))
         first = round(delays.get(topic, 0) * RATE)
-        layout, errors, walks, kept = dict(LAYOUT), np.zeros(0), np.zeros(0), np.zeros(0)
-        for name, values in sensor.learns.items():
-            sigma, walk, lasts = Learned(*values)
-            n = np.size(sigma)
-            layout[f"{topic} {name}"] = slice(9 + len(errors), 9 + len(errors) + n)
-            errors = np.concatenate([errors, rng.normal(size=n) * sigma])
-            walks = np.concatenate([walks, np.ones(n) * walk / np.sqrt(rates[topic])])
-            kept = np.concatenate([kept, np.full(n, np.exp(-1 / rates[topic] / lasts))])
+        layout = layout_of([sensor])
+        start, drift, fades = (v[9:] for v in values_of(layout, [sensor]))
+        drift, kept = drift / np.sqrt(rates[topic]), np.exp(-fades / rates[topic])
+        errors = rng.normal(size=len(start)) * start
         for i in range(first, len(truth.t), round(RATE / rates[topic])):
             x = truth.state(truth.t[i])
             if len(errors):
-                errors = kept * errors + rng.normal(size=len(errors)) * walks
+                errors = kept * errors + rng.normal(size=len(errors)) * drift
                 x = State(x.rotation, np.concatenate([x.vector, errors]), layout, x.gyro)
             if works(truth.t[i], x):
                 z = sensor.expected(x) + rng.normal(size=sensor.dim) * std
@@ -150,7 +146,7 @@ def consistency(track, truth, times) -> float:
     values = []
     for i in np.searchsorted(track.t, times):
         e = track.estimates[i]
-        d = State(e.x.rotation, e.x.vector[:6], LAYOUT).minus(truth.state(e.t, e.x.origin))
+        d = State(e.x.rotation, e.x.vector[:6], CORE).minus(truth.state(e.t, e.x.origin))
         values.append(d @ np.linalg.solve(e.P[:9, :9], d) / 9)
     return float(np.mean(values))
 

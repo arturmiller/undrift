@@ -9,6 +9,7 @@ import numpy as np
 
 from .estimator import CoastingEstimator, Estimate, Estimator
 from .explain import Explanation, explain
+from .motion import Coasting
 from .sensors import IMU, MissingMountError, Sensor
 from .smoother import Recording, smooth
 from .watch import diagnosis
@@ -68,23 +69,9 @@ class Track:
         return np.array([e.x.yaw for e in self.estimates])
 
 
-@dataclass
-class Coasting:
-    """How a robot without an IMU moves between messages: on as before, more or less.
-
-    The two values say how fast its speed and turn rate may change, per square
-    root of hertz. Too small and the estimate lags behind quick manoeuvres, too
-    large and it follows the noise of the sensors. The defaults suit slow ground
-    robots.
-    """
-
-    accel_noise: float = 0.5  # m/s^2
-    turn_noise: float = 0.1  # rad/s^2
-    turn_std: float = 0.5  # rad/s, at the start
-
-
 class Robot:
-    """A robot is a list of its sensors. The filter state follows from them.
+    """A robot is a list of its sensors. The filter state follows from them, see
+    :mod:`undrift.parts`.
 
     ``coasting`` matters only without an IMU. Corrections that arrive up to
     ``max_delay`` seconds late are still used. Measurements that do not fit are

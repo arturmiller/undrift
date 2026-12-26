@@ -23,13 +23,14 @@ GitHub. *Plain text* is what `print(robot.explain())` shows in a terminal. In th
 | $\boldsymbol{\omega}$ | `ω` | turn rate in the robot frame, part of the state only without an IMU | rad/s | `x["angular_velocity"]` |
 | $\psi$ | `ψ` | yaw, computed from $\mathbf{C}$ | rad | `x.yaw` |
 
-Errors that sensors learn are part of the state too. Their index is the end of the topic, for
+Sensors can bring errors of their own into the state, see `Vector`. Their index is the end of the topic, for
 example of `/mag`, `/heading`, `/fix` and `/odom`:
 
 | Symbol | Plain text | Meaning | Unit | Code |
 |---|---|---|---|---|
 | $\mathbf{b}_{\mathrm{mag}}$ | `b_mag` | bias of a magnetometer | fraction of the earth's field | `x["/mag bias"]` |
 | $b_{\mathrm{heading}}$ | `b_heading` | bias of a compass | rad | `x["/heading bias"]` |
+| $\mathbf{b}_{\mathrm{dvl}}$ | `b_dvl` | bias of a DVL | m/s | `x["/dvl bias"]` |
 | $\mathrm{offset}_{\mathrm{fix}}$ | `offset_fix` | offset of a GPS: east, north, up | m | `x["/fix offset"]` |
 | $\mathrm{scale}_{\mathrm{odom}}$ | `scale_odom` | scale error of wheels or a DVL. 0.05 means that it shows 5 percent too much | | `x["/odom scale"]` |
 
@@ -114,7 +115,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **Alike** | Column of `track.diagnosis()`: how much each error of a sensor is like the one before. 0 is pure noise, 1 an error that stays. |
 | **AUV** | Autonomous underwater vehicle. |
 | **base_link** | The zero point of the robot. Mounting positions and results refer to it. |
-| **Bias** | An error that is added to every reading and changes slowly or not at all. The filter learns that of gyro, accelerometer, magnetometer and compass. |
+| **Bias** | An error that is added to every reading and changes slowly or not at all. The filter always estimates that of gyro and accelerometer, and that of a magnetometer, compass or DVL if you switch it on. |
 | **Coasting** | Without an IMU: the robot is assumed to keep its speed and turn rate between messages. `Coasting` says how well that holds. |
 | **Compass** | Here a device that gives a finished heading. See *magnetometer*. |
 | **Consistency** | Squared real error compared with the uncertainty the filter states. 1 is ideal, above 1 means too confident. In the literature NEES, here divided by the number of values. |
@@ -137,7 +138,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **Kalman filter** | Alternates between *prediction* and *correction* and weighs both by their uncertainty. |
 | **Knowledge** | A measurement without a device, applied again and again, for example that the robot does not slip sideways. In the literature a pseudo-measurement. |
 | **Late message** | A message that arrives after others with a later time. Up to `max_delay` seconds late it is inserted where it belongs. |
-| **Learned error** | An error of a sensor that is part of the state, so the filter estimates it along the way. See `learns`. |
+| **Learned error** | An error of a sensor that is part of the state, so the filter estimates it along the way. The sensor brings it as a `Vector`. |
 | **Lever arm** | Distance between a sensor and the point of interest. When the robot turns, a sensor away from the centre moves, and the filter takes that into account. |
 | **Local frame** | East, north and up in metres around a zero point on the earth. `LocalFrame` converts latitude and longitude (WGS84) to it. |
 | **Localization** | Finding out where the robot is and which way it points. |
@@ -166,7 +167,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **Sensor frame** | The axes of the sensor itself. |
 | **Standard deviation** | Usual size of an error, *σ*. About two thirds of the errors of a value are smaller. |
 | **Start** | Where the robot begins and how sure that is. |
-| **State** | All that the filter estimates: orientation, velocity, position, and biases or the turn rate, and learned errors. |
+| **State** | All that the filter estimates: orientation, velocity and position, and what sensors and motion bring along, such as biases or the turn rate. |
 | **Strapdown** | The IMU is fixed to the robot and turns with it, so its readings are turned into the world by computation. |
 | **TF** | The part of ROS that knows how the frames of a robot lie to each other. `at="tf"` takes mounting positions from it. |
 | **Tilt** | Roll and pitch together: how far the robot is from level. |

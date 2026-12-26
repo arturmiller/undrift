@@ -88,17 +88,18 @@ A message may bring its own covariance. It is used unless the sensor was given a
 ## Heading
 
 `Magnetometer` takes the magnetic field, `Compass` a finished heading. Both have errors that stay
-the same for long, such as the field of the robot itself. The filter learns them along the way.
+the same for long, such as the field of the robot itself. Say how large they may be, and the filter
+estimates them along the way. Without `bias` or `bias_deg` it takes the device as calibrated.
 
 ```python
 from undrift import Compass, Magnetometer
 
-vessel.add(Magnetometer("/mag", at=(0, 0, 1), field=(0.2e-6, 18e-6, -46e-6)))  # east, north, up
-vessel.add(Compass("/heading"))
+vessel.add(Magnetometer("/mag", at=(0, 0, 1), field=(0.2e-6, 18e-6, -46e-6), bias=0.05))
+vessel.add(Compass("/heading", bias_deg=3))
 ```
 
-In the simulated AUV a magnetometer brings the error just before surfacing from 2.20 m down to
-0.30 m (24 dives, EKF).
+`field` is the field of the earth at this place: east, north, up. In the simulated AUV a magnetometer
+brings the error just before surfacing from 2.20 m down to 0.30 m (24 dives, EKF).
 
 ## Faulty sensors
 
@@ -117,7 +118,8 @@ ROS node logs it as a warning. `Robot(..., patience=5.0)` sets the time, `None` 
 ## Errors that do not average out
 
 Filters assume noise that is new in every reading. Real sensors also have errors that stay: a cheap
-GPS is off by metres for minutes, and wheels have a wrong radius. The filter can learn such errors:
+GPS is off by metres for minutes, and wheels have a wrong radius. A sensor can bring such an error
+into the state, and then the filter estimates it. Only an IMU does that unasked, for its two biases:
 
 ```python
 from undrift import GPS, IMU, NoSideSlip, Robot, Wheels
@@ -129,6 +131,10 @@ segway = Robot(
     NoSideSlip(at=(0, 0, 0)),
 )
 ```
+
+A DVL has a `scale` and a `bias`. Your own sensor brings whatever you give it, see
+[the tutorial](../tutorials/2-sensor.md#three-things-that-real-sensors-do). An error can only be found
+if another sensor gives it away, for example GPS that of a DVL.
 
 `print(track.diagnosis())` tells whether the assumptions hold, without a true position:
 
@@ -222,8 +228,8 @@ This is where the matrices of a Kalman filter come from:
 
 | Matrix | Comes from |
 |---|---|
-| **x**, **P** at the start | `Start`, and the sizes in `learns` |
-| **F**, **Q** | the IMU, or `Coasting` without one, and the random walks in `learns` |
+| **x**, **P** at the start | `Start`, and `start` of each `Vector` that a sensor brings |
+| **F**, **Q** | the IMU, or `Coasting` without one, and `drift` of each `Vector` |
 | *h*, **H** | the function of each other sensor |
 | **R** | the covariance in the message, or `noise` |
 
@@ -246,8 +252,9 @@ Jacobians are derived block by block with the same plus and minus, not value by 
 cancel are gone before any number is computed, so a zero is exactly zero. The result is Python code
 that takes about 0.03 ms per sensor.
 
-Without an IMU the state has 12 values: the turn rate takes the place of the biases. Errors that
-sensors learn are added to that, for example 3 values for a magnetometer.
+The core of the state is orientation, velocity and position. All else is a `Vector` that somebody
+brings: the IMU its two biases, `Coasting` the turn rate if there is no IMU (so 12 values), and any
+other sensor what it needs, for example 3 values for the bias of a magnetometer.
 
 ## Known limits
 

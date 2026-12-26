@@ -27,7 +27,7 @@ def rexrov(magnetometer=True):
         GPS(f"{NAME}/fix", at=(0, 0, 0.8), frame=LocalFrame(*ZERO)),
     )
     if magnetometer:
-        robot.add(Magnetometer(f"{NAME}/magnetometer", at=(0, 0, 0), field=FIELD))
+        robot.add(Magnetometer(f"{NAME}/magnetometer", at=(0, 0, 0), field=FIELD, bias=0.05))
     return robot
 
 

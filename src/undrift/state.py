@@ -98,15 +98,15 @@ def rotation_from_rpy(roll, pitch, yaw) -> np.ndarray:
 
 
 class State:
-    """Orientation, velocity and position, plus whatever the sensors add.
+    """Orientation, velocity and position, plus whatever sensors and motion bring along.
 
     From the outside, position and velocity are those of ``base_link``. Inside,
     ``vector`` holds them for ``origin``, a point fixed to the body that suits
     the filter better (with IMUs: their weighted centre).
 
     The error vector used by ``plus`` and ``minus`` is ordered: rotation (world
-    frame), velocity, position, then the extra blocks. ``layout`` maps names to
-    slices of that vector.
+    frame), velocity, position, then what else there is, see :mod:`undrift.parts`.
+    ``layout`` maps names to slices of that vector.
 
     Turning the state also turns its velocity. A velocity sensor on the robot
     cannot see that joint turn, so its Jacobian for the rotation is exactly zero
@@ -141,7 +141,14 @@ class State:
         """One of many states, or several of them."""
         return State(self.rotation[i], self.vector[i], self.layout, self.gyro, self.origin)
 
-    def __getitem__(self, name) -> np.ndarray:
+    def __getitem__(self, part) -> np.ndarray:
+        """A part of the state, by its name or as the ``Vector`` that a sensor brings.
+
+        The latter is zero if it is switched off or its sensor is not on this robot.
+        """
+        name = getattr(part, "key", part)
+        if name is not part and name not in self.layout:
+            return np.zeros(part.size)
         s = self.layout[name]
         return self.vector[..., s.start - 3 : s.stop - 3]
 
