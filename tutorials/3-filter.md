@@ -1,16 +1,16 @@
 # 3. Filters
 
 Textbooks need many pages to bring orientations into a Kalman filter. In undrift the filters look like the ones on the
-first page, for plain vectors, because $\boxplus$ and $\boxminus$ do the rest. This tutorial shows the code of all
+first page, for plain vectors, because $`\boxplus`$ and $`\boxminus`$ do the rest. This tutorial shows the code of all
 three filters that undrift has, with the formulas behind it. At the end you [change one](#make-your-own).
 
-The [tutorial about sensors](2-sensor.md#box-plus-and-box-minus) explains $\boxplus$ and $\boxminus$. The code in the
+The [tutorial about sensors](2-sensor.md#box-plus-and-box-minus) explains $`\boxplus`$ and $`\boxminus`$. The code in the
 first part is copied from [src/undrift/filters](../src/undrift/filters), without its docstrings. `...` marks
 what is left out.
 
 ## What a filter does
 
-It keeps two things: the state $\mathbf{x}$, its best guess, and the covariance $\mathbf{P}$, how wrong the guess may
+It keeps two things: the state $`\mathbf{x}`$, its best guess, and the covariance $`\mathbf{P}`$, how wrong the guess may
 be. Then it repeats two steps:
 
 1. **Predict:** the robot has moved. Where is it now? The uncertainty grows.
@@ -21,21 +21,21 @@ the filter from the textbook and replace these signs:
 
 | | Textbook | undrift | Code |
 |---|---|---|---|
-| Change a state | $\mathbf{x} + \boldsymbol{\delta}$ | $\mathbf{x} \boxplus \boldsymbol{\delta}$ | `x.plus(d)` |
-| Compare two states | $\mathbf{x}_2 - \mathbf{x}_1$ | $\mathbf{x}_2 \boxminus \mathbf{x}_1$ | `x2.minus(x1)` |
+| Change a state | $`\mathbf{x} + \boldsymbol{\delta}`$ | $`\mathbf{x} \boxplus \boldsymbol{\delta}`$ | `x.plus(d)` |
+| Compare two states | $`\mathbf{x}_2 - \mathbf{x}_1`$ | $`\mathbf{x}_2 \boxminus \mathbf{x}_1`$ | `x2.minus(x1)` |
 
-That also says what $\mathbf{P}$ is: the covariance of the small vector
-$\mathbf{x}_{\mathrm{true}} \boxminus \mathbf{x}$. It has three rows for the orientation, not nine for a matrix or
+That also says what $`\mathbf{P}`$ is: the covariance of the small vector
+$`\mathbf{x}_{\mathrm{true}} \boxminus \mathbf{x}`$. It has three rows for the orientation, not nine for a matrix or
 four for a quaternion.
 
 A filter gets two functions, and never learns which robot or sensor is behind them:
 
 | In the code | Formula | What it is |
 |---|---|---|
-| `motion(x)` | $f(\mathbf{x})$ | the state after the motion |
-| `sensor(x)` | $h(\mathbf{x})$ | what the sensor should measure |
-| `motion.jacobian(x)`, `sensor.jacobian(x)` | $\mathbf{F}$, $\mathbf{H}$ | their derivatives |
-| `Q`, `R` | $\mathbf{Q}$, $\mathbf{R}$ | the noise of the motion and of the sensor |
+| `motion(x)` | $`f(\mathbf{x})`$ | the state after the motion |
+| `sensor(x)` | $`h(\mathbf{x})`$ | what the sensor should measure |
+| `motion.jacobian(x)`, `sensor.jacobian(x)` | $`\mathbf{F}`$, $`\mathbf{H}`$ | their derivatives |
+| `Q`, `R` | $`\mathbf{Q}`$, $`\mathbf{R}`$ | the noise of the motion and of the sensor |
 
 ## The correction
 
@@ -52,24 +52,24 @@ class Filter:
         return x.plus(rotate(K, z - expected.z)), 0.5 * (P_new + flip(P_new))
 ```
 
-$$
+```math
 \begin{aligned}
 \mathbf{S} &= \mathbf{P}_{zz} + \mathbf{R} \\
 \mathbf{K} &= \mathbf{P}_{xz} \, \mathbf{S}^{-1} \\
 \mathbf{x} &\leftarrow \mathbf{x} \boxplus \mathbf{K} \left(\mathbf{z} - \hat{\mathbf{z}}\right) \\
 \mathbf{P} &\leftarrow \mathbf{P} - \mathbf{K} \, \mathbf{S} \, \mathbf{K}^\top
 \end{aligned}
-$$
+```
 
-It gets an `Expected` with three values: the measurement to expect $\hat{\mathbf{z}}$ (`z`), its covariance
-$\mathbf{P}_{zz}$ (`spread`), and the covariance between state and measurement $\mathbf{P}_{xz}$ (`cross`). Then, line
+It gets an `Expected` with three values: the measurement to expect $`\hat{\mathbf{z}}`$ (`z`), its covariance
+$`\mathbf{P}_{zz}`$ (`spread`), and the covariance between state and measurement $`\mathbf{P}_{xz}`$ (`cross`). Then, line
 by line:
 
-1. $\mathbf{S}$ says how far off the measurement $\mathbf{z}$ may be: because of the state, and because of the noise
+1. $`\mathbf{S}`$ says how far off the measurement $`\mathbf{z}`$ may be: because of the state, and because of the noise
    of the sensor.
-2. $\mathbf{K}$ weighs both. A sure state hardly moves for a noisy reading, and an unsure one follows it. `solve` is
+2. $`\mathbf{K}`$ weighs both. A sure state hardly moves for a noisy reading, and an unsure one follows it. `solve` is
    the inverse, only more exact. `flip` is the transpose.
-3. The error $\mathbf{z} - \hat{\mathbf{z}}$ becomes a small vector for the state, and $\boxplus$ applies it. This is
+3. The error $`\mathbf{z} - \hat{\mathbf{z}}`$ becomes a small vector for the state, and $`\boxplus`$ applies it. This is
    the only line that differs from the textbook. It turns the orientation, moves the position and changes the biases,
    all at once.
 4. The uncertainty shrinks. Half of the matrix and its transpose keeps it symmetric in spite of rounding.
@@ -94,22 +94,22 @@ class EKF(Filter):
         return Expected(sensor(x), H @ cross, cross)
 ```
 
-**Predict.** The state goes through $f$, and its error through the slope of $f$:
+**Predict.** The state goes through $`f`$, and its error through the slope of $`f`$:
 
-$$
+```math
 \mathbf{x} \leftarrow f(\mathbf{x})
 \qquad
 \mathbf{P} \leftarrow \mathbf{F} \, \mathbf{P} \, \mathbf{F}^\top + \mathbf{Q}
 \qquad
 \mathbf{F} = \left. \frac{\partial \, \left(f\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) \boxminus f(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
-$$
+```
 
-Read $\mathbf{F}$ as a question: if the guess is off by a small $\boldsymbol{\delta}$ before the motion, how far off
-is it afterwards? $\boxplus$ makes the error, and $\boxminus$ measures what has become of it.
+Read $`\mathbf{F}`$ as a question: if the guess is off by a small $`\boldsymbol{\delta}`$ before the motion, how far off
+is it afterwards? $`\boxplus`$ makes the error, and $`\boxminus`$ measures what has become of it.
 
-**Expect.** The same with $h$, whose result is a plain vector:
+**Expect.** The same with $`h`$, whose result is a plain vector:
 
-$$
+```math
 \hat{\mathbf{z}} = h(\mathbf{x})
 \qquad
 \mathbf{P}_{xz} = \mathbf{P} \, \mathbf{H}^\top
@@ -117,7 +117,7 @@ $$
 \mathbf{P}_{zz} = \mathbf{H} \, \mathbf{P} \, \mathbf{H}^\top
 \qquad
 \mathbf{H} = \left. \frac{\partial \, h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
-$$
+```
 
 Eight lines, and not one of them knows that there is an orientation in the state. It is the default in undrift, and
 the fastest. Its weak point is the straight line: it only fits close to the guess.
@@ -125,7 +125,7 @@ the fastest. Its weak point is the straight line: it only fits close to the gues
 ## UKF
 
 The **unscented Kalman filter** needs no derivatives. It tries several states around the guess and looks where they
-end up. This is where $\boxplus$ and $\boxminus$ show what they can do, because now states have to be spread out and
+end up. This is where $`\boxplus`$ and $`\boxminus`$ show what they can do, because now states have to be spread out and
 averaged.
 
 ```py
@@ -149,25 +149,25 @@ class UKF(Filter):
         return Expected(z, w * (Z - z).T @ (Z - z), w * D.T @ (Z - z))
 ```
 
-**Spread out.** `_deviations` takes the root $\mathbf{L}$ of the covariance,
-$\mathbf{L} \mathbf{L}^\top = n \mathbf{P}$, where $n$ is the number of values in $\mathbf{P}$. Each column
-$\boldsymbol{\ell}_i$ is a step, there and back:
+**Spread out.** `_deviations` takes the root $`\mathbf{L}`$ of the covariance,
+$`\mathbf{L} \mathbf{L}^\top = n \mathbf{P}`$, where $`n`$ is the number of values in $`\mathbf{P}`$. Each column
+$`\boldsymbol{\ell}_i`$ is a step, there and back:
 
-$$
+```math
 \boldsymbol{\delta}_i = \boldsymbol{\ell}_i, \quad \boldsymbol{\delta}_{n+i} = -\boldsymbol{\ell}_i
 \qquad
 \mathbf{x}_i = \mathbf{x} \boxplus \boldsymbol{\delta}_i
 \qquad
 w = \frac{1}{2n}
-$$
+```
 
-Together these $2n$ steps are just as wide as $\mathbf{P}$. `x.plus(D)` takes all of them at once, one in each row of
-`D`, and gives $2n$ states. Each of them has a valid orientation. With an ordinary plus, the turned ones would not.
+Together these $`2n`$ steps are just as wide as $`\mathbf{P}`$. `x.plus(D)` takes all of them at once, one in each row of
+`D`, and gives $`2n`$ states. Each of them has a valid orientation. With an ordinary plus, the turned ones would not.
 
-**Predict.** All states go through the real function $f$. The new guess is their mean, and the new covariance says how
+**Predict.** All states go through the real function $`f`$. The new guess is their mean, and the new covariance says how
 far they are from it:
 
-$$
+```math
 \mathbf{y}_i = f(\mathbf{x}_i)
 \qquad
 \mathbf{x} \leftarrow \mathrm{mean}\left(\mathbf{y}_i\right)
@@ -175,10 +175,10 @@ $$
 \mathbf{P} \leftarrow \sum_i w \, \mathbf{e}_i \, \mathbf{e}_i^\top + \mathbf{Q}
 \qquad
 \mathbf{e}_i = \mathbf{y}_i \boxminus \mathbf{x}
-$$
+```
 
-But what is the mean of orientations? You cannot add them up and divide. This function finds it with $\boxplus$ and
-$\boxminus$ alone:
+But what is the mean of orientations? You cannot add them up and divide. This function finds it with $`\boxplus`$ and
+$`\boxminus`$ alone:
 
 ```py
 # filters/base.py
@@ -191,31 +191,31 @@ def mean(states, weights, guess):
     return guess, D
 ```
 
-$$
+```math
 \bar{\mathbf{x}} \leftarrow \bar{\mathbf{x}} \boxplus \sum_i w_i \left(\mathbf{y}_i \boxminus \bar{\mathbf{x}}\right)
-$$
+```
 
 Start anywhere near. See how far each state is away, take the mean of these small vectors, which *are* vectors, and go
 there. For plain vectors one step would be exact. Here three are enough.
 
-**Expect.** All states go through $h$. Measurements are vectors, so an ordinary mean will do:
+**Expect.** All states go through $`h`$. Measurements are vectors, so an ordinary mean will do:
 
-$$
+```math
 \hat{\mathbf{z}} = \sum_i w \, h(\mathbf{x}_i)
 \qquad
 \mathbf{P}_{zz} = \sum_i w \left(h(\mathbf{x}_i) - \hat{\mathbf{z}}\right) \left(h(\mathbf{x}_i) - \hat{\mathbf{z}}\right)^\top
 \qquad
 \mathbf{P}_{xz} = \sum_i w \, \boldsymbol{\delta}_i \left(h(\mathbf{x}_i) - \hat{\mathbf{z}}\right)^\top
-$$
+```
 
-Compare $\mathbf{P}_{xz}$ with the code: `D.T` holds the steps $\boldsymbol{\delta}_i$, `Z - z` what they have changed
+Compare $`\mathbf{P}_{xz}`$ with the code: `D.T` holds the steps $`\boldsymbol{\delta}_i`$, `Z - z` what they have changed
 in the measurement. The UKF takes about three to four times as long as the EKF.
 
 ## Particles
 
 Both filters so far have one guess. The **particle filter** has up to 1000, for a robot that does not know which way
-it looks. In undrift each particle is an EKF itself, with a state $\mathbf{x}_i$, a covariance $\mathbf{P}_i$ and a
-weight $w_i$. So the class builds on the other one, and predicting and correcting are done by `super()`:
+it looks. In undrift each particle is an EKF itself, with a state $`\mathbf{x}_i`$, a covariance $`\mathbf{P}_i`$ and a
+weight $`w_i`$. So the class builds on the other one, and predicting and correcting are done by `super()`:
 
 ```py
 # filters/particles.py
@@ -237,12 +237,12 @@ class Particles(EKF):
         return self._together(weights, states.pick(alive), covariances[alive], x)
 ```
 
-**Weigh.** Every particle has expected a measurement $\hat{\mathbf{z}}_i$. The further off it was, compared with its
-uncertainty $\mathbf{S}_i$, the less it counts from now on:
+**Weigh.** Every particle has expected a measurement $`\hat{\mathbf{z}}_i`$. The further off it was, compared with its
+uncertainty $`\mathbf{S}_i`$, the less it counts from now on:
 
-$$
+```math
 w_i \leftarrow w_i \, \frac{1}{\sqrt{\det \mathbf{S}_i}} \, \exp\left(-\tfrac{1}{2} \left(\mathbf{z} - \hat{\mathbf{z}}_i\right)^\top \mathbf{S}_i^{-1} \left(\mathbf{z} - \hat{\mathbf{z}}_i\right)\right)
-$$
+```
 
 The code computes the logarithm, because the numbers become very small. `d` is the product in the exponent. Particles
 a million times less likely than the best one are dropped, and the rest is scaled so that the weights add up to 1.
@@ -265,16 +265,16 @@ class Particles(EKF):
         return cloud.weights[i] / copies, x, (cloud.P - moves @ flip(moves))[i]
 ```
 
-$$
+```math
 \mathbf{x}_i = \mathbf{x} \boxplus \mathbf{M} \, \mathbf{u}_i
 \qquad
 \mathbf{u}_i \sim \mathcal{N}\left(\mathbf{0}, \mathbf{I}\right)
 \qquad
 \mathbf{P}_i = \mathbf{P} - \mathbf{M} \, \mathbf{M}^\top
-$$
+```
 
-$\mathbf{M}$ (`moves`) is the part of the uncertainty that is too much for one EKF. It is taken out of the covariance,
-and comes back as the distance between the particles. $\mathbf{u}_i$ is rolled with dice. Again $\boxplus$ makes a
+$`\mathbf{M}`$ (`moves`) is the part of the uncertainty that is too much for one EKF. It is taken out of the covariance,
+and comes back as the distance between the particles. $`\mathbf{u}_i`$ is rolled with dice. Again $`\boxplus`$ makes a
 valid state out of each random vector, even if it turns the robot by 180 degrees.
 
 **Bring together.** The rest of undrift wants one estimate, not a thousand:
@@ -293,13 +293,13 @@ class Particles(EKF):
         return x, P
 ```
 
-$$
+```math
 \mathbf{x} = \mathrm{mean}\left(\mathbf{x}_i\right)
 \qquad
 \mathbf{P} = \sum_i w_i \, \mathbf{P}_i + \sum_i w_i \, \mathbf{d}_i \, \mathbf{d}_i^\top
 \qquad
 \mathbf{d}_i = \mathbf{x}_i \boxminus \mathbf{x}
-$$
+```
 
 It is the same `mean` as in the UKF, now with weights. The uncertainty is that of the particles themselves, plus how
 far they are apart (`apart`). If they are no longer far apart, the cloud is dropped, and what is left is an ordinary
