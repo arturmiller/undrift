@@ -67,8 +67,11 @@ class Particles(EKF):
 
     def expect(self, x, P, sensor):
         cloud = self._cloud(x, P)
-        if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "position"):
+        if len(cloud.weights) == 1 and not any(self._too_uncertain(cloud, p) for p in self.limits):
             return super().expect(x, P, sensor)
+        # Before the first motion there is only one guess. A GPS beside the centre would turn it
+        # by any angle, and its covariance would not turn along.
+        cloud = Cloud(*self._split(cloud, "rotation"), P)
         if self._too_uncertain(cloud, "position"):
             bends = self._bends(cloud, sensor, "position")
             if np.any(bends**2 > np.diag(sensor.R)):  # not straight, so one EKF would go wrong

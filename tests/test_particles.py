@@ -101,3 +101,18 @@ def test_smoothing_needs_a_kalman_filter():
     truth, messages = drive(with_gps, duration=1.0)
     with pytest.raises(ValueError, match="cannot smooth"):
         with_gps.smooth(messages, sim.uncertain_start(truth), "particles")
+
+
+@pytest.mark.parametrize("heading", [0, 180])
+def test_gps_as_the_very_first_message(heading):
+    # The antenna is beside the centre, so a fix to the side would turn a single guess.
+    robot = Robot(
+        IMU("/imu", at=(0.4, 0.0, 0.3)),
+        GPS("/fix", at=(0.6, 0.0, 0.8)),
+        Wheels("/odom", at=(0, 0, 0)),
+        NoSideSlip(at=(0, 0, 0)),
+    )
+    truth = sim.rover_drive(30)
+    messages = sim.record(robot, truth, {"/imu": 100, "/fix": 1, "/odom": 20})
+    start = Start((0, -1.5, 0), heading, yaw_std_deg=100, velocity_std=2)
+    assert sim.rms(robot.run(messages, start, "particles"), truth) < 1

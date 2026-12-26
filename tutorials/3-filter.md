@@ -90,7 +90,7 @@ for filter in ("ekf", "particles"):
 
 ```
 ekf: 72.19 m
-particles: 0.18 m
+particles: 0.20 m
 ```
 
 The EKF has one guess, and it was the wrong one. Among the particles there were some that looked east.

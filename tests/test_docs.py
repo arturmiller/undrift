@@ -45,7 +45,7 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
         errors = [float(e) for e in re.findall(r"([\d.]+) m\n", printed)]
         assert errors[3] > 10  # the EKF starts in the wrong direction and stays lost
         del errors[3]
-        expected = [0.20, 0.20, 0.20, 0.18, 0.20, 0.20, 1.47, 0.29, 0.20]
+        expected = [0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 1.47, 0.29, 0.20]
         np.testing.assert_allclose(errors, expected, atol=0.011)
         normal = names["rover"]().run(names["messages"], names["start"], names["Careful"]())
         assert sim.rms(normal, names["truth"]) == pytest.approx(0.28, abs=0.011)
