@@ -15,12 +15,13 @@
   #far { font-size: 64px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
   dl { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; margin: 0; }
   dt { color: #a9bfc6; } dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  video { width: 100%; max-height: 38svh; object-fit: cover; border-radius: 14px; }
   #trouble { color: #ffc23d; } #trouble:empty { display: none; } [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <h1>undrift</h1>
-<p id="about">Sends the motion, compass and GPS of this phone to the computer you scanned the code from, as long as this page is open.</p>
+<p id="about">Sends the motion, compass and GPS of this phone, and what its camera sees if a marker is shown, to the computer you scanned the code from, as long as this page is open.</p>
 <button id="start">Start</button>
 <p id="trouble" role="alert"></p>
 <div id="live" hidden>
@@ -28,10 +29,12 @@
   <div id="far">–</div>
   <p id="hint">Put the phone down or hold it still for a moment.</p>
 </div>
+<video id="camera" playsinline muted hidden aria-label="What the camera sees"></video>
 <dl id="sensors" hidden>
   <dt>Motion</dt><dd id="motion">waiting</dd>
   <dt>Orientation</dt><dd id="angles">waiting</dd>
   <dt>GPS</dt><dd id="gps">waiting</dd>
+  <dt>Marker</dt><dd id="marker">none shown</dd>
   <dt>Computer</dt><dd id="computer">waiting</dd>
 </dl>
 <script>
@@ -96,6 +99,43 @@ $("start").onclick = async () => {
   send();
 };
 
+// The camera runs only while the computer shows a marker
+let camera = null, shown = false;
+const paper = document.createElement("canvas");
+async function watch(on) {
+  shown = on;
+  if (on && !camera) {
+    camera = "asked";
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: false, video:
+        {facingMode: {ideal: "environment"}, width: {ideal: 1280}, height: {ideal: 960}, frameRate: {ideal: 30}}});
+      $("camera").srcObject = stream; $("camera").hidden = false; await $("camera").play();
+      camera = stream; nextPicture();
+    } catch { $("marker").textContent = "camera not allowed"; camera = "refused"; }
+  }
+  if (!on && camera?.getTracks) {
+    camera.getTracks().forEach(track => track.stop());
+    camera = null; $("camera").hidden = true;
+  }
+}
+function nextPicture() {
+  if (!camera?.getTracks) return;
+  const video = $("camera");
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(t => sendPicture(t / 1000));
+  else setTimeout(() => sendPicture(now()), 30);
+}
+async function sendPicture(t) {
+  const video = $("camera"), scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+  try {
+    paper.width = Math.round(video.videoWidth * scale); paper.height = Math.round(video.videoHeight * scale);
+    paper.getContext("2d").drawImage(video, 0, 0, paper.width, paper.height);
+    const body = await new Promise(done => paper.toBlob(done, "image/jpeg", 0.6));
+    if (body && !document.hidden) await fetch(`${location.pathname}/camera`, {method: "POST", body,
+      headers: {"X-Time": t, "X-Session": session}});
+  } catch { await new Promise(done => setTimeout(done, 300)); }
+  setTimeout(nextPicture, Math.max(0, (t + 0.07 - now()) * 1000));  // up to about 14 per second
+}
+
 async function send() {
   const news = {session};
   for (const kind of KINDS) news[kind] = waiting[kind].splice(0);
@@ -115,6 +155,9 @@ async function send() {
   setTimeout(send, pause);
 }
 function show(state) {
+  if (!!state.shown != shown) watch(!!state.shown);
+  if (camera?.getTracks) $("marker").textContent = state.marker?.seen ? "in view" : state.marker ? "not in view" : "point the camera at it";
+  else if (!state.shown) $("marker").textContent = "none shown";
   if (!state.estimate) { $("far").textContent = "–"; $("hint").textContent = "Put the phone down or hold it still for a moment."; return; }
   const far = Math.hypot(...state.estimate.position);
   $("far").textContent = `${far.toFixed(far < 10 ? 2 : 0)} m`;

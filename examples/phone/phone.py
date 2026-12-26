@@ -4,6 +4,7 @@ The robot looks along the phone: forward is the top edge, up comes out of the sc
 """
 
 import numpy as np
+from marker import BACK, DELAY, FOCAL, LENS, TURNS, Eye, Marker
 
 from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Start, fading, sensor
 from undrift.state import rotation_from_rpy
@@ -11,12 +12,19 @@ from undrift.state import rotation_from_rpy
 # ---------------------------------------------------------------- what undrift is told
 
 MIDDLE = (0.0, 0.0, 0.0)
+SLOW = 0.4  # m/s
 
 
 @sensor(dim=6, noise=0.01)
 def standing_still(x):
     """Not a device but knowledge: a phone on a table neither moves nor turns."""
     return np.concatenate([x.velocity, x.angular_velocity])
+
+
+@sensor(dim=3, noise=SLOW)
+def in_a_hand(x):
+    """Without GPS the phone is probably in a room. Then it moves, but not fast and not for long."""
+    return x.velocity
 
 
 @sensor(dim=2, noise=0.3, learns={"error": fading(0.2, 20)})
@@ -28,7 +36,8 @@ def walking_speed(x, error):
 SENSORS = {  # name in the page: topics
     "GPS": ("/fix", "/speed"),
     "Compass": ("/compass",),
-    "Standing still": ("/still",),
+    "Standing still": ("/still", "/hand"),
+    "Marker": ("/marker",),
 }
 
 
@@ -41,7 +50,9 @@ def robot():
         GPS("/fix", at=MIDDLE, offset=1.5),
         Compass("/compass", bias_deg=10.0, bias_walk=0.01),
         standing_still("/still"),
+        in_a_hand("/hand"),
         walking_speed("/speed"),
+        Marker("/marker"),
         max_delay=3.0,  # GPS takes a while
     )  # fmt: skip
 
@@ -54,7 +65,7 @@ AXES = {"standard": [0, 1, 2], "alpha is z": [1, 2, 0]}
 WINDOW = 0.4  # seconds without motion that count as standing still
 STILL = {  # how much to trust "standing still": 3 times m/s, 3 times radians/s
     "table": np.diag([0.01] * 3 + [0.003] * 3) ** 2,
-    "hand": np.diag([0.05] * 3 + [0.1] * 3) ** 2,
+    "hand": np.diag([0.3] * 3 + [10.0] * 3) ** 2,  # slow movements look the same
 }
 COARSE = 20.0  # metres. Fixes that are less accurate are not used, like most of them indoors
 ASLEEP = 1.0  # seconds without the motion sensors after which everything starts again
@@ -72,6 +83,7 @@ class Phone:
 
     def __init__(self, filter="ekf"):
         self.filter, self.session = filter, None
+        self.eye, self.size = Eye(), None
         self.restart()
 
     def restart(self, axes="standard"):
@@ -79,10 +91,12 @@ class Phone:
         self.sign, self.up, self.axes = None, None, axes
         self.misfit, self.turned, self.before = dict.fromkeys(AXES, 0.0), np.zeros((0, 4)), None
         self.recent, self.still_since = [], None
-        self.heading = None
+        self.heading, self.north = None, 0.0
+        self.seen, self.first_looks = -np.inf, []
         self.frame, self.origin = LocalFrame(), None
         self.fix, self.accuracy, self.gps_speed = None, None, 0.0
         self.first, self.t, self.rate = None, None, 0.0
+        self.reminded = -np.inf
 
     def take(self, news, off=()):
         """``news`` holds lists of readings, ``off`` names of sensors that are switched off."""
@@ -112,7 +126,11 @@ class Phone:
             self.heading = np.arctan2(R[1, 1], R[0, 1])
         else:
             return []
-        return [Message(t, "/compass", [self.heading], np.array([[0.2**2]]))]
+        if self.estimator is None or self.estimator.t is None:
+            return []
+        if self.north is None:  # it was not known at the start
+            self.north = self.estimator.x.yaw - self.heading
+        return [Message(t, "/compass", [self.heading + self.north], np.array([[0.2**2]]))]
 
     def _motion(self, t, ax, ay, az, *rates):
         if None in (ax, ay, az, *rates) or (self.t is not None and t <= self.t):
@@ -138,18 +156,25 @@ class Phone:
             self._begin(np.mean([v for _, v in self.recent], axis=0))
         messages = [Message(t, "/imu", value)]
         calm = self.calm(t)
+        if calm == "hand" and t - self.seen < 0.5:
+            calm = None  # the marker knows better how much a hand moves
         if calm:
             if self.still_since is None or t - self.still_since > 0.1:
                 self.still_since = t
                 messages.append(Message(t, "/still", np.zeros(6), STILL[calm]))
         else:
             self.still_since = None
+        if self.fix is None and t - self.reminded > 1.0:
+            self.reminded = t
+            messages.append(Message(t, "/hand", np.zeros(3)))
         return messages
 
     def _gps(self, t, lat, lon, height, accuracy, height_accuracy, speed, course):
         self.accuracy, self.gps_speed = accuracy, speed or 0.0
         if accuracy > COARSE or self.estimator is None or self.estimator.t is None:
             return []
+        if self.north != 0:
+            return []  # east is not known, so GPS does not help
         z = self.frame.from_latlon(lat, lon, height or 0.0)
         if self.origin is None:  # the first fix is where undrift thinks the phone is now
             self.origin = self.estimator.x.position - z
@@ -176,6 +201,57 @@ class Phone:
         steady = np.abs(values[:, :3]).max() < 0.15 and shaking < 0.15
         return "hand" if steady else None
 
+    def look(self, t, picture, off=()):
+        """Search the marker in a picture of the camera, taken at ``t``."""
+        self.use(t, self.eye.find(picture, self.size), off)
+
+    def use(self, t, found, off=()):
+        """Tell undrift where the marker is. ``found`` is what :meth:`Eye.find` returns."""
+        e, t = self.estimator, t - DELAY
+        if not found or e is None or e.t is None:
+            return
+        marker = self.robot.sensors["/marker"]
+        # The browser turns pictures, and one square can be seen in two ways. All possible
+        # directions of the marker, as columns: right, up and out of the screen
+        choices = [
+            (place, turn, pixels, k, e.x.rotation @ BACK @ TURNS[k] @ turn)
+            for place, turn, pixels in found
+            for k in range(4)
+        ]
+        if marker.rotation is None:  # a screen stands upright
+            best = max(choices[:4], key=lambda c: c[4][2, 1])
+        else:
+            best = max(choices, key=lambda c: np.sum(c[4] * marker.pose(e.x)[1]))
+        place, turn, pixels, k, world = best
+        middle, right, up = TURNS[k] @ place, *(TURNS[k] @ turn).T[:2]
+        if marker.rotation is None:
+            here = e.x.position_at(LENS) + e.x.rotation @ BACK @ middle
+            looks = [look for look in self.first_looks if t - look[0] < 1.0] + [(t, here, world)]
+            self.first_looks = looks
+            places = np.array([look[1] for look in looks])
+            if len(looks) < 5 or np.ptp(places, axis=0).max() > 0.1:
+                return
+            # Of several looks at a flat square the average is much better than one
+            U, _, V = np.linalg.svd(np.mean([look[2] for look in looks], axis=0))
+            marker.put(places.mean(axis=0), U @ np.diag([1, 1, np.linalg.det(U @ V)]) @ V)
+        self.seen = t
+        # How wrong a picture is: by a pixel, and because the phone moves meanwhile
+        away = np.linalg.norm(middle)
+        moves = away * np.linalg.norm(e.x.angular_velocity) + np.linalg.norm(e.x.velocity)
+        across = 0.003 + 0.002 * away + 0.015 * moves
+        ahead = across + 1.5 * away / pixels
+        slant = 0.05 + 4 / pixels
+        noise = np.diag([across, across, ahead] + [slant] * 6) ** 2
+        if "Marker" not in off:
+            e.process(Message(t, "/marker", np.concatenate([middle, right, up]), noise))
+
+    def resize(self, size):
+        """The marker is ``size`` metres wide, or None if none is shown."""
+        if size and (self.size is None or abs(size / self.size - 1) > 0.01):
+            self.size = size
+            if self.estimator is not None and self.robot.sensors["/marker"].rotation is not None:
+                self.restart(self.axes)
+
     def _begin(self, mean):
         """The phone lies or is held still. Gravity tells how it is tilted."""
         right, top, out = mean[3:]
@@ -189,7 +265,9 @@ class Phone:
             roll_deg=np.degrees(np.arctan2(left, out)),
             pitch_deg=np.degrees(np.arctan2(-forward, np.hypot(left, out))),
         )
-        self.estimator = robot().estimator(start, self.filter)
+        self.north = None if self.heading is None else 0.0
+        self.robot = robot()
+        self.estimator = self.robot.estimator(start, self.filter)
 
     def _check_axes(self, t, up):
         """Find out which way the browser counts. ``up`` is the vertical, seen from the phone.
@@ -211,11 +289,26 @@ class Phone:
         if best != self.axes and self.misfit[self.axes] > 0.05 > 5 * self.misfit[best]:
             self.restart(best)
 
+    def _marker(self):
+        """Where the marker is, and what was learned about the camera."""
+        marker, x = self.robot.sensors["/marker"], self.estimator.x
+        if marker.rotation is None:
+            return None
+        position, rotation = marker.pose(x)
+        return {
+            "position": position,
+            "rotation": rotation,
+            "size": self.size,
+            "seen": self.t - self.seen < 0.5,
+            "lens": FOCAL / (1 - marker.own(x, "lens")[0]),
+            "delay": DELAY + marker.own(x, "delay")[0],
+        }
+
     def state(self):
         """For the page on the computer."""
         e = self.estimator
         if e is None or e.t is None:
-            return {"waiting": self.first is not None, "session": self.session}
+            return {"session": self.session, "shown": self.size is not None}
         return {
             "t": e.t,
             "session": self.session,
@@ -228,5 +321,7 @@ class Phone:
             "still": self.still_since is not None,
             "rate": self.rate,
             "sensors": list(SENSORS),
+            "shown": self.size is not None,
+            "marker": self._marker(),
             "events": [f"{t:.0f} s: {text}" for t, text in e.events[-2:]],
         }

@@ -1,6 +1,6 @@
 # 5. Your phone as a robot
 
-Your phone has an IMU, a compass and GPS. Send them to your computer, and watch undrift find out where the phone is.
+Your phone has an IMU, a compass, GPS and a camera. Send them to your computer, and watch undrift find out where the phone is.
 There is no app to install, the browser of the phone is enough.
 
 ![The phone in space, with the way it was moved](../docs/phone.webp)
@@ -27,12 +27,37 @@ The phone appears on your computer as soon as it lies still.
 1. **Turn the phone in your hand.** The one on the screen follows. This works best, because gravity and the
    compass correct the gyroscope all the time.
 2. **Move it 30 cm across the table and let it rest.** Compare with a ruler.
-3. **Wave it around for ten seconds.** The position runs away, by metres. The IMU measures acceleration, and undrift has to add that up
+3. **Wave it around for ten seconds.** The position runs away. The IMU measures acceleration, and undrift has to add that up
    twice, together with every small error. *Expected error* tells you so.
 4. **Press 3 to switch "Standing still" off** and do the second experiment again. It is not a device but something undrift
-   *knows*: a phone at rest has no speed. See how much that is worth.
+   *knows*: a phone at rest has no speed, and one in a hand is slow. See how much that is worth.
 5. **Go for a walk.** Outdoors GPS holds the position in place. The yellow dots are what GPS says. The phone needs a connection, see
    [below](#without-the-warning-and-outdoors), and its page has to stay open.
+
+## Look at the marker
+
+![The phone looks at the marker on the screen of the computer](../docs/marker.webp)
+
+*Pretended as well.*
+
+Indoors nothing tells the phone where it is, so the position drifts. That is why the page shows a large
+black and white square, the marker. As long as the camera sees it, the position should be good to a few centimetres.
+
+1. **Measure the black square** with a ruler, and type the width in centimetres below it. Your browser remembers it.
+2. **Hold the phone upright about 1 m in front of the computer**, so that its camera sees the marker, and still for a
+   second. Allow the camera. The computer appears in the picture as well.
+3. **Move the phone around.** The yellow line means that the marker is in view.
+4. **Turn away for five seconds.** The position drifts, and *Expected error* grows. **Turn back:** it jumps to where it belongs.
+5. **Press 4** to do the same without turning away.
+
+The pictures go to your computer, are searched for the marker there, and are not stored. The camera is off while no
+marker is shown (*Hide marker*).
+
+**On a stage:** choose *Marker in its own window* and leave that window on the laptop. The other one goes to the projector. The camera
+must not see two markers, so extend the screen instead of mirroring it. Measure the square again in its new window.
+
+undrift is told the size of the marker and the angle of a usual lens. Neither is exact, and pictures arrive late by an unknown time.
+So the [marker sensor](../examples/phone/marker.py) lets undrift learn all three along the way.
 
 ## How it is described
 
@@ -58,7 +83,9 @@ Robot(
     GPS("/fix", at=MIDDLE, offset=1.5),
     Compass("/compass", bias_deg=10.0, bias_walk=0.01),
     standing_still("/still"),
+    in_a_hand("/hand"),
     walking_speed("/speed"),
+    Marker("/marker"),
     max_delay=3.0,
 )
 ```
@@ -86,5 +113,10 @@ Browsers give sensor data only to pages with https. If the phone does not let yo
   Windows instead.
 - **"No motion data":** some browsers hide the sensors. Try Chrome or Safari.
 - **The heading is wrong:** metal and magnets, also those in a case, mislead the compass. Press 2 to switch it off.
+- **The marker is not found:** go closer, avoid reflections on the screen, and make it brighter. The white border has to be visible.
+- **The position jumps while the marker is in view:** measure the square again. If the camera sees a second marker, for example on
+  the projector, hide that one.
 - **GPS says "unused":** indoors it is often 20 m off or more. undrift is better without it then.
-- **No phone at hand:** `uv run examples/phone/serve.py --pretend table`, or `walk`.
+- **No phone at hand:** `uv run examples/phone/serve.py --pretend table`, `walk` or `stage`.
+- **You want to look into it:** `--record my.jsonl` writes everything undrift gets to a file, and `--replay my.jsonl` plays it again. Pictures
+  are not in it, but your position is, if GPS was allowed.
