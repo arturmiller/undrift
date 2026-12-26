@@ -374,7 +374,7 @@ some that looked east. The picture shows the same with distances to beacons inst
 ## Make your own
 
 You have seen all there is to it: a class with `predict` and `expect`. Copy the EKF, change what you like, and pass it
-to `run`. All sensors work with it, also [your own](2-sensor.md), and so do late messages, faulty sensors, `tune` and
+to `run`. All sensors work with it, also [your own](2-sensor.md), and so do late messages, faulty sensors and
 `smooth`. If you only want to change one method, inherit the others.
 
 A Kalman filter believes every reading. Let one GPS reading in ten be wrong by 20 m, and see what happens. (undrift

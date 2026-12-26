@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import NamedTuple
-
 import numpy as np
 
 from .. import symbolic
@@ -12,23 +10,6 @@ from ..state import rotation_from_rpy
 
 class MissingMountError(ValueError):
     """A sensor was used without saying where it is mounted."""
-
-
-class Learned(NamedTuple):
-    """An error of a sensor that the filter estimates along the way.
-
-    ``std`` is its size at the start, ``walk`` its random walk per square root of
-    second. ``lasts`` is for errors that come and go, in seconds.
-    """
-
-    std: float | tuple
-    walk: float | tuple = 0.0
-    lasts: float = np.inf
-
-
-def fading(std, lasts) -> Learned:
-    """An error that always is about as large as ``std`` but changes within ``lasts`` seconds."""
-    return Learned(std, tuple(np.atleast_1d(std) * np.sqrt(2 / lasts)), lasts)
 
 
 class Mounted:
@@ -63,17 +44,11 @@ class Mounted:
 
 
 class Sensor(Mounted):
-    """Base class for corrections. Subclasses set ``dim`` and implement :meth:`expected`.
-
-    ``learns`` names errors of the sensor that the filter estimates along the
-    way, such as a bias. Each has a standard deviation at the start and a random
-    walk per square root of second. A sequence of deviations makes it a vector.
-    """
+    """Base class for corrections. Subclasses set ``dim`` and implement :meth:`expected`."""
 
     dim = 0
     noise = 1.0
     gives_level = False  # does it tell roll and pitch? Needed if there is no IMU
-    learns: dict = {}  # name: Learned, or a tuple of the same values
 
     def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
         super().__init__(topic, at, rpy_deg)
@@ -98,13 +73,6 @@ class Sensor(Mounted):
     def message_value(self, z) -> np.ndarray:
         """What a message would hold for measurement ``z``. The simulator needs it."""
         return z
-
-    def own(self, x, name) -> np.ndarray:
-        """The current value of one of the errors in ``learns``."""
-        key = f"{self.topic} {name}"
-        if key in x.layout:
-            return x[key]
-        return np.zeros(np.size(self.learns[name][0]))
 
     def expected(self, x) -> np.ndarray:
         """The noise-free measurement in state ``x``."""
@@ -136,7 +104,7 @@ class Sensor(Mounted):
         return J
 
 
-def sensor(dim, noise, gives_level=False, learns=None):
+def sensor(dim, noise, gives_level=False):
     """Turn a function into a sensor type.
 
     The function gets the state and returns what the sensor should measure::
@@ -148,19 +116,11 @@ def sensor(dim, noise, gives_level=False, learns=None):
         robot.add(depth("/my_depth"))
 
     ``gives_level`` says that it tells roll and pitch, which a robot without an IMU needs.
-
-    ``learns`` names errors of the sensor to estimate along the way, with their
-    standard deviation and random walk. The function gets them as arguments::
-
-        @sensor(dim=1, noise=0.05, learns={"offset": (0.5, 0.0)})
-        def depth(x, offset):
-            return -x.position[2] + offset[0]
     """
-    learns = learns or {}
 
     def wrap(function):
         def expected(self, x):
-            return np.atleast_1d(function(x, **{k: self.own(x, k) for k in learns}))
+            return np.atleast_1d(function(x))
 
         return type(
             function.__name__,
@@ -170,7 +130,6 @@ def sensor(dim, noise, gives_level=False, learns=None):
                 "noise": noise,
                 "needs_mount": False,
                 "gives_level": gives_level,
-                "learns": learns,
                 "expected": expected,
                 "function": staticmethod(function),
                 "__doc__": function.__doc__,

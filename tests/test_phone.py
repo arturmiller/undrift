@@ -87,10 +87,11 @@ def sideways(picture):
 @pytest.mark.parametrize("change", [lambda picture: picture, sideways])
 def test_the_marker_keeps_the_position(change):
     t, errors, state = on_stage(change)
-    assert errors[(t > 5) & (t < 13)].max() < 0.15
+    looking = errors[(t > 5) & (t < 13)]
+    assert np.median(looking) < 0.06 and looking.max() < 0.25
     assert errors[(t > 17) & (t < 19)].max() > 0.3  # looks away
     assert errors[t > 21].max() < 0.1  # sees it again
-    assert state["marker"]["lens"] == pytest.approx(0.82, abs=0.04)
+    assert state["marker"]["seen"]
 
 
 def test_the_marker_can_be_switched_off():

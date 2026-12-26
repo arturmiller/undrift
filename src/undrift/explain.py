@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from . import symbolic
-from .estimator import CoastingEstimator, Estimator, add_learned
+from .estimator import CoastingEstimator, Estimator
 from .motion import GRAVITY
 from .sensors.virtual_imu import VirtualIMU
 from .symbolic import Expr, constant, expand, is_identity, is_zero, mat, neg, value_of
@@ -55,30 +55,11 @@ def _word(name, plain=False) -> str:
     return name if plain else r"\mathrm{" + name.replace("_", r"\_") + "}"
 
 
-def _short_topics(topics) -> dict:
-    """The end of each topic, as long as needed to tell them apart."""
-    parts = {t: t.strip("/").split("/") for t in topics}
-    short = {}
-    for topic, own in parts.items():
-        ends = [n for n in range(1, len(own) + 1)
-                if sum(p[-n:] == own[-n:] for p in parts.values()) == 1]  # fmt: skip
-        short[topic] = "_".join(own[-(ends[0] if ends else len(own)) :])
-    return short
-
-
-def symbol(name, plain=False, size=3) -> str:
+def symbol(name, plain=False) -> str:
     """The symbol of a part of the state, or of a parameter."""
     if name in NAMES:
         return NAMES[name][plain]
-    topic, _, what = name.rpartition(" ")
-    if not topic:
-        return _word(name, plain)
-    where = _word(topic, plain)
-    if what != "bias":
-        return f"{_word(what, plain)}_{where}" if plain else f"{_word(what)}_{{{where}}}"
-    if plain:
-        return f"b_{where}"
-    return (r"\mathbf{b}" if size > 1 else "b") + f"_{{{where}}}"
+    return _word(name, plain)
 
 
 def number(value, plain=False) -> str:
@@ -140,7 +121,7 @@ class _Writer:
         return symbol(e.data[0], self.plain)
 
     def _sym(self, e, wanted):
-        return symbol(e.data[0], self.plain, e.size)
+        return symbol(e.data[0], self.plain)
 
     def _add(self, e, wanted):
         text = ""
@@ -535,24 +516,13 @@ def error_dynamics(with_imu) -> dict:
 
 def explain(robot, start=None) -> Explanation:
     out = Explanation("Equations of the robot")
-    # Work on a copy whose sensors go by the short name of their topic.
-    robot = copy.copy(robot)
-    robot.topics = {short: topic for topic, short in _short_topics(robot.sensors).items()}
-    sensors = {}
-    for short, topic in robot.topics.items():
-        sensors[short] = copy.copy(robot.sensors[topic])
-        sensors[short].topic = short
-    robot.sensors = sensors
     with_imu = bool(robot.imus)
-    base = Estimator.LAYOUT if with_imu else CoastingEstimator.LAYOUT
+    layout = Estimator.LAYOUT if with_imu else CoastingEstimator.LAYOUT
     imu = VirtualIMU([_placed(i)[0] for i in robot.imus.values()]).setup if with_imu else None
-    layout, learned, walks, robot.fades = add_learned(
-        base, max(s.stop for s in base.values()), robot
-    )
-    _state(out, robot, layout, start, imu, learned)
-    (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu, walks)
+    _state(out, robot, layout, start, imu)
+    (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu)
     for s in robot.sensors.values():
-        _correction(out, s, layout, robot.topics[s.topic])
+        _correction(out, s, layout)
     _update(out, robot)
     return out
 
@@ -569,10 +539,10 @@ def _placed(sensor):
 _MATH_NUMBER = re.compile(r"\d[\d.]*( \\cdot 10\^\{-?\d+\}|\^\{-?\d+\})?")
 
 
-def _state(out, robot, layout, start, imu, learned):
+def _state(out, robot, layout, start, imu):
     size = max(s.stop for s in layout.values())
     out.heading(f"State: {size} values")
-    names = [symbol(n, size=s.stop - s.start) for n, s in layout.items()]
+    names = [symbol(n) for n in layout]
     plain = [symbol(n, True) for n in layout]
     out.math([(rf"\mathbf{{x}} = \left({', '.join(names)}\right)", f"x = ({', '.join(plain)})")])
 
@@ -585,18 +555,14 @@ def _state(out, robot, layout, start, imu, learned):
         std["gyro_bias"], std["accel_bias"] = map(number, imu.bias)
     else:
         std["angular_velocity"] = number(robot.coasting.turn_std)
-    for name, sigma in zip([n for n in layout if " " in n], learned[1:], strict=True):
-        std[name] = ", ".join(dict.fromkeys(map(number, sigma)))
     rows = []
     for name, part in layout.items():
-        topic, _, what = name.rpartition(" ")
-        n = part.stop - part.start
-        meaning = MEANING.get(name, f"{what} of `{robot.topics.get(topic)}`, learned")
         value = std.get(name, "from `Start`")
         if name in std:
             value = _MATH_NUMBER.sub(r"$\g<0>$", value)
             value += f" {UNITS[name]}" if name in UNITS else ""
-        rows.append([f"${symbol(name, size=n)}$", meaning, str(n), value])
+        size = str(part.stop - part.start)
+        rows.append([f"${symbol(name)}$", MEANING[name], size, value])
     out.table(["Symbol", "Meaning", "Size", r"Uncertainty at the start ($\sigma$)"], rows)
     if imu is not None:
         out.text(
@@ -640,21 +606,13 @@ def _matrix(out, layout, A):
     )  # fmt: skip
 
 
-def _noise(out, rows, walks, layout, fades):
-    for name, part in layout.items():
-        walk = walks[part.start] if part.start < len(walks) else 0.0
-        if " " in name:
-            rows.append([f"${symbol(name, size=part.stop - part.start)}$", f"${number(walk)}$"])
+def _noise(out, values):
+    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
     out.text(r"Noise $\mathbf{Q}$, as standard deviation after one second:")
     out.table(["Part", r"$\sigma$"], rows)
-    for name, part in layout.items():
-        if fades[part.start]:
-            tex = symbol(name, size=part.stop - part.start)
-            out.text(f"${tex}$ fades: without corrections a third is left "
-                     f"after ${number(1 / fades[part.start])}$ s.")  # fmt: skip
 
 
-def _imu_motion(out, robot, layout, imu, walks):
+def _imu_motion(out, robot, layout, imu):
     topics = ", ".join(f"`{t}`" for t in robot.imus)
     out.heading(f"Motion: driven by {_untex(topics)}")
     if len(robot.imus) > 1:
@@ -674,11 +632,10 @@ def _imu_motion(out, robot, layout, imu, walks):
     _matrix(out, layout, error_dynamics(True))
     values = [("rotation", imu.noise[0]), ("velocity", imu.noise[1]),
               ("gyro_bias", imu.bias_walk[0]), ("accel_bias", imu.bias_walk[1])]  # fmt: skip
-    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
-    _noise(out, rows, walks, layout, robot.fades)
+    _noise(out, values)
 
 
-def _coasting_motion(out, robot, layout, imu, walks):
+def _coasting_motion(out, robot, layout, imu):
     out.heading("Motion: carries on as before")
     out.text("There is no IMU, so the robot is assumed to keep its speed and turn rate:")
     out.math(
@@ -694,8 +651,7 @@ def _coasting_motion(out, robot, layout, imu, walks):
     _matrix(out, layout, error_dynamics(False))
     c = robot.coasting
     values = [("velocity", c.accel_noise), ("angular_velocity", c.turn_noise)]
-    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
-    _noise(out, rows, walks, layout, robot.fades)
+    _noise(out, values)
 
 
 def _angles(R) -> str:
@@ -723,10 +679,10 @@ def _parameters(e, found=None) -> dict:
     return found
 
 
-def _correction(out, sensor, layout, topic):
+def _correction(out, sensor, layout):
     kind = type(sensor).__name__
     every = getattr(sensor, "every", None)
-    out.heading(f"{kind}: {'known' if every else topic}")
+    out.heading(f"{kind}: {'known' if every else sensor.topic}")
     doc = (type(sensor).__doc__ or "").strip().split("\n\n")[0].split("\n")[0]
     if doc:
         out.text(_prose(doc))
@@ -747,9 +703,8 @@ def _correction(out, sensor, layout, topic):
     latex, text = _Writer(aliases=aliases), _Writer(True, aliases)
     lines.append((rf"h(\mathbf{{x}}) &= {latex(h)}", f"h(x) = {text(h)}"))
     for name in sorted(blocks, key=lambda n: layout[n].start):
-        size = layout[name].stop - layout[name].start
         M = blocks[name]
-        lines.append((rf"\mathbf{{H}}_{{{symbol(name, size=size)}}} &= {latex(M)}",
+        lines.append((rf"\mathbf{{H}}_{{{symbol(name)}}} &= {latex(M)}",
                       f"H[{symbol(name, True)}] = {text(M)}"))  # fmt: skip
     out.math([*lines, _measurement_noise(sensor)])
     unseen = [f"${symbol(n)}$" for n, M in blocks.items() if is_zero(M)]

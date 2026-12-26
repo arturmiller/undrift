@@ -4,7 +4,7 @@ usage: python3 compare.py <bag> [speed of the replay]
 
 The settings are chosen afterwards by the smallest error against the truth. In
 real life one could not do that, so the numbers favour robot_localization.
-undrift runs once, with its defaults.
+undrift runs once, as described in rexrov.py.
 """
 
 import itertools

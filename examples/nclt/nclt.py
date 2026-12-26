@@ -28,6 +28,9 @@ UNTOUCHED = ("2012-04-29", "2012-09-28", "2013-04-05")
 FLU = np.array([1.0, -1.0, -1.0])
 LAT, LON, ALT = np.radians(42.293227), np.radians(-83.709657), 270.0
 MAGNETIC_DECLINATION = -7.2  # degrees, there and then
+# The wheels show 5 to 8 percent too much, depending on the day. This is the mean of the days in
+# LOOKED_AT, from the reference: calibrated once, then used for all days.
+WHEELS_SHOW = 1.066
 
 
 def segway():
@@ -36,8 +39,10 @@ def segway():
         # noise says so, otherwise the filter trusts them more than the wheels.
         IMU("/imu", at=(-0.11, 0.18, 0.71), gyro_noise=5e-4, accel_noise=1.0,
             gyro_bias=5e-3, accel_bias=0.2),
-        GPS("/fix", at=(0.0, 0.25, 0.51), noise=(2, 2, 4), offset=5.0, offset_lasts=60),
-        Wheels("/odom", at=(0, 0, 0), noise=0.05, scale=0.1),
+        # It is off by about 5 m, but for a minute in the same direction. One reading per second
+        # with such errors is worth as little as one with 5 * sqrt(2 * 60) = 55 m of pure noise.
+        GPS("/fix", at=(0.0, 0.25, 0.51), noise=(50, 50, 100)),
+        Wheels("/odom", at=(0, 0, 0), noise=0.05),
         NoSideSlip(at=(0, 0, 0), noise=0.05),
     )  # fmt: skip
 
@@ -106,7 +111,8 @@ def load(folder) -> Drive:
     imu = np.hstack([imu[:, 6:9] * FLU, imu[:, 3:6] * FLU])
     messages += [Message(s, "/imu", v) for s, v in zip(times, imu, strict=True)]
     times, wheels = read("wheels.csv")
-    messages += [Message(s, "/odom", v) for s, v in zip(times, wheels.mean(axis=1), strict=True)]
+    speed = wheels.mean(axis=1) / WHEELS_SHOW
+    messages += [Message(s, "/odom", v) for s, v in zip(times, speed, strict=True)]
     times, gps = read("gps.csv")
     fixes = local(gps[:, 2], gps[:, 3], gps[:, 4])
     good = (gps[:, 0] == 3) & np.isfinite(fixes).all(axis=1)

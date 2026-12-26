@@ -13,7 +13,6 @@ import numpy as np
 
 from .motion import GRAVITY
 from .robot import Message, Start
-from .sensors import Learned
 from .state import State, move_origin, rotation_from_rpy, so3_log
 
 RATE = 2000  # Hz, truth
@@ -94,19 +93,8 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
         works = available.get(topic, lambda t, x: True)
         std = np.sqrt(np.diag(sensor.R))
         first = round(delays.get(topic, 0) * RATE)
-        layout, errors, walks, kept = dict(LAYOUT), np.zeros(0), np.zeros(0), np.zeros(0)
-        for name, values in sensor.learns.items():
-            sigma, walk, lasts = Learned(*values)
-            n = np.size(sigma)
-            layout[f"{topic} {name}"] = slice(9 + len(errors), 9 + len(errors) + n)
-            errors = np.concatenate([errors, rng.normal(size=n) * sigma])
-            walks = np.concatenate([walks, np.ones(n) * walk / np.sqrt(rates[topic])])
-            kept = np.concatenate([kept, np.full(n, np.exp(-1 / rates[topic] / lasts))])
         for i in range(first, len(truth.t), round(RATE / rates[topic])):
             x = truth.state(truth.t[i])
-            if len(errors):
-                errors = kept * errors + rng.normal(size=len(errors)) * walks
-                x = State(x.rotation, np.concatenate([x.vector, errors]), layout, x.gyro)
             if works(truth.t[i], x):
                 z = sensor.expected(x) + rng.normal(size=sensor.dim) * std
                 messages.append(Message(truth.t[i], topic, sensor.message_value(z)))

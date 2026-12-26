@@ -98,7 +98,7 @@ def rotation_from_rpy(roll, pitch, yaw) -> np.ndarray:
 
 
 class State:
-    """Orientation, velocity and position, plus whatever the sensors add.
+    """Orientation, velocity and position, plus the biases of the IMU or the turn rate.
 
     From the outside, position and velocity are those of ``base_link``. Inside,
     ``vector`` holds them for ``origin``, a point fixed to the body that suits

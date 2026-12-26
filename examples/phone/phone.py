@@ -4,9 +4,9 @@ The robot looks along the phone: forward is the top edge, up comes out of the sc
 """
 
 import numpy as np
-from marker import BACK, DELAY, FOCAL, LENS, TURNS, Eye, Marker
+from marker import BACK, DELAY, LENS, TURNS, Eye, Marker
 
-from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Start, fading, sensor
+from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Start, sensor
 from undrift.state import rotation_from_rpy
 
 # ---------------------------------------------------------------- what undrift is told
@@ -27,10 +27,10 @@ def in_a_hand(x):
     return x.velocity
 
 
-@sensor(dim=2, noise=0.3, learns={"error": fading(0.2, 20)})
-def walking_speed(x, error):
+@sensor(dim=2, noise=0.3)
+def walking_speed(x):
     """GPS also tells how fast the phone moves to the east and to the north."""
-    return x.velocity[:2] + error
+    return x.velocity[:2]
 
 
 SENSORS = {  # name in the page: topics
@@ -47,8 +47,8 @@ def robot():
         # by its sensors. The noise has to cover that. x of the phone is to its right.
         IMU("/imu", at=MIDDLE, rpy_deg=(0, 0, -90), gyro_noise=1e-2, accel_noise=1e-2,
             gyro_bias=0.02, accel_bias=0.1, accel_bias_walk=1e-3),
-        GPS("/fix", at=MIDDLE, offset=1.5),
-        Compass("/compass", bias_deg=10.0, bias_walk=0.01),
+        GPS("/fix", at=MIDDLE),
+        Compass("/compass"),
         standing_still("/still"),
         in_a_hand("/hand"),
         walking_speed("/speed"),
@@ -221,7 +221,7 @@ class Phone:
         if marker.rotation is None:  # a screen stands upright
             best = max(choices[:4], key=lambda c: c[4][2, 1])
         else:
-            best = max(choices, key=lambda c: np.sum(c[4] * marker.pose(e.x)[1]))
+            best = max(choices, key=lambda c: np.sum(c[4] * marker.rotation))
         place, turn, pixels, k, world = best
         middle, right, up = TURNS[k] @ place, *(TURNS[k] @ turn).T[:2]
         if marker.rotation is None:
@@ -290,18 +290,15 @@ class Phone:
             self.restart(best)
 
     def _marker(self):
-        """Where the marker is, and what was learned about the camera."""
-        marker, x = self.robot.sensors["/marker"], self.estimator.x
+        """Where the marker is, and if the camera sees it."""
+        marker = self.robot.sensors["/marker"]
         if marker.rotation is None:
             return None
-        position, rotation = marker.pose(x)
         return {
-            "position": position,
-            "rotation": rotation,
+            "position": marker.position,
+            "rotation": marker.rotation,
             "size": self.size,
             "seen": self.t - self.seen < 0.5,
-            "lens": FOCAL / (1 - marker.own(x, "lens")[0]),
-            "delay": DELAY + marker.own(x, "delay")[0],
         }
 
     def state(self):

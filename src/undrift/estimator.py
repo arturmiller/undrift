@@ -13,7 +13,6 @@ import numpy as np
 
 from .filters import EKF, UKF, Particles
 from .motion import CoastingMotion, StrapdownMotion
-from .sensors import Learned
 from .sensors.virtual_imu import Change, VirtualIMU
 from .smoother import Corrected, Predicted, Replaced
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
@@ -51,26 +50,6 @@ def _covariance(x, variances):
     return T * variances @ T.T
 
 
-def add_learned(layout, n, robot):
-    """Append what the sensors learn.
-
-    Returns the new layout, the standard deviations, and for the whole state the
-    random walks and the rates at which errors fade.
-    """
-    layout = dict(layout)
-    learned, walks, fades = [np.zeros(0)], [np.zeros(n)], [np.zeros(n)]
-    for sensor in robot.sensors.values():
-        for name, values in sensor.learns.items():
-            values = Learned(*values)
-            sigma = np.atleast_1d(np.asarray(values.std, dtype=float))
-            layout[f"{sensor.topic} {name}"] = slice(n, n + len(sigma))
-            learned.append(sigma)
-            walks.append(np.broadcast_to(np.asarray(values.walk, dtype=float), len(sigma)))
-            fades.append(np.full(len(sigma), 1.0 / values.lasts))
-            n += len(sigma)
-    return layout, learned, np.concatenate(walks), np.concatenate(fades)
-
-
 class _Estimator:
     """What estimators with and without an IMU have in common.
 
@@ -94,17 +73,13 @@ class _Estimator:
     def _start(self, layout, extra_std, gyro=None):
         """State and covariance at ``base_link`` for the start guess."""
         s = self.start
-        layout, learned, self._walk, fades = add_learned(layout, 9 + 3 * len(extra_std), self.robot)
-        n = max(part.stop for part in layout.values())
-        self._fades = fades if np.any(fades) else None  # of the errors that the sensors learn
         std = np.concatenate(
             [
                 np.radians([s.tilt_std_deg, s.tilt_std_deg, s.yaw_std_deg]),
                 np.repeat([s.velocity_std, s.position_std, *extra_std], 3),
-                *learned,
             ]
         )
-        vector = np.concatenate([s.velocity, s.position, np.zeros(n - 9)])
+        vector = np.concatenate([s.velocity, s.position, np.zeros(3 * len(extra_std))])
         x = State(
             rotation_from_rpy(*np.radians([s.roll_deg, s.pitch_deg, s.yaw_deg])),
             vector,
@@ -315,10 +290,10 @@ class Estimator(_Estimator):
     def _advance(self, t):
         dt = t - self.t
         if dt > 0:
-            q = self._walk**2 * dt
+            q = np.zeros(self.x.dim)
             q[0:3], q[3:6] = (self._imu.noise**2 + self._shock()) * dt
             q[9:12], q[12:15] = self._imu.bias_walk**2 * dt
-            motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt, self._fades)
+            motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt)
             self._predict(motion, partial(_covariance, variances=q), t, self._imu_at(t)[:3])
         self.x = self.x.with_gyro(self._imu_at(t)[:3])
 
@@ -389,14 +364,14 @@ class CoastingEstimator(_Estimator):
         dt = t - self.t
         if dt <= 0:
             return
-        motion = CoastingMotion(dt, self._fades)
+        motion = CoastingMotion(dt)
         self._predict(motion, lambda x: self._noise(motion(x).rotation, dt), t)
 
     def _noise(self, R, dt):
         """Random changes of speed and turn rate, and what they do to position and rotation."""
         c, eye = self.robot.coasting, np.eye(3)
         rot, vel, pos, omega = (slice(i, i + 3) for i in (0, 3, 6, 9))
-        Q = np.diag(self._walk**2 * dt)
+        Q = np.zeros((12, 12))
         Q[vel, vel] = c.accel_noise**2 * dt * eye
         Q[pos, pos] = c.accel_noise**2 * dt**3 / 3 * eye
         Q[pos, vel] = Q[vel, pos] = c.accel_noise**2 * dt**2 / 2 * eye

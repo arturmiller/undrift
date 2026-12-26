@@ -67,18 +67,6 @@ def test_own_functions(function):
     np.testing.assert_allclose(H, s.numeric_jacobian(x), atol=1e-7)
 
 
-def test_learned_errors():
-    @sensor(dim=1, noise=1.0, learns={"scale": (0.1, 0.0), "offset": (1.0, 0.0)})
-    def depth(x, scale, offset):
-        return -x.position[2] * (1 + scale[0]) + offset[0]
-
-    s = depth("/depth")
-    x = busy_state(FlatGround(), s)
-    H = symbolic.jacobian(s, x)
-    assert np.count_nonzero(H) > 2
-    np.testing.assert_allclose(H, s.numeric_jacobian(x), atol=1e-7)
-
-
 def test_dvl_does_not_see_a_turn():
     # Numeric derivatives leave about 1e-10 here, which is not the same as zero.
     H = symbolic.jacobian(DVL("/dvl", at=(1, 2, 3), rpy_deg=(10, 20, 30)), busy_state())

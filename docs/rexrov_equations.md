@@ -1,9 +1,9 @@
 # Equations of the robot
 
-## State: 18 values
+## State: 15 values
 
 ```math
-\mathbf{x} = \left(\mathbf{C}, \mathbf{v}, \mathbf{p}, \mathbf{b}_\omega, \mathbf{b}_a, \mathbf{b}_{\mathrm{magnetometer}}\right)
+\mathbf{x} = \left(\mathbf{C}, \mathbf{v}, \mathbf{p}, \mathbf{b}_\omega, \mathbf{b}_a\right)
 ```
 
 | Symbol | Meaning | Size | Uncertainty at the start ($`\sigma`$) |
@@ -13,7 +13,6 @@
 | $`\mathbf{p}`$ | position in the world | 3 | $`3`$ m |
 | $`\mathbf{b}_\omega`$ | bias of the gyro | 3 | $`0.002`$ rad/s |
 | $`\mathbf{b}_a`$ | bias of the accelerometer | 3 | $`0.05`$ m/s² |
-| $`\mathbf{b}_{\mathrm{magnetometer}}`$ | bias of `/model/rexrov/magnetometer`, learned | 3 | $`0.05`$ |
 
 Positions and velocities are those of `base_link`. Inside, the filter uses the centre of the IMUs instead and measures all mounting positions from there.
 
@@ -53,7 +52,6 @@ Noise $`\mathbf{Q}`$, as standard deviation after one second:
 | $`\mathbf{v}`$ | $`0.0015`$ m/s |
 | $`\mathbf{b}_\omega`$ | $`10^{-5}`$ rad/s |
 | $`\mathbf{b}_a`$ | $`0.0001`$ m/s² |
-| $`\mathbf{b}_{\mathrm{magnetometer}}`$ | $`0.0001`$ |
 
 ## DVL: /model/rexrov/dvl/velocity
 
@@ -117,18 +115,15 @@ The magnetic field, from which the filter gets the heading.
 
 ```math
 \begin{aligned}
-h(\mathbf{x}) &= \mathbf{C}^\top \, \mathbf{m} + \mathbf{b}_{\mathrm{magnetometer}} \\
+h(\mathbf{x}) &= \mathbf{C}^\top \, \mathbf{m} \\
 \mathbf{H}_{\mathbf{C}} &= \mathbf{C}^\top \, \left[\mathbf{m}\right]_\times \\
-\mathbf{H}_{\mathbf{b}_{\mathrm{magnetometer}}} &= \mathbf{I} \\
-\mathbf{R} &= 0.02^2 \, \mathbf{I}
+\mathbf{R} &= 0.2^2 \, \mathbf{I}
 \end{aligned}
 ```
 
 | Symbol | Meaning | Value |
 | --- | --- | --- |
 | $`\mathbf{m}`$ | direction of the earth's field: east, north, up | (0.3605, 0.01428, 0.9326) |
-
-If the message brings a covariance, it takes the place of $`\mathbf{R}`$.
 
 ## Correction
 

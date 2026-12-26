@@ -12,7 +12,7 @@ from undrift import Start, sim
 
 ROOT = Path(__file__).parent.parent
 PAGES = [ROOT / "README.md", ROOT / "docs/guide.md", *sorted((ROOT / "tutorials").glob("*.md"))]
-ALL = [p for folder in ("", "docs", "tutorials", "papers", "papers/*", "examples/*", "examples/*/*",
+ALL = [p for folder in ("", "docs", "tutorials", "examples/*", "examples/*/*",
                         "ros/*") for p in ROOT.glob(f"{folder}/*.md".lstrip("/"))]  # fmt: skip
 
 

@@ -41,7 +41,7 @@ The phone appears on your computer as soon as it lies still.
 *Pretended as well.*
 
 Indoors nothing tells the phone where it is, so the position drifts. That is why the page shows a large
-black and white square, the marker. As long as the camera sees it, the position should be good to a few centimetres.
+black and white square, the marker. As long as the camera sees it, the position should be good to about ten centimetres.
 
 1. **Measure the black square** with a ruler, and type the width in centimetres below it. Your browser remembers it.
 2. **Hold the phone upright about 1 m in front of the computer**, so that its camera sees the marker, and still for a
@@ -56,8 +56,8 @@ marker is shown (*Hide marker*).
 **On a stage:** choose *Marker in its own window* and leave that window on the laptop. The other one goes to the projector. The camera
 must not see two markers, so extend the screen instead of mirroring it. Measure the square again in its new window.
 
-undrift is told the size of the marker and the angle of a usual lens. Neither is exact, and pictures arrive late by an unknown time.
-So the [marker sensor](../examples/phone/marker.py) lets undrift learn all three along the way.
+undrift is told the size of the marker and the angle of a usual lens. Neither is exact, and pictures arrive late by a time that
+can only be guessed. The noise of the [marker sensor](../examples/phone/marker.py) covers all three.
 
 ## How it is described
 
@@ -80,8 +80,8 @@ Robot(
         accel_bias=0.1,
         accel_bias_walk=1e-3,
     ),
-    GPS("/fix", at=MIDDLE, offset=1.5),
-    Compass("/compass", bias_deg=10.0, bias_walk=0.01),
+    GPS("/fix", at=MIDDLE),
+    Compass("/compass"),
     standing_still("/still"),
     in_a_hand("/hand"),
     walking_speed("/speed"),
