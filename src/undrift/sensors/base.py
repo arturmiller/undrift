@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
+import re
+
 import numpy as np
 
 from .. import symbolic
@@ -48,14 +51,22 @@ class Sensor(Mounted):
     """Base class for corrections. Subclasses set ``dim`` and implement :meth:`expected`.
 
     What a sensor adds to the state, such as a bias, is a :class:`~undrift.Vector` in its class.
+    ``bias=0.05`` switches it on, for one that may be about that large at the start. It can
+    also be a ``Vector``, to change how it drifts.
     """
 
     dim = 0
     noise = 1.0
     gives_level = False  # does it tell roll and pitch? Needed if there is no IMU
 
-    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None):
+    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None, **brings):
         super().__init__(topic, at, rpy_deg)
+        for name, start in brings.items():
+            declared = getattr(type(self), name, None)
+            if not isinstance(declared, Vector):
+                raise TypeError(f"{type(self).__name__} has no option '{name}'.")
+            part = start if isinstance(start, Vector) else declared.starting_with(start)
+            setattr(self, name, part)
         self.fixed_noise = noise is not None
         std = self.noise if noise is None else noise
         self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
@@ -104,7 +115,73 @@ class Sensor(Mounted):
         return J
 
 
-def sensor(dim, noise, gives_level=False, **brings: Vector):
+class _FunctionSensor(Sensor):
+    """Base class of what :func:`sensor` makes."""
+
+    uses = ()  # which of "at" and "mount" the function wants
+    settings: dict = {}  # its other arguments with their defaults
+    applied_every = None  # seconds, for knowledge
+
+    def __init__(self, topic=None, at=None, rpy_deg=None, noise=None, **options):
+        kind = type(self).__name__
+        if self.applied_every is not None:  # no messages, so it needs no topic
+            topic = topic or re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", kind).lower()
+            self.every = options.pop("every", self.applied_every)
+            self.value = np.zeros(self.dim)
+        if not isinstance(topic, str):
+            raise TypeError(f"{kind} needs the topic of its messages, such as '/{kind.lower()}'.")
+        if at is not None and not self.uses:
+            raise TypeError(f"{kind} does not use where it is mounted, so 'at' has no effect.")
+        if rpy_deg is not None and "mount" not in self.uses:
+            raise TypeError(f"{kind} does not use how it is turned, so 'rpy_deg' has no effect.")
+        for name, value in self.settings.items():
+            setattr(self, name, _numbers(options.pop(name, value)))
+        rpy_deg = (0.0, 0.0, 0.0) if rpy_deg is None else rpy_deg
+        super().__init__(topic, at, rpy_deg, noise, **options)
+
+
+def _numbers(value):
+    """Lists of numbers as an array, to compute with. Everything else stays as it is."""
+    if isinstance(value, (list, tuple, np.ndarray)) and np.asarray(value).dtype.kind in "if":
+        return np.asarray(value, dtype=float)
+    return value
+
+
+def _check_arguments(function, brings):
+    """Returns whether the function wants ``at`` and ``mount``, and its settings."""
+    kind = function.__name__
+    first, *arguments = inspect.signature(function).parameters.values() or [None]
+    usual = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    if first is None or any(a.kind not in usual for a in arguments):
+        raise TypeError(f"{kind}: the function needs the state x and then arguments with names.")
+    names = [a.name for a in arguments]
+    for name in brings:
+        if name not in names:
+            raise TypeError(f"{kind}: '{name}' is declared but not an argument of the function.")
+    uses, settings = [], {}
+    for a in arguments:
+        given = a.default is not a.empty
+        if isinstance(a.default, Vector) or (given and a.name in brings):
+            raise TypeError(f"{kind}: write what '{a.name}' is into the decorator only.")
+        if a.name in ("at", "mount"):
+            uses.append(a.name)
+        elif a.name in _TAKEN:
+            raise TypeError(f"{kind}: '{a.name}' already means something else, take another name.")
+        elif given:
+            settings[a.name] = a.default
+        elif a.name not in brings:
+            raise TypeError(
+                f"{kind}: what is '{a.name}'? If the filter is to estimate it, add "
+                f"{a.name}=Vector(...) to the decorator. If it is a setting, give it a default."
+            )
+    return tuple(uses), settings
+
+
+_TAKEN = {*dir(_FunctionSensor), "topic", "at_tf", "rpy_deg", "R", "R_mount", "fixed_noise"}
+_TAKEN |= {"every", "value"}
+
+
+def sensor(dim, noise, gives_level=False, every=None, **brings: Vector):
     """Turn a function into a sensor type.
 
     The function gets the state and returns what the sensor should measure::
@@ -115,34 +192,61 @@ def sensor(dim, noise, gives_level=False, **brings: Vector):
 
         robot.add(depth("/my_depth"))
 
+    It can ask for more by the names of its arguments:
+
+    - ``at`` is the mounting position and ``mount`` the rotation from the sensor to the robot.
+      They come from ``at`` and ``rpy_deg`` when the sensor is made, or from TF.
+    - Errors that the filter estimates are declared in the decorator, as a :class:`~undrift.Vector`.
+      They are switched off until they get a size, there or when the sensor is made.
+    - Everything else needs a default and is a setting, which can be changed as well::
+
+        @sensor(dim=1, noise=0.05, offset=Vector(1, drift=1e-3))
+        def depth(x, at, offset, surface=0.0):
+            return surface - x.position_at(at)[2] + offset
+
+        robot.add(depth("/my_depth", at=(0, 0, 0.1), offset=0.5, surface=12.0))
+
     ``gives_level`` says that it tells roll and pitch, which a robot without an IMU needs.
+    With ``every`` it is not a device but knowledge: something that is always about zero, and
+    is applied every so many seconds.
 
-    All else is what the sensor adds to the state. The function gets it as arguments::
-
-        @sensor(dim=1, noise=0.05, offset=Vector(1, start=0.5))
-        def depth(x, offset):
-            return -x.position[2] + offset[0]
+    The result is a class. If a message has to be converted, derive another one from it and
+    override ``read``.
     """
+
     for name, part in brings.items():
         if not isinstance(part, Vector):
-            raise TypeError(f"'{name}' is neither an option nor a Vector(...).")
+            raise TypeError(f"'{name}' is neither an option of @sensor nor a Vector(...).")
 
     def wrap(function):
-        def expected(self, x):
-            return np.atleast_1d(function(x, **{name: x[getattr(self, name)] for name in brings}))
+        uses, settings = _check_arguments(function, brings)
 
+        def expected(self, x):
+            fixed = {name: getattr(self, name) for name in settings}
+            if "at" in uses:
+                fixed["at"] = self.at
+            if "mount" in uses:
+                fixed["mount"] = self.R_mount
+            errors = {name: x[getattr(self, name)] for name in brings}
+            return np.atleast_1d(function(x, **fixed, **errors))
+
+        expected.function = function  # whose code symbolic.py looks at
         return type(
             function.__name__,
-            (Sensor,),
+            (_FunctionSensor,),
             {
+                **brings,
                 "dim": dim,
                 "noise": noise,
-                "needs_mount": False,
+                "needs_mount": bool(uses),
                 "gives_level": gives_level,
-                **brings,
+                "applied_every": every,
+                "uses": uses,
+                "settings": settings,
                 "expected": expected,
-                "function": staticmethod(function),
                 "__doc__": function.__doc__,
+                "__module__": function.__module__,
+                "__qualname__": function.__qualname__,
             },
         )
 

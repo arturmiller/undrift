@@ -5,10 +5,15 @@ from __future__ import annotations
 import numpy as np
 
 from ..parts import Vector
-from .base import Sensor
+from .base import sensor
 
 
-class GPS(Sensor):
+@sensor(dim=3, noise=(0.5, 0.5, 1.0), offset=Vector(3, lasts=60))
+def antenna_position(x, at, offset):
+    return x.position_at(at) + offset
+
+
+class GPS(antenna_position):
     """Position of the antenna, in metres in the local world frame.
 
     With a ``frame`` the message is latitude and longitude in degrees and the
@@ -18,15 +23,11 @@ class GPS(Sensor):
     After ``offset_lasts`` seconds it is a different one.
     """
 
-    dim = 3
-    noise = (0.5, 0.5, 1.0)
-    offset = Vector(3)
-
     def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
-        super().__init__(topic, at, noise=noise)
-        self.frame = frame
         size = (offset, offset, 2 * offset) if np.ndim(offset) == 0 else offset
-        self.offset = Vector(3, start=size, lasts=offset_lasts)
+        offset = Vector(3, start=size, lasts=offset_lasts)
+        super().__init__(topic, at, noise=noise, offset=offset)
+        self.frame = frame
 
     def read(self, value, covariance=None):
         if self.frame is None or not np.all(np.isfinite(value)):
@@ -35,6 +36,3 @@ class GPS(Sensor):
 
     def message_value(self, z):
         return z if self.frame is None else np.array(self.frame.to_latlon(z))
-
-    def expected(self, x):
-        return x.position_at(self.at) + x[self.offset]

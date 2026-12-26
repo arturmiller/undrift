@@ -28,7 +28,7 @@ from undrift import (
 from undrift.motion import GRAVITY, CoastingMotion, StrapdownMotion
 from undrift.parts import layout_of
 from undrift.sensors.virtual_imu import VirtualIMU
-from undrift.state import State, skew, so3_exp
+from undrift.state import State, skew, so3_exp, turn_jacobian
 
 BEACON = np.array([20.0, 40.0, -15.0])
 SCALE = np.array([1.0, 2.0, 3.0])
@@ -71,7 +71,9 @@ class Calculator:
 
     def __call__(self, text):
         names = "|".join(map(re.escape, sorted(self.names, key=len, reverse=True)))
-        pattern = rf"\s*(∂ψ/∂θ|(?:{names})(?![A-Za-z0-9])|\d+\.?\d*(?:e-?\d+)?|sqrt|sin|cos|diag|.)"
+        pattern = (
+            rf"\s*(∂ψ/∂θ|(?:{names})(?![A-Za-z0-9])|\d+\.?\d*(?:e-?\d+)?|sqrt|sin|cos|diag|exp|J|.)"
+        )
         self.tokens = [*re.findall(pattern, text.strip()), "end"]
         value = self.sum()
         assert self.tokens == ["end"], f"cannot read {text}: left {self.tokens}"
@@ -114,6 +116,12 @@ class Calculator:
 
     inside_norm = False
 
+    def in_brackets(self):
+        assert self.take("(")
+        value = self.factor()
+        assert self.take(")")
+        return value
+
     def factor(self):
         value = self.atom()
         while mark := self.take("ᵀ", "²", "^", "×", "_"):
@@ -153,6 +161,11 @@ class Calculator:
             return value
         if token in ("sin", "cos", "sqrt", "diag"):
             return getattr(np, token)(self.atom())
+        if token == "exp":  # of [θ]×
+            K = self.in_brackets()
+            return so3_exp(np.array([K[2, 1], K[0, 2], K[1, 0]]))
+        if token == "J":
+            return turn_jacobian(self.atom())
         if token == "[":
             outside, self.inside_norm = self.inside_norm, False
             parts = [self.sum()]
@@ -190,6 +203,11 @@ def some_state(robot, rng):
     return x
 
 
+def shown_as(name):
+    topic, _, what = name.rpartition(" ")
+    return f"{'b' if what == 'bias' else what}_{topic.split('/')[-1]}"
+
+
 def symbols(x):
     c, s = np.cos(x.yaw), np.sin(x.yaw)
     h = np.hypot(x.rotation[0, 0], x.rotation[1, 0])
@@ -202,11 +220,8 @@ def symbols(x):
         if part in x.layout:
             names[symbol] = x[part]
     for name in x.layout:
-        topic, _, what = name.rpartition(" ")
-        if topic:
-            short = topic.split("/")[-1]
-            value = x[name] if len(x[name]) > 1 else x[name][0]
-            names[f"b_{short}" if what == "bias" else f"{what}_{short}"] = value
+        if " " in name:
+            names[shown_as(name)] = x[name] if len(x[name]) > 1 else x[name][0]
     return names
 
 
@@ -214,6 +229,7 @@ MOUNT = {"at": (0.4, -0.2, 0.3), "rpy_deg": (10, 20, 30)}
 SENSORS = [
     lambda: GPS("/gps", at=(0.4, -0.2, 0.3)),
     lambda: DVL("/dvl", **MOUNT),
+    lambda: DVL("/dvl", tilt=0.1, scale=0.05, bias=0.1, **MOUNT),
     lambda: Wheels("/wheels", at=(0.4, 0.1, 0.0), yaw_rate=True),
     lambda: NoSideSlip(at=(0.4, 0.1, 0.0)),
     lambda: FlatGround(),
@@ -249,7 +265,7 @@ def test_the_shown_measurement_equations_are_those_of_the_code(make, with_imu):
         plain = {"C": "rotation", "v": "velocity", "p": "position", "b_ω": "gyro_bias",
                  "b_a": "accel_bias", "ω": "angular_velocity"}  # fmt: skip
         for left in [n for n in shown if n.startswith("H[")]:
-            name = plain.get(left[2:-1]) or next(n for n in x.layout if " " in n)
+            name = plain.get(left[2:-1]) or next(n for n in x.layout if shown_as(n) == left[2:-1])
             part = x.layout[name]
             block = np.asarray(calculate(shown[left]))
             wanted = H[:, part]

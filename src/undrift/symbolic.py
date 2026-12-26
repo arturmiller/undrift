@@ -22,7 +22,7 @@ import weakref
 
 import numpy as np
 
-from .state import State, _skew_many, rotate, skew
+from .state import State, _skew_many, rotate, skew, so3_exp, turn_jacobian
 
 log = logging.getLogger("undrift")
 
@@ -106,6 +106,9 @@ class Expr:
 
     def skew(self):
         return neg(self.args[0].skew()) if self.op == "neg" else _skew(self)
+
+    def turn(self):
+        return _turn(self)
 
     def __getitem__(self, i):
         return index(self, i)
@@ -257,6 +260,8 @@ def transpose(a) -> Expr:
         return mat(transpose(a.args[1]), transpose(a.args[0]))
     if a.op == "skew":
         return neg(a)
+    if a.op == "turn":
+        return _turn(neg(a.args[0]))
     if a.op == "neg":
         return neg(transpose(a.args[0]))
     return Expr("T", (a,), shape=a.shape[::-1])
@@ -265,9 +270,8 @@ def transpose(a) -> Expr:
 def _is_rotation(e) -> bool:
     if e.op == "T":
         return _is_rotation(e.args[0])
-    return (e.op == "sym" and e.data[0] == "rotation") or (
-        e.op == "param" and e.data[0] == "R_mount"
-    )
+    named = e.op in ("sym", "param") and e.data[0] in ("rotation", "R_mount")
+    return named or e.op == "turn"
 
 
 def mat(a, b) -> Expr:
@@ -302,6 +306,12 @@ def _skew(a) -> Expr:
     if a.shape != (3,):
         _refuse("a cross product that is not in three dimensions")
     return constant(skew(value_of(a))) if is_zero(a) else Expr("skew", (a,), shape=(3, 3))
+
+
+def _turn(a) -> Expr:
+    if a.shape != (3,):
+        _refuse("a turn that is not in three dimensions")
+    return constant(np.eye(3)) if is_zero(a) else Expr("turn", (a,), shape=(3, 3))
 
 
 def index(a, i) -> Expr:
@@ -492,6 +502,11 @@ def derivative(e) -> dict:
             return _merge(inner, {"rotation": neg(mat(A, b).skew())})
         if A.op == "T" and A.args[0].op == "sym":
             return _merge(inner, {"rotation": mat(A, b.skew())})
+        if A.op == "turn":
+            J = Expr("turn_jacobian", A.args, shape=(3, 3))
+            lever = mat(A, b).skew()
+            turned = _map(lambda M: neg(mat(lever, mat(J, M))), derivative(A.args[0]))
+            return _merge(inner, turned)
         if A.op == "skew":
             return _merge(inner, _map(lambda M: neg(mat(b.skew(), M)), derivative(A.args[0])))
     _refuse("this product of matrices")
@@ -582,7 +597,8 @@ class SymbolicState(State):
 
 def _inputs(sensor) -> dict:
     """What the function reads besides the state: attributes of the sensor and outer variables."""
-    function = getattr(type(sensor), "function", None) or type(sensor).expected
+    function = type(sensor).expected
+    function = getattr(function, "function", function)  # the one that @sensor has got
     code = function.__code__
     outer = {n: function.__globals__[n] for n in code.co_names if n in function.__globals__}
     for name, cell in zip(code.co_freevars, function.__closure__ or (), strict=True):
@@ -622,12 +638,16 @@ def _unit(a):
     return (a / np.sqrt(a @ a))[None, :]
 
 
+_SCOPE = {"np": np, "so3_exp": so3_exp, "turn_jacobian": turn_jacobian}
+_SCOPE_OF_ONE = {**_SCOPE, "skew": skew, "yaw_row": _yaw_row, "unit": _unit}
+
+
 class _Program:
     """Python code for the measurement and its Jacobian, made from the record."""
 
     def __init__(self, sensor, layout):
         self.layout, self.inputs = layout, _inputs(sensor)
-        self.scope = {"np": np, "skew": skew, "yaw_row": _yaw_row, "unit": _unit}
+        self.scope = dict(_SCOPE_OF_ONE)
         self.lines, self.known = [], {}
         h = record(sensor, layout)
         blocks = {k: expand(M) for k, M in derivative(h).items()}
@@ -679,6 +699,8 @@ class _Program:
             "dot": lambda: f"{a[0]} @ {a[1]}",
             "T": lambda: f"{a[0]}.T",
             "skew": lambda: f"skew({a[0]})",
+            "turn": lambda: f"so3_exp({a[0]})",
+            "turn_jacobian": lambda: f"turn_jacobian({a[0]})",
             "norm": lambda: f"np.sqrt({a[0]} @ {a[0]})",
             "call": lambda: f"np.{e.data}({', '.join(a)})",
             "index": lambda: f"{a[0]}[{e.data if isinstance(e.data, int) else list(e.data)}]",
@@ -729,7 +751,7 @@ class _ManyProgram:
 
     def __init__(self, sensor, layout):
         self.single = _Program(sensor, layout)
-        self.scope = {"np": np, "skew": _skew_many, "rotate": rotate, "dot": _dot}
+        self.scope = {**_SCOPE, "skew": _skew_many, "rotate": rotate, "dot": _dot}
         self.scope |= {"flip": _flip, "stack": _stack_many, "one": np.atleast_1d}
         self.scope |= {"blocks": _blocks_many, "yaw_row": _yaw_row_many}
         self.lines, self.known = [], {}
@@ -778,6 +800,8 @@ class _ManyProgram:
             "dot": lambda: f"dot({a[0]}, {a[1]})",
             "T": lambda: f"flip({a[0]})",
             "skew": lambda: f"skew({a[0]})",
+            "turn": lambda: f"so3_exp({a[0]})",
+            "turn_jacobian": lambda: f"turn_jacobian({a[0]})",
             "norm": lambda: f"np.sqrt(dot({a[0]}, {a[0]}))",
             "call": lambda: f"np.{e.data}({', '.join(a)})",
             "index": lambda: f"{a[0]}[..., {rows}]",
@@ -837,7 +861,7 @@ def expected_many(sensor, x) -> np.ndarray:
 def evaluate(e, x, sensor=None):
     """The numbers behind an expression in state ``x``."""
     program = object.__new__(_Program)
-    program.scope = {"np": np, "skew": skew, "yaw_row": _yaw_row, "unit": _unit}
+    program.scope = dict(_SCOPE_OF_ONE)
     program.lines, program.known = [], {}
     result = program.emit(e)
     scope = {**program.scope, "x": x, "sensor": sensor}

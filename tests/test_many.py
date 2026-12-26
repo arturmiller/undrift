@@ -46,7 +46,7 @@ ROBOT = Robot(
     Compass("/compass", bias_deg=3),
     Magnetometer("/mag", at=(0, 0, 1), field=(0.2e-6, 18e-6, -46e-6), bias=0.05),
     Depth("/depth", at=(0, 0, 1)),
-    DVL("/dvl", at=(0, 0.1, 0.2), rpy_deg=(180, 3, 0)),
+    DVL("/dvl", at=(0, 0.1, 0.2), rpy_deg=(180, 3, 0), tilt=0.1, scale=0.05),
     distance("/distance"),
     bearing("/bearing"),
     cannot_be_recorded("/branch"),
