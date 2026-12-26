@@ -1,11 +1,11 @@
-"""Heading sensors."""
+"""Heading sensors, and errors that are learned along the way."""
 
 import numpy as np
 import pytest
 from test_no_imu import rover as rover_without_imu
 from test_robots import AUV_RATES, FRONT, SURFACE_ONLY, auv, drive
 
-from undrift import IMU, Compass, Magnetometer, Robot, Start, sim
+from undrift import IMU, Compass, Magnetometer, Robot, Start, sensor, sim
 from undrift.state import State
 
 FIELD = (0.2e-6, 18.0e-6, -46.0e-6)  # tesla, about right for Helgoland
@@ -20,6 +20,7 @@ def test_jacobian_matches_numeric(make):
     s = make()
     x = Robot(IMU(FRONT, at=(0, 0, 0)), s).estimator(Start()).x
     x = x.plus(np.random.default_rng(1).normal(size=x.dim) * 0.3)
+    assert x.dim == 15 + (3 if s.topic == "/mag" else 1)
     np.testing.assert_allclose(s.jacobian(x), s.numeric_jacobian(x), atol=1e-6)
 
 
@@ -65,5 +66,22 @@ def test_compass_on_a_robot_without_imu():
     truth = sim.rover_drive(60)
     robot = rover_without_imu(yaw_rate=False).add(Compass("/compass"))
     track = drive(robot, truth, {"/fix": 1, "/odom": 20, "/compass": 10}, seed=0)
-    assert track.estimates[0].x.dim == 12
+    assert track.estimates[0].x.dim == 13
     assert sim.rms(track, truth) < 0.5
+
+
+def test_own_sensor_learns_an_offset():
+    @sensor(dim=1, noise=0.05, learns={"offset": (1.0, 0.0)})
+    def depth(x, offset):
+        return -x.position[2] + offset[0]
+
+    truth = sim.auv_dive(60)
+    robot = auv().add(depth("/second_depth"))
+    messages = sim.record(robot, truth, AUV_RATES, available=SURFACE_ONLY)
+    for i in range(0, 600):
+        t = i / 10
+        z = truth.state(t).position[2]
+        messages.append(type(messages[0])(t, "/second_depth", [-z + 0.7]))
+    messages.sort(key=lambda m: m.t)
+    x = robot.run(messages, sim.uncertain_start(truth)).estimates[-1].x
+    assert x["/second_depth offset"][0] == pytest.approx(0.7, abs=0.05)

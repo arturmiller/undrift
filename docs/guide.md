@@ -87,8 +87,8 @@ A message may bring its own covariance. It is used unless the sensor was given a
 
 ## Heading
 
-`Magnetometer` takes the magnetic field, `Compass` a finished heading. Calibrate both before: undrift
-does not know the field of the robot itself.
+`Magnetometer` takes the magnetic field, `Compass` a finished heading. Both have errors that stay
+the same for long, such as the field of the robot itself. The filter learns them along the way.
 
 ```python
 from undrift import Compass, Magnetometer
@@ -98,7 +98,7 @@ vessel.add(Compass("/heading"))
 ```
 
 In the simulated AUV a magnetometer brings the error just before surfacing from 2.20 m down to
-0.27 m (24 dives, EKF). There it is calibrated.
+0.30 m (24 dives, EKF).
 
 ## Faulty sensors
 
@@ -116,42 +116,31 @@ ROS node logs it as a warning. `Robot(..., patience=5.0)` sets the time, `None` 
 
 ## Errors that do not average out
 
-Filters assume noise that is new in every reading. Real sensors also have errors that stay: wheels have a wrong
-radius, a robot has a magnetic field of its own, and a cheap GPS is off by metres for minutes. undrift estimates only the
-biases of the IMU. For everything else there are two ways:
-
-- **Calibrate** what is constant, and correct the messages. For the wheels, drive a known distance once.
-- **Raise the noise** for the rest. If an error of 5 m stays for 60 seconds and there is one reading per second, all of
-  them together tell no more than readings with a noise of $`5 \cdot \sqrt{2 \cdot 60 / 1} \approx 55`$ m.
+Filters assume noise that is new in every reading. Real sensors also have errors that stay: a cheap
+GPS is off by metres for minutes, and wheels have a wrong radius. The filter can learn such errors:
 
 ```python
 from undrift import GPS, IMU, NoSideSlip, Robot, Wheels
 
 segway = Robot(
     IMU("/imu", at=(-0.1, 0.2, 0.7)),
-    GPS("/fix", at=(0, 0.25, 0.5), noise=(50, 50, 100)),  # off by 5 m, but for a minute
-    Wheels("/odom", at=(0, 0, 0)),  # speed in the messages divided by 1.066
+    GPS("/fix", at=(0, 0.25, 0.5), noise=2.0, offset=5.0, offset_lasts=60),  # metres, seconds
+    Wheels("/odom", at=(0, 0, 0), scale=0.1),  # up to about 10 percent
     NoSideSlip(at=(0, 0, 0)),
 )
 ```
-
-That looks like a lot, but IMU and wheels carry the robot from one second to the next, and the GPS only has to keep
-them from drifting. On eight of nine [real drives](results.md#a-real-robot) it
-brings the consistency from several hundred down to 1 to 3, where 1 is ideal.
 
 `print(track.diagnosis())` tells whether the assumptions hold, without a true position:
 
 ```
 Topic                       Used  Left out   Error   Alike
-/odom                      31501     10609    1.22    0.86
-/fix                        4199        30    1.14    1.00
+/odom                      30897     11367    1.26    0.86
+/fix                        4211        30    1.13    1.00
 ```
 
 *Error* compares the errors with the stated uncertainty, 1 is ideal. *Alike* says how much each error
-is like the one before, 0 is ideal. These numbers are from the same drive with
-the default noise: a quarter of the wheel readings is left out, and the errors of the GPS do not change from one
-reading to the next. With the settings above nothing is left out. The errors of the GPS are still alike, but so small
-compared with the noise that they do no harm.
+is like the one before, 0 is ideal. Here the errors of the GPS do not change from one reading to the
+next, so it needs an `offset`.
 
 ## Which filter?
 
@@ -233,8 +222,8 @@ This is where the matrices of a Kalman filter come from:
 
 | Matrix | Comes from |
 |---|---|
-| **x**, **P** at the start | `Start`, and the sizes of the biases of the `IMU` |
-| **F**, **Q** | the IMU, or `Coasting` without one |
+| **x**, **P** at the start | `Start`, and the sizes in `learns` |
+| **F**, **Q** | the IMU, or `Coasting` without one, and the random walks in `learns` |
 | *h*, **H** | the function of each other sensor |
 | **R** | the covariance in the message, or `noise` |
 
@@ -257,7 +246,8 @@ Jacobians are derived block by block with the same plus and minus, not value by 
 cancel are gone before any number is computed, so a zero is exactly zero. The result is Python code
 that takes about 0.03 ms per sensor.
 
-Without an IMU the state has 12 values: the turn rate takes the place of the biases.
+Without an IMU the state has 12 values: the turn rate takes the place of the biases. Errors that
+sensors learn are added to that, for example 3 values for a magnetometer.
 
 ## Known limits
 
@@ -273,8 +263,7 @@ Without an IMU the state has 12 values: the turn rate takes the place of the bia
   cannot tell above from below, and no filter can.
 - With an unknown heading, particles often get lost if a GPS reading is the very first message, before the IMU
   has measured any motion. If GPS and wheels start at the same time, list the wheels first in `Robot`.
-- Only the biases of the IMU are estimated. Other lasting errors, such as those of GPS, a wrong wheel radius or the field
-  of the robot, make the filter [too sure of itself](#errors-that-do-not-average-out).
+- If both the start velocity and the scale of the wheels are unknown, the EKF is too sure of the speed.
 - GPS that wanders off slowly, by less than 0.3 of the speed of the robot, is followed.
 - The simulation in `undrift.sim` draws measurements from the same sensor models the filter
   uses, with faults only where stated. Mounting errors are not simulated yet.

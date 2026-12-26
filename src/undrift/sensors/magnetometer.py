@@ -12,17 +12,28 @@ class Magnetometer(Sensor):
 
     ``field`` is the earth's field at this place as east, north and up, in the
     unit of the messages (tesla in ROS). Online calculators give it for a
-    latitude and longitude. The field of the robot itself has to be taken off the
-    messages before, or covered by the noise. ``noise`` is a fraction of the earth's field.
+    latitude and longitude. The field of the robot itself is learned while it
+    turns. ``noise``, ``bias`` and ``bias_walk`` are fractions of the earth's field.
     """
 
     dim = 3
     noise = 0.02
 
-    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None, *, field):
+    def __init__(
+        self,
+        topic,
+        at=None,
+        rpy_deg=(0.0, 0.0, 0.0),
+        noise=None,
+        *,
+        field,
+        bias=0.05,
+        bias_walk=1e-4,
+    ):
         super().__init__(topic, at, rpy_deg, noise)
         self.strength = float(np.linalg.norm(field))
         self.field = np.asarray(field, dtype=float) / self.strength
+        self.learns = {"bias": ((bias,) * 3, bias_walk)}
 
     def read(self, value, covariance=None):
         if covariance is not None:
@@ -33,4 +44,4 @@ class Magnetometer(Sensor):
         return z * self.strength
 
     def expected(self, x):
-        return self.R_mount.T @ x.rotation.T @ self.field
+        return self.R_mount.T @ (x.rotation.T @ self.field + self.own(x, "bias"))

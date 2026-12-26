@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .base import Sensor
+from .base import Sensor, fading
 
 
 class GPS(Sensor):
@@ -17,9 +17,12 @@ class GPS(Sensor):
     dim = 3
     noise = (0.5, 0.5, 1.0)
 
-    def __init__(self, topic, at=None, noise=None, frame=None):
+    def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
         super().__init__(topic, at, noise=noise)
         self.frame = frame
+        if np.any(offset):
+            size = (offset, offset, 2 * offset) if np.ndim(offset) == 0 else tuple(offset)
+            self.learns = {"offset": fading(size, offset_lasts)}
 
     def read(self, value, covariance=None):
         if self.frame is None or not np.all(np.isfinite(value)):
@@ -30,4 +33,5 @@ class GPS(Sensor):
         return z if self.frame is None else np.array(self.frame.to_latlon(z))
 
     def expected(self, x):
-        return x.position_at(self.at)
+        position = x.position_at(self.at)
+        return position + self.own(x, "offset") if self.learns else position

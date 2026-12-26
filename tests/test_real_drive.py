@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from undrift import GPS, Message, Robot, Start, Wheels, sim
+from undrift import GPS, Message, Robot, Start, Wheels, fading, sim
+from undrift.motion import CoastingMotion, StrapdownMotion
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "examples/nclt"))
 import nclt
@@ -23,9 +24,6 @@ def drive():
     ]
     position, yaw_deg = data["start"][:3], float(data["start"][3])
     start = Start(tuple(position), yaw_deg, position_std=5.0, yaw_std_deg=10.0)
-    messages = [
-        m._replace(value=m.value / nclt.WHEELS_SHOW) if m.topic == "/odom" else m for m in messages
-    ]
     messages.sort(key=lambda m: m.t)
     return nclt.Drive(messages, start, data["t"], data["position"], data["yaw"])
 
@@ -38,6 +36,8 @@ def test_better_than_gps_and_honest(drive):
     assert nclt.rms(error[track.t > 20]) < 0.85 * gps
     assert 0.2 < nclt.consistency(track, drive) < 2
     assert track.events == []
+    scale = track.estimates[-1].x["/odom scale"][0]
+    assert abs(scale - 0.08) < 0.04  # from the reference
 
 
 def test_particles_find_the_heading(drive):
@@ -74,17 +74,48 @@ def test_the_diagnosis_is_content_with_right_assumptions():
     assert len(track.diagnosis().splitlines()) == 1 + len(robot.sensors) + 2  # no hints
 
 
-def rover_sensors():
+def rover_sensors(**gps):
     from test_robots import IMU_FRONT
 
     from undrift import NoSideSlip
 
     return (
         IMU_FRONT,
-        GPS("/fix", at=(0.6, 0.0, 0.8)),
-        Wheels("/odom", at=(0, 0, 0)),
+        GPS("/fix", at=(0.6, 0.0, 0.8), **gps),
+        Wheels("/odom", at=(0, 0, 0), scale=0.1),
         NoSideSlip(at=(0, 0, 0)),
     )
+
+
+def test_offset_and_scale_are_learned_honestly():
+    truth = sim.rover_drive(60)
+    robot = Robot(*rover_sensors(offset=3.0, offset_lasts=30.0))
+    values, scales = [], []
+    for seed in range(6):
+        messages = sim.record(robot, truth, {"/fix": 1, "/odom": 20}, seed)
+        track = robot.run(messages, sim.uncertain_start(truth, seed, velocity_std=0.05))
+        values.append(sim.consistency(track, truth, [25, 58]))
+        scales.append(np.sqrt(track.estimates[-1].P[-1, -1]))
+    assert 0.5 < np.mean(values) < 1.7
+    assert max(scales) < 0.05  # known better than the 0.1 at the start
+
+
+@pytest.mark.parametrize("motion", [StrapdownMotion, CoastingMotion])
+def test_fading_jacobian_matches_numeric(motion):
+    robot = Robot(*rover_sensors(offset=3.0)) if motion is StrapdownMotion else None
+    if robot is None:
+        from test_no_imu import rover
+
+        robot = rover()
+        robot.sensors["/fix"].learns = {"offset": fading((3.0, 3.0, 6.0), 60.0)}
+    estimator = robot.estimator(Start(velocity=(1, 2, 3), yaw_deg=40))
+    x = estimator.x.plus(np.random.default_rng(0).normal(size=estimator.x.dim) * 0.3)
+    inputs = (np.array([0.3, -0.2, 0.9, 0.5, 1.0, 9.5]),) if motion is StrapdownMotion else ()
+    move = motion(*inputs, 0.01, estimator._fades)
+    numeric = np.empty((x.dim, x.dim))
+    for i, d in enumerate(np.eye(x.dim) * 1e-5):
+        numeric[:, i] = move(x.plus(d)).minus(move(x.plus(-d))) / 2e-5
+    np.testing.assert_allclose(move.jacobian(x), numeric, atol=1e-5)
 
 
 def test_gps_that_wanders_off_is_not_followed_while_the_wheels_agree():

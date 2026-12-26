@@ -10,16 +10,15 @@ the heading by 10 degrees.
 
 | | EKF | UKF |
 |---|---|---|
-| With magnetometer: error after 20 s (RMS) | 0.36 m | 0.36 m |
-| largest error | 0.97 m | 0.98 m |
-| Without: error after 20 s (RMS) | 1.22 m | 1.28 m |
-| largest error, just before surfacing | 3.78 m | 3.95 m |
+| With magnetometer: error after 20 s (RMS) | 0.12 m | 0.13 m |
+| largest error | 0.23 m | 0.23 m |
+| Without: error after 20 s (RMS) | 1.23 m | 1.29 m |
+| largest error, just before surfacing | 3.82 m | 3.99 m |
 
 **Without a magnetometer the error is one of the heading.** The short stretch at the surface is not
 enough to learn the bias of the gyro well, so the heading drifts under water. The magnetometer stops
-that, although the vehicle has a field of its own of up to 3 % of the earth's. undrift does not know that
-field, so the magnetometer gets a large noise (`noise=0.2`, chosen on this dive). Calibrating it before
-would be better.
+that, although the vehicle has a field of its own of up to 3 % of the earth's, which undrift learns
+in the turns.
 
 This is a single dive, and a friendly one for the magnetometer: the field is the same everywhere and
 that of the vehicle is constant. On a real vehicle the thruster currents change it. Two earlier

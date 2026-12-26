@@ -24,7 +24,7 @@ from undrift import (
     Wheels,
     sensor,
 )
-from undrift.estimator import CoastingEstimator, Estimator
+from undrift.estimator import CoastingEstimator, Estimator, add_learned
 from undrift.motion import GRAVITY, CoastingMotion, StrapdownMotion
 from undrift.state import State, skew, so3_exp
 
@@ -32,10 +32,10 @@ BEACON = np.array([20.0, 40.0, -15.0])
 SCALE = np.array([1.0, 2.0, 3.0])
 
 
-@sensor(dim=1, noise=0.2)
-def beacon_range(x):
+@sensor(dim=1, noise=0.2, learns={"offset": (1.0, 0.0)})
+def beacon_range(x, offset):
     """Distance to a buoy at a known position."""
-    return np.linalg.norm(x.position_at((0, 0, 0.3)) - BEACON)
+    return np.linalg.norm(x.position_at((0, 0, 0.3)) - BEACON) + offset[0]
 
 
 @sensor(dim=2, noise=(0.1, 0.2))
@@ -47,12 +47,12 @@ def odd(x):
     return np.stack([a, b])
 
 
-@sensor(dim=3, noise=0.1)
-def value_by_value(x):
+@sensor(dim=3, noise=0.1, learns={"scale_error": ((0.1, 0.1, 0.1), 0.0)})
+def value_by_value(x, scale_error):
     """Products and squares of each value, a turned vector and its length."""
-    v = x["position"] * (x.rotation.T @ x["velocity"]) / SCALE
+    v = (1 + scale_error) * (x.rotation.T @ x["velocity"]) / SCALE
     far = np.linalg.norm(x["position"] - BEACON) + np.linalg.norm(x["velocity"] + BEACON)
-    return v + 0.1 * x["position"] ** 2 - far * x.rotation[2]
+    return v + 0.1 * x["position"] ** 2 - far * x.rotation[2] + scale_error[1]
 
 
 @sensor(dim=1, noise=0.1)
@@ -179,7 +179,8 @@ def sections(robot, start=None):
 
 
 def some_state(robot, rng):
-    layout = Estimator.LAYOUT if robot.imus else CoastingEstimator.LAYOUT
+    base = Estimator.LAYOUT if robot.imus else CoastingEstimator.LAYOUT
+    layout = add_learned(base, max(s.stop for s in base.values()), robot)[0]
     size = max(s.stop for s in layout.values()) - 3
     x = State(so3_exp(rng.normal(size=3)), rng.normal(size=size), layout, rng.normal(size=3))
     if not robot.imus:
@@ -198,6 +199,12 @@ def symbols(x):
     for part, symbol in (("gyro_bias", "b_ω"), ("accel_bias", "b_a"), ("angular_velocity", "ω")):
         if part in x.layout:
             names[symbol] = x[part]
+    for name in x.layout:
+        topic, _, what = name.rpartition(" ")
+        if topic:
+            short = topic.split("/")[-1]
+            value = x[name] if len(x[name]) > 1 else x[name][0]
+            names[f"b_{short}" if what == "bias" else f"{what}_{short}"] = value
     return names
 
 
@@ -288,7 +295,8 @@ def full_robot():
 
 def test_sensors_with_the_same_ending_are_told_apart():
     text = str(full_robot().explain())
-    assert "Compass: /left/compass" in text and "Compass: /right/compass" in text
+    assert "b_left_compass" in text and "b_right_compass" in text
+    assert "bias of /left/compass" in text
 
 
 def test_what_cannot_be_a_formula_says_so_and_a_missing_mount_too():

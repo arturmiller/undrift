@@ -40,8 +40,8 @@ def cannot_be_recorded(x):
 
 ROBOT = Robot(
     IMU("/imu", at=(0.4, 0.0, 0.3)),
-    GPS("/fix", at=(0.6, 0.0, 0.8)),
-    Wheels("/odom", at=(0, 0, 0)),
+    GPS("/fix", at=(0.6, 0.0, 0.8), offset=3.0),
+    Wheels("/odom", at=(0, 0, 0), scale=0.1),
     NoSideSlip(at=(0, 0, 0)),
     Compass("/compass"),
     Magnetometer("/mag", at=(0, 0, 1), field=(0.2e-6, 18e-6, -46e-6)),

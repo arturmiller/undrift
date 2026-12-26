@@ -11,7 +11,7 @@ from collections import deque
 import numpy as np
 from cockpit import Cockpit, pose
 
-from undrift import DVL, GPS, IMU, Depth, Magnetometer, Message, Robot, Start
+from undrift import DVL, GPS, IMU, Depth, Learned, Magnetometer, Message, Robot, Start
 from undrift.motion import GRAVITY
 from undrift.sim import LAYOUT
 from undrift.state import State, rotation_from_rpy, so3_log
@@ -54,6 +54,11 @@ class Vehicle:
         self.path = deque(maxlen=3)  # the last poses, to differentiate them
         imu = robot.imus["/imu"]
         self.imu_bias = self.random.normal(size=6) * np.repeat(imu.bias, 3)
+        self.errors = {}  # what the sensors learn, for example the field of the vehicle itself
+        for topic, sensor in robot.sensors.items():
+            for name, values in sensor.learns.items():
+                std = np.atleast_1d(Learned(*values).std)
+                self.errors[f"{topic} {name}"] = self.random.normal(size=len(std)) * std
 
     def step(self, wanted, off=()) -> list[Message]:
         """Move on by one step. Returns what the sensors measure, except those in ``off``."""
@@ -82,7 +87,12 @@ class Vehicle:
         noise = np.repeat(imu.noise, 3) / np.sqrt(STEP) * self.random.normal(size=6)
         messages = [Message(t, imu.topic, np.concatenate([gyro, accel]) + self.imu_bias + noise)]
 
-        self.true = State(R, np.concatenate([(p2 - p0) / (2 * STEP), p]), LAYOUT, gyro)
+        layout, values = dict(LAYOUT), [(p2 - p0) / (2 * STEP), p]
+        for name, error in self.errors.items():
+            first = 3 + sum(map(len, values))
+            layout[name] = slice(first, first + len(error))
+            values.append(error)
+        self.true = State(R, np.concatenate(values), layout, gyro)
         for topic, sensor in self.robot.sensors.items():
             if topic in off or self.k % EVERY[topic]:
                 continue

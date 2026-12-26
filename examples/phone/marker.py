@@ -1,12 +1,13 @@
 """A square on the screen of the computer, seen by the camera of the phone.
 
 One picture tells where the camera is, seen from the square, if the size of the square and the
-angle of the lens are known. Both are only roughly known, and the noise has to cover that.
+angle of the lens are known. Both are only roughly known, so undrift learns them.
 """
 
 import cv2
 import numpy as np
 
+from undrift import Learned
 from undrift.sensors import Sensor
 
 NUMBER = 23
@@ -31,6 +32,13 @@ class Marker(Sensor):
 
     dim = 9
     noise = (0.02, 0.02, 0.04) + 6 * (0.1,)
+    learns = {
+        "place": Learned((0.15,) * 3),  # metres
+        "turn": Learned((0.15,) * 3),  # radians
+        "size": Learned(0.1),  # 0.1: it is 10 % larger than thought
+        "lens": Learned(0.08),
+        "delay": Learned(0.04),  # seconds
+    }
 
     def __init__(self, topic):
         super().__init__(topic, at=LENS)
@@ -41,10 +49,22 @@ class Marker(Sensor):
         """``rotation``: columns to the right, up, and out of the screen."""
         self.position, self.rotation = position, rotation
 
+    def pose(self, x):
+        """Where the square is, with what was learned."""
+        turn = self.own(x, "turn")
+        rotation = self.rotation + np.cross(turn, self.rotation.T).T
+        return self.position + self.own(x, "place"), rotation
+
     def expected(self, x):
+        position, rotation = self.pose(x)
+        delay = self.own(x, "delay")
         R = x.rotation @ self.R_mount
-        seen = [self.position - x.position_at(self.at), *self.rotation.T[:2]]
-        return np.concatenate([R.T @ v for v in seen])
+        seen = [position - x.position_at(self.at) + x.velocity * delay, *rotation.T[:2]]
+        w = self.R_mount.T @ x.angular_velocity
+        middle, right, up = (v + delay * np.cross(w, v) for v in (R.T @ v for v in seen))
+        size, lens = self.own(x, "size")[0], self.own(x, "lens")[0]
+        middle = middle * (1 - size) * np.array([1.0, 1.0, 1 - lens])
+        return np.concatenate([middle, right, up])
 
     def jacobian(self, x):  # the place of the square changes, so do not remember a formula
         return self.numeric_jacobian(x) if x.vector.ndim == 1 else super().jacobian(x)

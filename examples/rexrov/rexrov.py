@@ -27,8 +27,7 @@ def rexrov(magnetometer=True):
         GPS(f"{NAME}/fix", at=(0, 0, 0.8), frame=LocalFrame(*ZERO)),
     )
     if magnetometer:
-        # The vehicle has a field of its own, up to 3 % of the earth's. The large noise covers it.
-        robot.add(Magnetometer(f"{NAME}/magnetometer", at=(0, 0, 0), noise=0.2, field=FIELD))
+        robot.add(Magnetometer(f"{NAME}/magnetometer", at=(0, 0, 0), field=FIELD))
     return robot
 
 

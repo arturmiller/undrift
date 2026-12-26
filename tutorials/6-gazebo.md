@@ -136,7 +136,7 @@ rov = Robot(
     GPS("/fix", at=(-0.2, 0, 0.3), frame=LocalFrame(*ZERO)),
     DVL("/dvl", at=(0, 0, -0.14)),
     Depth("/depth", at=(-0.2, 0, 0)),
-    Magnetometer("/mag", at=(-0.1, 0, 0), noise=0.2, field=FIELD),
+    Magnetometer("/mag", at=(-0.1, 0, 0), field=FIELD),
 )
 
 run(rov, start, filter="ekf")
