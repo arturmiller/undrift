@@ -1,5 +1,6 @@
 """The code in README, guide and tutorials has to run, and links have to lead somewhere."""
 
+import ast
 import re
 from pathlib import Path
 
@@ -34,18 +35,16 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
     if page.name == "1-install.md":
         assert "Error: 0.20 m" in printed
     if page.name == "2-sensor.md":
+        assert "yaw: 20 degrees\ndifference: 30 degrees\nTrue\n" in printed
         errors = [float(e) for e in re.findall(r": +([\d.]+) m\n", printed)]
-        assert errors[6] == pytest.approx(264, rel=0.05)  # under water with nothing but a depth
-        del errors[6]
-        expected = [15.1, 1.5, 0.6, 0.2, 0.3, 1.5, 0.5, 3.7, 0.7]
-        np.testing.assert_allclose(errors, expected, atol=0.11)
+        np.testing.assert_allclose(errors, [15.1, 3.7, 0.7], atol=0.11)
         assert "H[p] = dᵀ/‖d‖" in printed
         assert names["direction"]("/x").dim == 2
     if page.name == "3-filter.md":
         errors = [float(e) for e in re.findall(r"([\d.]+) m\n", printed)]
         assert errors[3] > 10  # the EKF starts in the wrong direction and stays lost
         del errors[3]
-        expected = [0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 1.47, 0.29, 0.20]
+        expected = [0.20, 0.20, 0.20, 0.20, 1.47, 0.29]
         np.testing.assert_allclose(errors, expected, atol=0.011)
         normal = names["rover"]().run(names["messages"], names["start"], names["Careful"]())
         assert sim.rms(normal, names["truth"]) == pytest.approx(0.28, abs=0.011)
@@ -61,6 +60,38 @@ def test_tutorial_covers_all(kind, page):
     text = (ROOT / "tutorials" / page).read_text(encoding="utf-8")
     missing = [n for n in built_in if f"\n## {n}\n" not in text]
     assert built_in and not missing
+
+
+def without_docstrings(path):
+    """The lines of a file, but no docstrings and no empty lines."""
+    text = path.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    kinds = (ast.Module, ast.ClassDef, ast.FunctionDef)
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, kinds) and ast.get_docstring(node):
+            doc = node.body[0]
+            lines[doc.lineno - 1 : doc.end_lineno] = [""] * (doc.end_lineno - doc.lineno + 1)
+    return [line for line in lines if line]
+
+
+QUOTE = re.compile(r"```py\n# (\S+\.py)\n(.*?)```", re.S)
+QUOTES = [(page, *quote) for page in PAGES for quote in QUOTE.findall(page.read_text("utf-8"))]
+
+
+@pytest.mark.parametrize("page, source, quote", QUOTES, ids=lambda v: getattr(v, "name", None))
+def test_quoted_code_is_the_real_one(page, source, quote):
+    """Line by line. Only "..." may leave something out."""
+    lines = without_docstrings(ROOT / "src/undrift" / source)
+    quote = [line for line in quote.split("\n") if line]
+    at = lines.index(quote[0])
+    skipping = False
+    for line in quote:
+        if line.strip() == "...":
+            skipping = True
+            continue
+        at = lines.index(line, at) if skipping else at
+        assert lines[at] == line
+        at, skipping = at + 1, False
 
 
 def anchors(text):

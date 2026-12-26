@@ -1,27 +1,322 @@
 # 3. Filters
 
-A filter turns the readings of the sensors into one estimate. undrift has three: `"ekf"`, `"ukf"` and `"particles"`.
-The first half of this tutorial goes through them. In the second half you [make your own](#make-your-own). You do not
-need any of this to use undrift, because the default is right for almost every robot.
+Textbooks need many pages to bring orientations into a Kalman filter. In undrift the filters look like the ones on the
+first page, for plain vectors, because $\boxplus$ and $\boxminus$ do the rest. This tutorial shows the code of all
+three filters that undrift has, with the formulas behind it. At the end you [change one](#make-your-own).
+
+The [tutorial about sensors](2-sensor.md#box-plus-and-box-minus) explains $\boxplus$ and $\boxminus$. The code in the
+first part is copied from [src/undrift/filters](../src/undrift/filters), without its docstrings. `...` marks
+what is left out.
 
 ## What a filter does
 
-It keeps two things: the state `x`, its best guess, and the covariance `P`, how wrong the guess may be. Then it repeats
-two steps:
+It keeps two things: the state $\mathbf{x}$, its best guess, and the covariance $\mathbf{P}$, how wrong the guess may
+be. Then it repeats two steps:
 
 1. **Predict:** the robot has moved. Where is it now? The uncertainty grows.
 2. **Correct:** a sensor has measured something. Compare it with what you expected. The uncertainty shrinks.
 
-For the second step it weighs both by their uncertainty: a sure state hardly moves for a noisy reading, and an unsure
-one follows it. All three filters do this. They differ in how they deal with things that are not straight lines, such
-as a turn or a distance.
+There is only one place where it matters that the state is not a vector: wherever one is added or subtracted. So take
+the filter from the textbook and replace these signs:
 
-Try them on the rover of the [first tutorial](1-install.md):
+| | Textbook | undrift | Code |
+|---|---|---|---|
+| Change a state | $\mathbf{x} + \boldsymbol{\delta}$ | $\mathbf{x} \boxplus \boldsymbol{\delta}$ | `x.plus(d)` |
+| Compare two states | $\mathbf{x}_2 - \mathbf{x}_1$ | $\mathbf{x}_2 \boxminus \mathbf{x}_1$ | `x2.minus(x1)` |
+
+That also says what $\mathbf{P}$ is: the covariance of the small vector
+$\mathbf{x}_{\mathrm{true}} \boxminus \mathbf{x}$. It has three rows for the orientation, not nine for a matrix or
+four for a quaternion.
+
+A filter gets two functions, and never learns which robot or sensor is behind them:
+
+| In the code | Formula | What it is |
+|---|---|---|
+| `motion(x)` | $f(\mathbf{x})$ | the state after the motion |
+| `sensor(x)` | $h(\mathbf{x})$ | what the sensor should measure |
+| `motion.jacobian(x)`, `sensor.jacobian(x)` | $\mathbf{F}$, $\mathbf{H}$ | their derivatives |
+| `Q`, `R` | $\mathbf{Q}$, $\mathbf{R}$ | the noise of the motion and of the sensor |
+
+## The correction
+
+All filters share it, so it comes first:
+
+```py
+# filters/base.py
+class Filter:
+    ...
+    def correct(self, x, P, expected, z, R):
+        S = expected.spread + R
+        K = flip(np.linalg.solve(S, flip(expected.cross)))
+        P_new = P - K @ S @ flip(K)
+        return x.plus(rotate(K, z - expected.z)), 0.5 * (P_new + flip(P_new))
+```
+
+$$
+\begin{aligned}
+\mathbf{S} &= \mathbf{P}_{zz} + \mathbf{R} \\
+\mathbf{K} &= \mathbf{P}_{xz} \, \mathbf{S}^{-1} \\
+\mathbf{x} &\leftarrow \mathbf{x} \boxplus \mathbf{K} \left(\mathbf{z} - \hat{\mathbf{z}}\right) \\
+\mathbf{P} &\leftarrow \mathbf{P} - \mathbf{K} \, \mathbf{S} \, \mathbf{K}^\top
+\end{aligned}
+$$
+
+It gets an `Expected` with three values: the measurement to expect $\hat{\mathbf{z}}$ (`z`), its covariance
+$\mathbf{P}_{zz}$ (`spread`), and the covariance between state and measurement $\mathbf{P}_{xz}$ (`cross`). Then, line
+by line:
+
+1. $\mathbf{S}$ says how far off the measurement $\mathbf{z}$ may be: because of the state, and because of the noise
+   of the sensor.
+2. $\mathbf{K}$ weighs both. A sure state hardly moves for a noisy reading, and an unsure one follows it. `solve` is
+   the inverse, only more exact. `flip` is the transpose.
+3. The error $\mathbf{z} - \hat{\mathbf{z}}$ becomes a small vector for the state, and $\boxplus$ applies it. This is
+   the only line that differs from the textbook. It turns the orientation, moves the position and changes the biases,
+   all at once.
+4. The uncertainty shrinks. Half of the matrix and its transpose keeps it symmetric in spite of rounding.
+
+So a filter only has to answer two questions, one for each step: `predict` and `expect`.
+
+## EKF
+
+The **extended Kalman filter** replaces every curve by the straight line that touches it at the guess. This is the
+whole class:
+
+```py
+# filters/ekf.py
+class EKF(Filter):
+    def predict(self, x, P, motion, Q):
+        F = motion.jacobian(x)
+        return motion(x), F @ P @ flip(F) + Q
+
+    def expect(self, x, P, sensor):
+        H = sensor.jacobian(x)
+        cross = P @ flip(H)
+        return Expected(sensor(x), H @ cross, cross)
+```
+
+**Predict.** The state goes through $f$, and its error through the slope of $f$:
+
+$$
+\mathbf{x} \leftarrow f(\mathbf{x})
+\qquad
+\mathbf{P} \leftarrow \mathbf{F} \, \mathbf{P} \, \mathbf{F}^\top + \mathbf{Q}
+\qquad
+\mathbf{F} = \left. \frac{\partial \, \left(f\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) \boxminus f(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
+$$
+
+Read $\mathbf{F}$ as a question: if the guess is off by a small $\boldsymbol{\delta}$ before the motion, how far off
+is it afterwards? $\boxplus$ makes the error, and $\boxminus$ measures what has become of it.
+
+**Expect.** The same with $h$, whose result is a plain vector:
+
+$$
+\hat{\mathbf{z}} = h(\mathbf{x})
+\qquad
+\mathbf{P}_{xz} = \mathbf{P} \, \mathbf{H}^\top
+\qquad
+\mathbf{P}_{zz} = \mathbf{H} \, \mathbf{P} \, \mathbf{H}^\top
+\qquad
+\mathbf{H} = \left. \frac{\partial \, h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
+$$
+
+Eight lines, and not one of them knows that there is an orientation in the state. It is the default in undrift, and
+the fastest. Its weak point is the straight line: it only fits close to the guess.
+
+## UKF
+
+The **unscented Kalman filter** needs no derivatives. It tries several states around the guess and looks where they
+end up. This is where $\boxplus$ and $\boxminus$ show what they can do, because now states have to be spread out and
+averaged.
+
+```py
+# filters/ukf.py
+class UKF(Filter):
+    @staticmethod
+    def _deviations(P):
+        n = len(P)
+        L = np.linalg.cholesky(n * P).T
+        return np.concatenate([L, -L]), 1.0 / (2 * n)
+
+    def predict(self, x, P, motion, Q):
+        D, w = self._deviations(P)
+        x, E = mean(motion(x.plus(D)), w, motion(x))
+        return x, w * E.T @ E + Q
+
+    def expect(self, x, P, sensor):
+        D, w = self._deviations(P)
+        Z = sensor(x.plus(D))
+        z = Z.mean(axis=0)
+        return Expected(z, w * (Z - z).T @ (Z - z), w * D.T @ (Z - z))
+```
+
+**Spread out.** `_deviations` takes the root $\mathbf{L}$ of the covariance,
+$\mathbf{L} \mathbf{L}^\top = n \mathbf{P}$, where $n$ is the number of values in $\mathbf{P}$. Each column
+$\boldsymbol{\ell}_i$ is a step, there and back:
+
+$$
+\boldsymbol{\delta}_i = \boldsymbol{\ell}_i, \quad \boldsymbol{\delta}_{n+i} = -\boldsymbol{\ell}_i
+\qquad
+\mathbf{x}_i = \mathbf{x} \boxplus \boldsymbol{\delta}_i
+\qquad
+w = \frac{1}{2n}
+$$
+
+Together these $2n$ steps are just as wide as $\mathbf{P}$. `x.plus(D)` takes all of them at once, one in each row of
+`D`, and gives $2n$ states. Each of them has a valid orientation. With an ordinary plus, the turned ones would not.
+
+**Predict.** All states go through the real function $f$. The new guess is their mean, and the new covariance says how
+far they are from it:
+
+$$
+\mathbf{y}_i = f(\mathbf{x}_i)
+\qquad
+\mathbf{x} \leftarrow \mathrm{mean}\left(\mathbf{y}_i\right)
+\qquad
+\mathbf{P} \leftarrow \sum_i w \, \mathbf{e}_i \, \mathbf{e}_i^\top + \mathbf{Q}
+\qquad
+\mathbf{e}_i = \mathbf{y}_i \boxminus \mathbf{x}
+$$
+
+But what is the mean of orientations? You cannot add them up and divide. This function finds it with $\boxplus$ and
+$\boxminus$ alone:
+
+```py
+# filters/base.py
+def mean(states, weights, guess):
+    D = states.minus(guess)
+    weights = np.broadcast_to(weights, len(D))
+    for _ in range(3):
+        guess = guess.plus(weights @ D)
+        D = states.minus(guess)
+    return guess, D
+```
+
+$$
+\bar{\mathbf{x}} \leftarrow \bar{\mathbf{x}} \boxplus \sum_i w_i \left(\mathbf{y}_i \boxminus \bar{\mathbf{x}}\right)
+$$
+
+Start anywhere near. See how far each state is away, take the mean of these small vectors, which *are* vectors, and go
+there. For plain vectors one step would be exact. Here three are enough.
+
+**Expect.** All states go through $h$. Measurements are vectors, so an ordinary mean will do:
+
+$$
+\hat{\mathbf{z}} = \sum_i w \, h(\mathbf{x}_i)
+\qquad
+\mathbf{P}_{zz} = \sum_i w \left(h(\mathbf{x}_i) - \hat{\mathbf{z}}\right) \left(h(\mathbf{x}_i) - \hat{\mathbf{z}}\right)^\top
+\qquad
+\mathbf{P}_{xz} = \sum_i w \, \boldsymbol{\delta}_i \left(h(\mathbf{x}_i) - \hat{\mathbf{z}}\right)^\top
+$$
+
+Compare $\mathbf{P}_{xz}$ with the code: `D.T` holds the steps $\boldsymbol{\delta}_i$, `Z - z` what they have changed
+in the measurement. The UKF takes about three to four times as long as the EKF.
+
+## Particles
+
+Both filters so far have one guess. The **particle filter** has up to 1000, for a robot that does not know which way
+it looks. In undrift each particle is an EKF itself, with a state $\mathbf{x}_i$, a covariance $\mathbf{P}_i$ and a
+weight $w_i$. So the class builds on the other one, and predicting and correcting are done by `super()`:
+
+```py
+# filters/particles.py
+class Particles(EKF):
+    ...
+    def correct(self, x, P, expected, z, R):
+        if isinstance(expected, Expected):
+            return super().correct(x, P, expected, z, R)
+        cloud, each = expected.cloud, expected.each
+        states, covariances = super().correct(cloud.x, cloud.P, each, z, R)
+
+        # Those that expected something else lose weight
+        S, error = each.spread + R, z - each.z
+        d = np.sum(error * np.linalg.solve(S, error[..., None])[..., 0], axis=1)
+        log = np.log(cloud.weights) - 0.5 * (d + np.linalg.slogdet(S)[1])
+        weights = np.exp(log - log.max())
+        alive = weights > self.unlikely
+        weights = weights[alive] / weights[alive].sum()
+        return self._together(weights, states.pick(alive), covariances[alive], x)
+```
+
+**Weigh.** Every particle has expected a measurement $\hat{\mathbf{z}}_i$. The further off it was, compared with its
+uncertainty $\mathbf{S}_i$, the less it counts from now on:
+
+$$
+w_i \leftarrow w_i \, \frac{1}{\sqrt{\det \mathbf{S}_i}} \, \exp\left(-\tfrac{1}{2} \left(\mathbf{z} - \hat{\mathbf{z}}_i\right)^\top \mathbf{S}_i^{-1} \left(\mathbf{z} - \hat{\mathbf{z}}_i\right)\right)
+$$
+
+The code computes the logarithm, because the numbers become very small. `d` is the product in the exponent. Particles
+a million times less likely than the best one are dropped, and the rest is scaled so that the weights add up to 1.
+
+**Spread out.** Where do the particles come from? If a guess is too uncertain in its orientation or position, it is
+replaced by many that are more certain:
+
+```py
+# filters/particles.py
+class Particles(EKF):
+    ...
+    def _split(self, cloud, part):
+        ...
+        copies = max(1, self.n // len(cloud.weights))
+        i = np.repeat(np.arange(len(cloud.weights)), copies)
+        moves, size = self._moves(cloud, part)
+        moves = moves * np.sqrt(np.maximum(size - 0.5, 0.0) / size)[:, None, :]
+        dice = self.random.normal(size=(len(i), moves.shape[-1]))
+        x = cloud.x.pick(i).plus(np.einsum("nij,nj->ni", moves[i], dice))
+        return cloud.weights[i] / copies, x, (cloud.P - moves @ flip(moves))[i]
+```
+
+$$
+\mathbf{x}_i = \mathbf{x} \boxplus \mathbf{M} \, \mathbf{u}_i
+\qquad
+\mathbf{u}_i \sim \mathcal{N}\left(\mathbf{0}, \mathbf{I}\right)
+\qquad
+\mathbf{P}_i = \mathbf{P} - \mathbf{M} \, \mathbf{M}^\top
+$$
+
+$\mathbf{M}$ (`moves`) is the part of the uncertainty that is too much for one EKF. It is taken out of the covariance,
+and comes back as the distance between the particles. $\mathbf{u}_i$ is rolled with dice. Again $\boxplus$ makes a
+valid state out of each random vector, even if it turns the robot by 180 degrees.
+
+**Bring together.** The rest of undrift wants one estimate, not a thousand:
+
+```py
+# filters/particles.py
+class Particles(EKF):
+    ...
+    def _together(self, weights, states, covariances, guess):
+        x, D = mean(states, weights, guess)
+        apart = (weights * D.T) @ D
+        P = np.tensordot(weights, covariances, 1) + apart
+        P = 0.5 * (P + flip(P))
+        if any(self._size(x, apart, part) > 0.25 for part in self.limits):
+            x.cloud = Cloud(weights, states, covariances, P)
+        return x, P
+```
+
+$$
+\mathbf{x} = \mathrm{mean}\left(\mathbf{x}_i\right)
+\qquad
+\mathbf{P} = \sum_i w_i \, \mathbf{P}_i + \sum_i w_i \, \mathbf{d}_i \, \mathbf{d}_i^\top
+\qquad
+\mathbf{d}_i = \mathbf{x}_i \boxminus \mathbf{x}
+$$
+
+It is the same `mean` as in the UKF, now with weights. The uncertainty is that of the particles themselves, plus how
+far they are apart (`apart`). If they are no longer far apart, the cloud is dropped, and what is left is an ordinary
+EKF, just as fast.
+
+`x.cloud` is a free slot of the state for whatever a filter wants to remember. The
+[file](../src/undrift/filters/particles.py) has more that is not shown here: when to split, and what to do with
+sensors such as beacons, for which a whole circle is possible.
+
+## All three at work
+
+Take the rover of the [first tutorial](1-install.md):
 
 ```python
 import numpy as np
 
-from undrift import EKF, GPS, IMU, Expected, Filter, NoSideSlip, Robot, Start, Wheels, sim
+from undrift import EKF, GPS, IMU, NoSideSlip, Robot, Start, Wheels, sim
 
 
 def rover(**options):
@@ -49,36 +344,8 @@ ukf: 0.20 m
 particles: 0.20 m
 ```
 
-No difference, and that is the first lesson: if the start is roughly known, choose the fastest one. Each filter has a
-file of its own in [src/undrift/filters](../src/undrift/filters).
-
-## EKF
-
-The **extended Kalman filter** has one guess. It replaces every curve by the straight line that touches it at this
-guess. The slope of that line is the derivative, a matrix called Jacobian, and undrift derives it from your sensors.
-
-- **Good for:** almost everything. It is the default and the fastest, about 0.15 ms for each IMU reading.
-- **Watch out:** the straight line is only right close to the guess. If the heading at the start is wrong by more than
-  about 10 degrees, the filter becomes too sure of itself, and may never find the way back.
-
-Its [code](../src/undrift/filters/ekf.py) is what you write yourself [below](#an-ekf-in-ten-lines).
-
-## UKF
-
-The **unscented Kalman filter** has one guess, too, but no derivatives. It picks sample states around the guess, two
-for each direction in which it may be wrong, sends all of them through the real function, and looks where they end up.
-
-- **Good for:** a second opinion. If EKF and UKF disagree, the lines of the EKF are not good enough. Also for sensors
-  that have no useful derivative, for example because of a step.
-- **Watch out:** it takes about three to four times as long, and it needs to know the start as well as the EKF does.
-
-Its [code](../src/undrift/filters/ukf.py) is close to the one [below](#a-filter-without-derivatives).
-
-## Particles
-
-The **particle filter** has up to 1000 guesses at once. Each one predicts what the sensors should measure, and those
-that are wrong die out. Let the rover start without knowing which way it looks. It believes to look west, but in truth
-it looks east:
+If the start is roughly known, they agree, and the fastest one is the right one. Now the rover does not know which way
+it looks. It believes to look west, but in truth it looks east:
 
 ```python
 lost = Start(yaw_deg=180, yaw_std_deg=100, velocity_std=2)
@@ -93,23 +360,10 @@ ekf: 72.19 m
 particles: 0.20 m
 ```
 
-The EKF has one guess, and it was the wrong one. Among the particles there were some that looked east.
+180 degrees is not close to the guess, so the straight line of the EKF is of no use. Among the particles there were
+some that looked east. The picture shows the same with distances to beacons instead of GPS:
 
 ![Particles after one, two and three beacons](../docs/particles.png)
-
-*The same with distances to beacons instead of GPS. The first one leaves a circle, the second a few places, the third
-only the right one.*
-
-- **Good for:** a robot that does not know where it is or which way it looks.
-- **Watch out:** as long as it searches, an IMU reading takes about 4 ms. After that it is as fast as the EKF, because
-  in undrift each particle is a small EKF, and when all agree, one is left. It cannot
-  [smooth](../docs/guide.md#smoothing-a-recording) a recording, and it has some
-  [limits](../docs/guide.md#known-limits) of its own.
-
-Settings go into the filter: `filter=Particles(n=300, distance=2)`. The [code](../src/undrift/filters/particles.py) is
-the longest of the three.
-
-## Which one?
 
 | Your robot | Filter |
 |---|---|
@@ -119,49 +373,12 @@ the longest of the three.
 
 ## Make your own
 
-If you want to understand a filter, or try an idea, write one. It takes a few lines.
+You have seen all there is to it: a class with `predict` and `expect`. Copy the EKF, change what you like, and pass it
+to `run`. All sensors work with it, also [your own](2-sensor.md), and so do late messages, faulty sensors, `tune` and
+`smooth`. If you only want to change one method, inherit the others.
 
-### An EKF in ten lines
-
-You write two methods, one for each step: how the motion changes `x` and `P`, and what to expect from a sensor. This
-is a whole EKF:
-
-```python
-class MyFilter(Filter):
-    def predict(self, x, P, motion, Q):
-        F = motion.jacobian(x)
-        return motion(x), F @ P @ F.T + Q
-
-    def expect(self, x, P, sensor):
-        H = sensor.jacobian(x)
-        return Expected(sensor(x), H @ P @ H.T, P @ H.T)
-```
-
-| You get | What it is |
-|---|---|
-| `motion(x)` | the state after the motion |
-| `motion.jacobian(x)` | its derivative, how a small error before turns into one afterwards |
-| `Q` | the uncertainty that the motion adds |
-| `sensor(x)` | what the sensor should measure |
-| `sensor.jacobian(x)` | its derivative |
-
-`Expected` holds the expected measurement, its covariance, and the covariance between state and measurement.
-
-### Use it
-
-```python
-for filter in (MyFilter(), "ekf"):
-    track = rover().run(messages, start, filter)
-    print(f"{sim.rms(track, truth):.2f} m")
-```
-
-Both print `0.20 m`: your filter does the same as the built-in one. All sensors work with it, also
-[your own](2-sensor.md), and so do late messages, faulty sensors, `tune` and `smooth`.
-
-### Change something
-
-A Kalman filter believes every reading. Let one GPS reading in ten be wrong by 20 m, and see what happens. (undrift normally
-leaves such readings out. `patience=None` turns that off, so that the filter is on its own.)
+A Kalman filter believes every reading. Let one GPS reading in ten be wrong by 20 m, and see what happens. (undrift
+normally leaves such readings out. `patience=None` turns that off, so that the filter is on its own.)
 
 ```python
 def sometimes_wrong(t, value, random):
@@ -169,12 +386,12 @@ def sometimes_wrong(t, value, random):
 
 
 bad = sim.with_fault(messages, "/fix", sometimes_wrong)
-track = rover(patience=None).run(bad, start, MyFilter())
+track = rover(patience=None).run(bad, start)
 print(f"{sim.rms(track, truth):.2f} m")
 ```
 
-Now it is `1.47 m`. An idea: the more surprising a reading is, the less we trust it. That is the third method, `correct`,
-which you have not needed so far. It gets the measurement `z` and its noise `R`:
+Now it is `1.47 m`. An idea: the more surprising a reading is, the less we trust it. That is a matter of `correct`. It
+gets the measurement `z` and its noise `R`:
 
 ```python
 class Careful(EKF):
@@ -189,43 +406,8 @@ track = rover(patience=None).run(bad, start, Careful())
 print(f"{sim.rms(track, truth):.2f} m")
 ```
 
-`0.29 m`. Five lines, five times better. It has a price, though: without wrong readings `Careful` gives 0.28 m
-instead of 0.20 m, because it also mistrusts good ones.
-
-### A filter without derivatives
-
-Instead of using a derivative you can try several states around `x` and look where they end up. `x.plus(D)` makes many
-states at once, one for each row of `D`. `motion` and `sensor` take them all together, which is fast.
-
-```python
-class Samples(Filter):
-    def around(self, P):
-        """Two steps for each direction, there and back, that together are as wide as P."""
-        L = np.linalg.cholesky(len(P) * P).T
-        return np.vstack([L, -L])
-
-    def predict(self, x, P, motion, Q):
-        states, x = motion(x.plus(self.around(P))), motion(x)
-        for _ in range(3):
-            x = x.plus(states.minus(x).mean(axis=0))  # the mean of all
-        D = states.minus(x)
-        return x, D.T @ D / len(D) + Q
-
-    def expect(self, x, P, sensor):
-        D = self.around(P)
-        Z = sensor(x.plus(D))
-        z = Z.mean(axis=0)
-        return Expected(z, (Z - z).T @ (Z - z) / len(Z), D.T @ (Z - z) / len(Z))
-
-
-track = rover().run(messages, start, Samples())
-print(f"{sim.rms(track, truth):.2f} m")
-```
-
-This is an unscented Kalman filter, `"ukf"` in undrift, and again it is off by `0.20 m`.
-
-Why `plus` and `minus`, and not `+` and `-`? Because the state contains an orientation, and
-orientations are not vectors: 350 degrees and 20 degrees are 30 degrees apart, not 330.
+`0.29 m`. Five lines, five times better. It has a price, though: without wrong readings `Careful` gives 0.28 m instead
+of 0.20 m, because it also mistrusts good ones.
 
 ### Is it any good?
 
@@ -237,7 +419,7 @@ orientations are not vectors: 350 degrees and 20 degrees are 30 degrees apart, n
 ### One rule
 
 Do not store anything about the robot in `self`. When a message arrives late, undrift goes back in time, and `self`
-would not go with it. What you need to remember belongs in `x.cloud`, a free slot of the state. The [particle
-filter](../src/undrift/filters/particles.py) uses it for its particles.
+would not go with it. What you need to remember belongs in `x.cloud`, a free slot of the state. The
+[particle filter](../src/undrift/filters/particles.py) uses it for its particles.
 
 **Next:** [Steer an underwater vehicle](4-underwater.md)

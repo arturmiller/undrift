@@ -44,8 +44,8 @@ pip install git+https://github.com/arturmiller/undrift
 | | |
 |---|---|
 | [1. Install undrift](tutorials/1-install.md) | and find your first robot, in 5 minutes |
-| [2. Sensors](tutorials/2-sensor.md) | all that undrift knows, what each one adds, and how to make your own |
-| [3. Filters](tutorials/3-filter.md) | all three, when to use which, and how to make your own |
+| [2. Sensors](tutorials/2-sensor.md) | the code and the formulas of all ten, and how to make your own |
+| [3. Filters](tutorials/3-filter.md) | the code and the formulas of all three, and how to make your own |
 | [4. Steer an underwater vehicle](tutorials/4-underwater.md) | with the keyboard, and switch its sensors off |
 | [5. Your phone as a robot](tutorials/5-phone.md) | live, with nothing but its browser |
 | [6. An underwater world in Gazebo](tutorials/6-gazebo.md) | with ROS 2, and the curves of its sensors in a second window |
