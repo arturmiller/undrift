@@ -1,9 +1,8 @@
 """Describe a robot by its sensors and get a localization filter."""
 
 from .estimator import Estimate, Estimator
-from .filters import EKF, UKF, Expected, Filter
+from .filters import EKF, UKF, Expected, Filter, Particles
 from .geo import LocalFrame
-from .particles import Particles
 from .robot import Coasting, Message, Robot, Start, Track
 from .sensors import (
     DVL,

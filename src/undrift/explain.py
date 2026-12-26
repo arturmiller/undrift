@@ -16,8 +16,8 @@ import numpy as np
 
 from . import symbolic
 from .estimator import CoastingEstimator, Estimator, add_learned
-from .imu import VirtualIMU
 from .motion import GRAVITY
+from .sensors.virtual_imu import VirtualIMU
 from .symbolic import Expr, constant, expand, is_identity, is_zero, mat, neg, value_of
 
 NAMES = {  # LaTeX, plain text

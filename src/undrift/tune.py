@@ -17,7 +17,8 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .sensors import GPS, Learned, NoSideSlip, _BodyVelocity, fading
+from .sensors import GPS, Learned, NoSideSlip, fading
+from .sensors.body_velocity import _BodyVelocity
 from .watch import _seen_parts
 
 WITHHELD, SHOWN = 30.0, 15.0  # seconds, in turn

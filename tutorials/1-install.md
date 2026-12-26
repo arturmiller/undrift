@@ -81,4 +81,4 @@ This draws the drive of a rover that loses GPS for 40 seconds into `docs/rover_e
 
 undrift itself does not need ROS. To use it as a node, see [undrift_ros](../ros/undrift_ros/README.md).
 
-**Next:** [Make a sensor](2-sensor.md)
+**Next:** [Sensors](2-sensor.md)

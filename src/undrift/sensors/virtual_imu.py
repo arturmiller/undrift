@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .state import skew
+from ..state import skew
 
 
 class Setup(NamedTuple):

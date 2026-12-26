@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import undrift
 from undrift import Start, sim
 
 ROOT = Path(__file__).parent.parent
@@ -33,15 +34,33 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
     if page.name == "1-install.md":
         assert "Error: 0.20 m" in printed
     if page.name == "2-sensor.md":
-        errors = [float(e) for e in re.findall(r"([\d.]+) m\n", printed)]
-        np.testing.assert_allclose(errors[:3], [15.1, 3.7, 0.7], atol=0.11)
+        errors = [float(e) for e in re.findall(r": +([\d.]+) m\n", printed)]
+        assert errors[6] == pytest.approx(264, rel=0.05)  # under water with nothing but a depth
+        del errors[6]
+        expected = [15.1, 1.5, 0.6, 0.2, 0.3, 1.5, 0.5, 3.7, 0.7]
+        np.testing.assert_allclose(errors, expected, atol=0.11)
         assert "H[p] = dᵀ/‖d‖" in printed
         assert names["direction"]("/x").dim == 2
     if page.name == "3-filter.md":
         errors = [float(e) for e in re.findall(r"([\d.]+) m\n", printed)]
-        np.testing.assert_allclose(errors, [0.20, 0.20, 1.47, 0.29, 0.20], atol=0.011)
+        assert errors[3] > 10  # the EKF starts in the wrong direction and stays lost
+        del errors[3]
+        expected = [0.20, 0.20, 0.20, 0.18, 0.20, 0.20, 1.47, 0.29, 0.20]
+        np.testing.assert_allclose(errors, expected, atol=0.011)
         normal = names["rover"]().run(names["messages"], names["start"], names["Careful"]())
         assert sim.rms(normal, names["truth"]) == pytest.approx(0.28, abs=0.011)
+
+
+@pytest.mark.parametrize("kind, page", [("sensors", "2-sensor.md"), ("filters", "3-filter.md")])
+def test_tutorial_covers_all(kind, page):
+    """Each sensor and filter has a section of its own."""
+    bases = (undrift.sensors.Mounted, undrift.Filter)
+    built_in = [n for n, c in vars(getattr(undrift, kind)).items()
+                if isinstance(c, type) and issubclass(c, bases)
+                and n not in ("Mounted", "Sensor", "Filter")]  # fmt: skip
+    text = (ROOT / "tutorials" / page).read_text(encoding="utf-8")
+    missing = [n for n in built_in if f"\n## {n}\n" not in text]
+    assert built_in and not missing
 
 
 def anchors(text):
