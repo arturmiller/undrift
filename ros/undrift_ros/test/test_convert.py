@@ -1,5 +1,7 @@
 """Conversions between ROS messages and undrift."""
 
+from types import SimpleNamespace as Namespace
+
 import numpy as np
 import pytest
 from geometry_msgs.msg import TwistWithCovarianceStamped
@@ -67,6 +69,27 @@ def test_twist_for_wheels_and_dvl():
     dvl = to_message("/o", name, msg, DVL("/o", at=at))
     np.testing.assert_allclose(dvl.value, [1, 0, 0])
     np.testing.assert_allclose(dvl.covariance, np.diag([1, 2, 3]))
+
+
+def test_marine_acoustic_dvl():
+    # Not every ROS has this package, and only these fields count
+    msg = Namespace(
+        header=Namespace(stamp=Namespace(sec=3, nanosec=0)),
+        velocity=Namespace(x=1.0, y=0.1, z=-0.2),
+        velocity_covar=np.diag([1.0, 2, 3]).ravel(),
+        num_good_beams=4,
+    )
+    dvl = DVL("/dvl", at=(0, 0, 0))
+    args = ("/dvl", "marine_acoustic_msgs/msg/Dvl", msg, dvl)
+    m = to_message(*args)
+    assert m.t == 3
+    np.testing.assert_allclose(m.value, [1, 0.1, -0.2])
+    np.testing.assert_allclose(m.covariance, np.diag([1, 2, 3]))
+    msg.velocity_covar = np.full(9, -1.0)  # unknown
+    assert to_message(*args).covariance is None
+    msg.num_good_beams = 0  # no echo from the seabed
+    m = to_message(*args)
+    assert dvl.read(m.value, m.covariance) is None
 
 
 def test_magnetic_field():

@@ -120,6 +120,13 @@ def _posim_dvl(msg, sensor):
     return _twist(msg.velocity.twist, msg.velocity.covariance, sensor)
 
 
+@converter("marine_acoustic_msgs/msg/Dvl")
+def _marine_acoustic_dvl(msg, sensor):
+    if msg.num_good_beams == 0:  # it does not hear the seabed
+        return [np.nan] * 3, None
+    return _xyz(msg.velocity), _known(msg.velocity_covar, (3, 3))
+
+
 def quaternion(R) -> np.ndarray:
     """Rotation matrix to x, y, z, w."""
     K = np.array(

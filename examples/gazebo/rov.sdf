@@ -1,0 +1,295 @@
+<?xml version="1.0"?>
+<!-- A small underwater vehicle with six thrusters, and the sensors that undrift uses. -->
+<sdf version="1.10" xmlns:gz="http://gazebosim.org/schema">
+  <model name="rov">
+    <link name="body">
+      <!-- The weight sits below the middle, so the vehicle stays level by itself -->
+      <inertial>
+        <pose>0 0 -0.05 0 0 0</pose>
+        <mass>60.6</mass>
+        <inertia><ixx>1.5</ixx><iyy>2.4</iyy><izz>3.0</izz></inertia>
+      </inertial>
+      <!-- Gazebo takes the volume from here. 60 litres carry 0.3 kg more than the vehicle weighs -->
+      <collision name="volume"><geometry><box><size>0.6 0.4 0.25</size></box></geometry></collision>
+
+      <visual name="float_left">
+        <pose>0 0.13 0.1 0 1.5708 0</pose>
+        <geometry><capsule><radius>0.06</radius><length>0.5</length></capsule></geometry>
+        <material><ambient>0.95 0.72 0.05 1</ambient><diffuse>0.95 0.72 0.05 1</diffuse><specular>0.4 0.4 0.4 1</specular></material>
+      </visual>
+      <visual name="float_right">
+        <pose>0 -0.13 0.1 0 1.5708 0</pose>
+        <geometry><capsule><radius>0.06</radius><length>0.5</length></capsule></geometry>
+        <material><ambient>0.95 0.72 0.05 1</ambient><diffuse>0.95 0.72 0.05 1</diffuse><specular>0.4 0.4 0.4 1</specular></material>
+      </visual>
+      <visual name="deck">
+        <pose>0 0 0.1 0 0 0</pose>
+        <geometry><box><size>0.42 0.2 0.05</size></box></geometry>
+        <material><ambient>0.95 0.72 0.05 1</ambient><diffuse>0.95 0.72 0.05 1</diffuse><specular>0.4 0.4 0.4 1</specular></material>
+      </visual>
+      <visual name="tube">
+        <pose>0.02 0 -0.02 0 1.5708 0</pose>
+        <geometry><cylinder><radius>0.07</radius><length>0.5</length></cylinder></geometry>
+        <material><ambient>0.55 0.58 0.6 1</ambient><diffuse>0.55 0.58 0.6 1</diffuse><specular>0.6 0.6 0.6 1</specular></material>
+      </visual>
+      <visual name="window">
+        <pose>0.27 0 -0.02 0 0 0</pose>
+        <geometry><sphere><radius>0.068</radius></sphere></geometry>
+        <material><ambient>0.03 0.05 0.08 1</ambient><diffuse>0.03 0.05 0.08 1</diffuse><specular>0.9 0.9 0.9 1</specular></material>
+      </visual>
+      <visual name="side_left">
+        <pose>0 0.2 -0.03 0 0 0</pose>
+        <geometry><box><size>0.44 0.012 0.1</size></box></geometry>
+        <material><ambient>0.06 0.06 0.07 1</ambient><diffuse>0.06 0.06 0.07 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+      </visual>
+      <visual name="side_right">
+        <pose>0 -0.2 -0.03 0 0 0</pose>
+        <geometry><box><size>0.44 0.012 0.1</size></box></geometry>
+        <material><ambient>0.06 0.06 0.07 1</ambient><diffuse>0.06 0.06 0.07 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+      </visual>
+      <visual name="skid_left">
+        <pose>0 0.17 -0.14 0 1.5708 0</pose>
+        <geometry><capsule><radius>0.015</radius><length>0.52</length></capsule></geometry>
+        <material><ambient>0.06 0.06 0.07 1</ambient><diffuse>0.06 0.06 0.07 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+      </visual>
+      <visual name="skid_right">
+        <pose>0 -0.17 -0.14 0 1.5708 0</pose>
+        <geometry><capsule><radius>0.015</radius><length>0.52</length></capsule></geometry>
+        <material><ambient>0.06 0.06 0.07 1</ambient><diffuse>0.06 0.06 0.07 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+      </visual>
+      <visual name="antenna">
+        <pose>-0.2 0 0.21 0 0 0</pose>
+        <geometry><cylinder><radius>0.008</radius><length>0.2</length></cylinder></geometry>
+        <material><ambient>0.9 0.9 0.9 1</ambient><diffuse>0.9 0.9 0.9 1</diffuse><specular>0.1 0.1 0.1 1</specular></material>
+      </visual>
+      <visual name="lamps">
+        <pose>0.26 0 0.07 0 1.5708 0</pose>
+        <geometry><box><size>0.04 0.22 0.02</size></box></geometry>
+        <material><ambient>1 1 0.9 1</ambient><diffuse>1 1 0.9 1</diffuse><emissive>1 1 0.85 1</emissive></material>
+      </visual>
+      <light type="spot" name="lamp">
+        <pose>0.3 0 0.05 0 -1.2 0</pose>
+        <diffuse>1 0.97 0.85 1</diffuse><specular>0.2 0.2 0.2 1</specular>
+        <attenuation><range>14</range><constant>0.3</constant><linear>0.1</linear><quadratic>0.04</quadratic></attenuation>
+        <direction>0 0 -1</direction>
+        <spot><inner_angle>0.5</inner_angle><outer_angle>1.1</outer_angle><falloff>1</falloff></spot>
+        <cast_shadows>false</cast_shadows>
+      </light>
+
+      <!-- ============ Sensors. The same positions are in robot.py ============ -->
+
+      <!-- Turn rate and acceleration, 100 times per second -->
+      <sensor name="imu" type="imu">
+        <pose>0.1 0 0 0 0 0</pose>
+        <topic>/imu</topic>
+        <update_rate>100</update_rate>
+        <always_on>true</always_on>
+        <imu>
+          <angular_velocity>
+            <x><noise type="gaussian"><stddev>0.002</stddev><bias_mean>0.0010</bias_mean></noise></x>
+            <y><noise type="gaussian"><stddev>0.002</stddev><bias_mean>-0.0015</bias_mean></noise></y>
+            <z><noise type="gaussian"><stddev>0.002</stddev><bias_mean>0.0012</bias_mean></noise></z>
+          </angular_velocity>
+          <linear_acceleration>
+            <x><noise type="gaussian"><stddev>0.015</stddev><bias_mean>0.03</bias_mean></noise></x>
+            <y><noise type="gaussian"><stddev>0.015</stddev><bias_mean>-0.02</bias_mean></noise></y>
+            <z><noise type="gaussian"><stddev>0.015</stddev><bias_mean>0.04</bias_mean></noise></z>
+          </linear_acceleration>
+        </imu>
+      </sensor>
+
+      <!-- The field of the earth, in tesla -->
+      <sensor name="magnetometer" type="magnetometer">
+        <pose>-0.1 0 0 0 0 0</pose>
+        <topic>/mag</topic>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <magnetometer>
+          <x><noise type="gaussian"><stddev>3e-7</stddev><bias_mean>1.0e-6</bias_mean></noise></x>
+          <y><noise type="gaussian"><stddev>3e-7</stddev><bias_mean>-0.6e-6</bias_mean></noise></y>
+          <z><noise type="gaussian"><stddev>3e-7</stddev><bias_mean>0.8e-6</bias_mean></noise></z>
+        </magnetometer>
+      </sensor>
+
+      <!-- Gazebo has no sensor for water pressure. sensors.py makes a depth from this height -->
+      <sensor name="altimeter" type="altimeter">
+        <pose>-0.2 0 0 0 0 0</pose>
+        <topic>/height</topic>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+      </sensor>
+
+      <!-- In Gazebo it also works under water. sensors.py stops it there, and adds noise -->
+      <sensor name="gps" type="navsat">
+        <pose>-0.2 0 0.3 0 0 0</pose>
+        <topic>/gps</topic>
+        <update_rate>1</update_rate>
+        <always_on>true</always_on>
+      </sensor>
+
+      <!-- Doppler velocity log: four sound beams give the speed over the seabed -->
+      <sensor name="dvl" type="custom" gz:type="dvl">
+        <pose>0 0 -0.14 0 0 0</pose>
+        <topic>/dvl</topic>
+        <update_rate>5</update_rate>
+        <always_on>1</always_on>
+        <gz:dvl>
+          <type>phased_array</type>
+          <arrangement degrees="true">
+            <beam id="1"><aperture>2</aperture><rotation>45</rotation><tilt>30</tilt></beam>
+            <beam><aperture>2</aperture><rotation>135</rotation><tilt>30</tilt></beam>
+            <beam><aperture>2</aperture><rotation>-45</rotation><tilt>30</tilt></beam>
+            <beam><aperture>2</aperture><rotation>-135</rotation><tilt>30</tilt></beam>
+          </arrangement>
+          <tracking>
+            <bottom_mode>
+              <when>best</when>
+              <noise type="gaussian"><stddev>0.01</stddev></noise>
+              <visualize>true</visualize>
+            </bottom_mode>
+          </tracking>
+          <resolution>0.01</resolution>
+          <maximum_range>60</maximum_range>
+          <minimum_range>0.1</minimum_range>
+        </gz:dvl>
+      </sensor>
+    </link>
+
+    <!-- ============ The six thrusters ============ -->
+
+    <link name="front_left_propeller">
+      <pose degrees="true">0.25 0.2 -0.02 0 0 -45</pose>
+      <inertial><mass>0.1</mass><inertia><ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz></inertia></inertial>
+      <visual name="blade_1"><geometry><box><size>0.012 0.09 0.02</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+      <visual name="blade_2"><geometry><box><size>0.012 0.02 0.09</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+    </link>
+    <joint name="front_left" type="revolute">
+      <parent>body</parent><child>front_left_propeller</child>
+      <axis><xyz>1 0 0</xyz><limit><effort>1000</effort></limit></axis>
+    </joint>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>rov</namespace><joint_name>front_left</joint_name>
+      <fluid_density>1025</fluid_density><propeller_diameter>0.09</propeller_diameter>
+      <thrust_coefficient>0.4</thrust_coefficient><velocity_control>true</velocity_control>
+      <max_thrust_cmd>60</max_thrust_cmd><min_thrust_cmd>-60</min_thrust_cmd>
+    </plugin>
+
+    <link name="front_right_propeller">
+      <pose degrees="true">0.25 -0.2 -0.02 0 0 45</pose>
+      <inertial><mass>0.1</mass><inertia><ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz></inertia></inertial>
+      <visual name="blade_1"><geometry><box><size>0.012 0.09 0.02</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+      <visual name="blade_2"><geometry><box><size>0.012 0.02 0.09</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+    </link>
+    <joint name="front_right" type="revolute">
+      <parent>body</parent><child>front_right_propeller</child>
+      <axis><xyz>1 0 0</xyz><limit><effort>1000</effort></limit></axis>
+    </joint>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>rov</namespace><joint_name>front_right</joint_name>
+      <fluid_density>1025</fluid_density><propeller_diameter>0.09</propeller_diameter>
+      <thrust_coefficient>0.4</thrust_coefficient><velocity_control>true</velocity_control>
+      <max_thrust_cmd>60</max_thrust_cmd><min_thrust_cmd>-60</min_thrust_cmd>
+    </plugin>
+
+    <link name="rear_left_propeller">
+      <pose degrees="true">-0.25 0.2 -0.02 0 0 45</pose>
+      <inertial><mass>0.1</mass><inertia><ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz></inertia></inertial>
+      <visual name="blade_1"><geometry><box><size>0.012 0.09 0.02</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+      <visual name="blade_2"><geometry><box><size>0.012 0.02 0.09</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+    </link>
+    <joint name="rear_left" type="revolute">
+      <parent>body</parent><child>rear_left_propeller</child>
+      <axis><xyz>1 0 0</xyz><limit><effort>1000</effort></limit></axis>
+    </joint>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>rov</namespace><joint_name>rear_left</joint_name>
+      <fluid_density>1025</fluid_density><propeller_diameter>0.09</propeller_diameter>
+      <thrust_coefficient>0.4</thrust_coefficient><velocity_control>true</velocity_control>
+      <max_thrust_cmd>60</max_thrust_cmd><min_thrust_cmd>-60</min_thrust_cmd>
+    </plugin>
+
+    <link name="rear_right_propeller">
+      <pose degrees="true">-0.25 -0.2 -0.02 0 0 -45</pose>
+      <inertial><mass>0.1</mass><inertia><ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz></inertia></inertial>
+      <visual name="blade_1"><geometry><box><size>0.012 0.09 0.02</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+      <visual name="blade_2"><geometry><box><size>0.012 0.02 0.09</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+    </link>
+    <joint name="rear_right" type="revolute">
+      <parent>body</parent><child>rear_right_propeller</child>
+      <axis><xyz>1 0 0</xyz><limit><effort>1000</effort></limit></axis>
+    </joint>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>rov</namespace><joint_name>rear_right</joint_name>
+      <fluid_density>1025</fluid_density><propeller_diameter>0.09</propeller_diameter>
+      <thrust_coefficient>0.4</thrust_coefficient><velocity_control>true</velocity_control>
+      <max_thrust_cmd>60</max_thrust_cmd><min_thrust_cmd>-60</min_thrust_cmd>
+    </plugin>
+
+    <link name="up_left_propeller">
+      <pose degrees="true">0 0.14 0.05 0 -90 0</pose>
+      <inertial><mass>0.1</mass><inertia><ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz></inertia></inertial>
+      <visual name="blade_1"><geometry><box><size>0.012 0.09 0.02</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+      <visual name="blade_2"><geometry><box><size>0.012 0.02 0.09</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+    </link>
+    <joint name="up_left" type="revolute">
+      <parent>body</parent><child>up_left_propeller</child>
+      <axis><xyz>1 0 0</xyz><limit><effort>1000</effort></limit></axis>
+    </joint>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>rov</namespace><joint_name>up_left</joint_name>
+      <fluid_density>1025</fluid_density><propeller_diameter>0.09</propeller_diameter>
+      <thrust_coefficient>0.4</thrust_coefficient><velocity_control>true</velocity_control>
+      <max_thrust_cmd>60</max_thrust_cmd><min_thrust_cmd>-60</min_thrust_cmd>
+    </plugin>
+
+    <link name="up_right_propeller">
+      <pose degrees="true">0 -0.14 0.05 0 -90 0</pose>
+      <inertial><mass>0.1</mass><inertia><ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz></inertia></inertial>
+      <visual name="blade_1"><geometry><box><size>0.012 0.09 0.02</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+      <visual name="blade_2"><geometry><box><size>0.012 0.02 0.09</size></box></geometry>
+        <material><ambient>0.9 0.35 0.05 1</ambient><diffuse>0.9 0.35 0.05 1</diffuse></material></visual>
+    </link>
+    <joint name="up_right" type="revolute">
+      <parent>body</parent><child>up_right_propeller</child>
+      <axis><xyz>1 0 0</xyz><limit><effort>1000</effort></limit></axis>
+    </joint>
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <namespace>rov</namespace><joint_name>up_right</joint_name>
+      <fluid_density>1025</fluid_density><propeller_diameter>0.09</propeller_diameter>
+      <thrust_coefficient>0.4</thrust_coefficient><velocity_control>true</velocity_control>
+      <max_thrust_cmd>60</max_thrust_cmd><min_thrust_cmd>-60</min_thrust_cmd>
+    </plugin>
+
+    <!-- ============ Water and truth ============ -->
+
+    <!-- Drag of the water: linear, and growing with the square of the speed -->
+    <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
+      <link_name>body</link_name>
+      <xDotU>-12</xDotU><yDotV>-20</yDotV><zDotW>-25</zDotW>
+      <kDotP>-0.2</kDotP><mDotQ>-0.4</mDotQ><nDotR>-0.4</nDotR>
+      <xU>-15</xU><yV>-25</yV><zW>-35</zW><kP>-6</kP><mQ>-8</mQ><nR>-6</nR>
+      <xUabsU>-60</xUabsU><yVabsV>-110</yVabsV><zWabsW>-140</zWabsW>
+      <kPabsP>-8</kPabsP><mQabsQ>-10</mQabsQ><nRabsR>-10</nRabsR>
+    </plugin>
+
+    <!-- Where the vehicle really is. Only for steering and for comparing, undrift does not get it -->
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_topic>/truth</odom_topic>
+      <odom_frame>map</odom_frame>
+      <robot_base_frame>rov</robot_base_frame>
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>25</odom_publish_frequency>
+    </plugin>
+  </model>
+</sdf>
