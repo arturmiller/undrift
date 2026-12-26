@@ -62,7 +62,7 @@ def test_tutorial_covers_all(kind, page):
     assert built_in and not missing
 
 
-@pytest.mark.parametrize("page", PAGES, ids=name)
+@pytest.mark.parametrize("page", [*PAGES, ROOT / "docs/rexrov_equations.md"], ids=name)
 def test_github_can_show_the_formulas(page):
     """It reads the inside of plain dollars as Markdown, but not that of ```math and $`...`$."""
     text = page.read_text(encoding="utf-8")
