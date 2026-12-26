@@ -248,6 +248,14 @@ class _Writer:
         inner = self(e.args[0])
         return f"[{inner}]×" if self.plain else rf"\left[{inner}\right]_\times"
 
+    def _turn(self, e, wanted):
+        inner = self._skew(e, 0)
+        return f"exp({inner})" if self.plain else rf"\exp\left({inner}\right)"
+
+    def _turn_jacobian(self, e, wanted):
+        inner = self(e.args[0])
+        return f"J({inner})" if self.plain else rf"\mathbf{{J}}\left({inner}\right)"
+
     def _norm(self, e, wanted):
         inner = self(e.args[0])
         return f"‖{inner}‖" if self.plain else rf"\left\lVert {inner} \right\rVert"
@@ -721,6 +729,10 @@ def _angles(R) -> str:
     return ", ".join(f"{a + 0.0:g}°" for a in best)
 
 
+def _contains(e, op) -> bool:
+    return e.op == op or any(_contains(a, op) for a in e.args)
+
+
 def _parameters(e, found=None) -> dict:
     found = {} if found is None else found
     if e.op == "param" or e.op == "const" and isinstance(e.data, tuple):
@@ -759,6 +771,9 @@ def _correction(out, sensor, layout, topic):
         lines.append((rf"\mathbf{{H}}_{{{symbol(name, size=size)}}} &= {latex(M)}",
                       f"H[{symbol(name, True)}] = {text(M)}"))  # fmt: skip
     out.math([*lines, _measurement_noise(sensor)])
+    if any(_contains(M, "turn_jacobian") for M in blocks.values()):
+        out.text(r"$\mathbf{J}(\boldsymbol{\theta})$ is the left Jacobian of the turn "
+                 r"$\boldsymbol{\theta}$. For small turns it is about $\mathbf{I}$.")  # fmt: skip
     unseen = [f"${symbol(n)}$" for n, M in blocks.items() if is_zero(M)]
     if unseen:
         out.text(f"It says nothing about {' and '.join(unseen)}: that block is exactly zero.")

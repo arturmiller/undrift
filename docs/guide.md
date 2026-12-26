@@ -132,7 +132,7 @@ segway = Robot(
 )
 ```
 
-A DVL has a `scale` and a `bias`. Your own sensor brings whatever you give it, see
+A DVL has a `tilt`, a `scale` and a `bias`. Your own sensor brings whatever you give it, see
 [the tutorial](../tutorials/2-sensor.md#three-things-that-real-sensors-do). An error can only be found
 if another sensor gives it away, for example GPS that of a DVL.
 

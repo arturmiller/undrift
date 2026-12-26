@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from undrift.state import State, rotation_from_rpy, so3_exp, so3_log
+from undrift.state import State, rotation_from_rpy, so3_exp, so3_log, turn_jacobian
 
 LAYOUT = {"rotation": slice(0, 3), "velocity": slice(3, 6), "position": slice(6, 9)}
 
@@ -17,6 +17,17 @@ def test_log_inverts_exp(angle):
         axis = rng.normal(size=3)
         w = angle * axis / np.linalg.norm(axis)
         np.testing.assert_allclose(so3_log(so3_exp(w)), w, atol=1e-8)
+
+
+@pytest.mark.parametrize("angle", [0.0, 1e-9, 9.9e-4, 1.1e-3, 1.0, 3.0])
+def test_turn_jacobian_matches_numeric(angle):
+    axis = np.random.default_rng(0).normal(size=(5, 3))
+    w = angle * axis / np.linalg.norm(axis, axis=1)[:, None]
+    for one, J in zip(w, turn_jacobian(w), strict=True):
+        steps = 1e-5 * np.eye(3)
+        turns = [so3_log(so3_exp(one + d) @ so3_exp(one - d).T) / 2e-5 for d in steps]
+        np.testing.assert_allclose(J, np.transpose(turns), atol=1e-8)
+        np.testing.assert_allclose(turn_jacobian(one), J, atol=1e-14)
 
 
 def test_plus_and_minus_are_inverse():
