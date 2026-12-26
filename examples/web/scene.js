@@ -22,7 +22,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
 const length = a => Math.hypot(...a);
 const NEAR = 0.05;  // nothing closer to the camera is drawn
-let eye, axes, W, H;
+let eye, axes, W, H, dock = 0;  // dock: pixels at the right that are used for something else
 
 function aim(target) {
   const a = camera.heading + camera.turn + Math.PI, c = Math.cos(camera.tilt);
@@ -60,7 +60,7 @@ function grid(center, z, color, alpha, step) {
 
 function fit() {  // to the window
   const ratio = devicePixelRatio || 1;
-  W = innerWidth; H = innerHeight;
+  W = innerWidth - dock; H = innerHeight;
   if (view.width != W * ratio || view.height != H * ratio) {
     view.width = W * ratio; view.height = H * ratio; view.style.width = W + "px"; view.style.height = H + "px";
   }

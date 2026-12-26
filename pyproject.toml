@@ -18,7 +18,7 @@ keywords = ["robotics", "localization", "sensor-fusion", "kalman-filter"]
 plot = ["matplotlib>=3.7"]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "matplotlib>=3.7", "cryptography>=42", "segno>=1.6"]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "matplotlib>=3.7", "cryptography>=42", "segno>=1.6", "opencv-python-headless>=4.8"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

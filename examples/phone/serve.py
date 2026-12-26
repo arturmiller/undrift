@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["undrift", "cryptography", "segno"]
+# dependencies = ["undrift", "cryptography", "opencv-python-headless>=4.8", "segno"]
 #
 # [tool.uv.sources]
 # undrift = { path = "../..", editable = true }
@@ -25,9 +25,11 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import numpy as np
 import segno
+from marker import drawing
 from phone import Phone
-from pretend import Pretended, table, walk
+from pretend import WIDTH, Pretended, stage, table, walk
 
 HERE = Path(__file__).parent
 SCENE = HERE.parent / "web/scene.js"
@@ -35,17 +37,42 @@ LARGEST = 4_000_000  # bytes in one message
 
 
 class Demo:
-    def __init__(self, filter="ekf"):
+    def __init__(self, filter="ekf", record=None):
         self.phone, self.off, self.lock = Phone(filter), (), threading.Lock()
-        self.heard = 0.0
+        self.heard, self.record = 0.0, record
 
-    def from_phone(self, news):
+    def _write(self, **what):
+        if self.record:
+            line = json.dumps(what, default=lambda value: value.tolist())
+            print(line, file=self.record, flush=True)
+
+    def from_phone(self, body, _=None):
+        news = json.loads(body)
         with self.lock:
+            self._write(news=news)
             self.heard = time.monotonic()
             self.phone.take(news, self.off)
             return self.phone.state()
 
-    def from_viewer(self, wishes):
+    def from_camera(self, picture, headers):
+        """A JPEG picture. It is searched for the marker and then forgotten."""
+        t, size = float(headers["X-Time"]), self.phone.size
+        found = self.phone.eye.find(picture, size)
+        with self.lock:
+            if headers["X-Session"] == self.phone.session:
+                self._write(size=size, t=t, found=found)
+                self.phone.use(t, found, self.off)
+        return {}
+
+    def from_marker(self, body, _):
+        """The page that shows the marker says how large it is, in metres."""
+        size = json.loads(body)["size"]
+        with self.lock:
+            self.phone.resize(min(max(float(size), 0.01), 2.0))
+        return {}
+
+    def from_viewer(self, body, _):
+        wishes = json.loads(body)
         with self.lock:
             self.off = tuple(wishes["off"])
             if wishes.get("again"):
@@ -72,7 +99,7 @@ def handler(files, answer_to):
                 return self.answer(b"", "text/plain", 404)
             message = self.rfile.read(size)
             try:
-                state = answer_to[self.path](json.loads(message))
+                state = answer_to[self.path](message, self.headers)
             except Exception:
                 traceback.print_exc()
                 return self.answer(b"", "text/plain", 500)
@@ -174,7 +201,8 @@ def start(demo, address=None, plain=False, port=8443, viewer_port=8000):
     """Start both pages. Returns their addresses: for the phone, for this computer."""
     secret = "/" + secrets.token_urlsafe(6)  # keeps others in the network out
     for_phone = handler(
-        {secret: ((HERE / "phone.html").read_bytes(), "text/html")}, {secret: demo.from_phone}
+        {secret: ((HERE / "phone.html").read_bytes(), "text/html")},
+        {secret: demo.from_phone, secret + "/camera": demo.from_camera},
     )
     if plain:
         port = listen("127.0.0.1", port, for_phone)
@@ -189,22 +217,55 @@ def start(demo, address=None, plain=False, port=8443, viewer_port=8000):
     page = page.replace("<!-- link -->", link)
     files = {
         "/": (page.encode(), "text/html"),
+        "/marker": (
+            (HERE / "marker.html").read_text().replace("<!-- marker -->", drawing()).encode(),
+            "text/html",
+        ),
         "/scene.js": (SCENE.read_bytes(), "text/javascript"),
     }
-    viewer_port = listen("127.0.0.1", viewer_port, handler(files, {"/": demo.from_viewer}))
+    viewer_port = listen(
+        "127.0.0.1",
+        viewer_port,
+        handler(files, {"/": demo.from_viewer, "/marker": demo.from_marker}),
+    )
     return link, f"http://localhost:{viewer_port}"
+
+
+def replay(demo, file):
+    """Play a file from ``--record``, as fast as it was."""
+    begin = None
+    for line in map(json.loads, file):
+        with demo.lock:
+            if "news" in line:
+                t = max((row[0] for row in line["news"]["motion"]), default=None)
+                demo.heard = time.monotonic()
+                demo.phone.take(line["news"], demo.off)
+            else:
+                t = None
+                demo.phone.resize(line["size"])
+                found = [(np.array(p), np.array(R), s) for p, R, s in line["found"]]
+                demo.phone.use(line["t"], found, demo.off)
+        if t is not None:
+            begin = time.monotonic() - t if begin is None else begin
+            time.sleep(max(0.0, begin + t - time.monotonic()))
 
 
 def pretend(demo, path):
     """Without a phone: play a recording that does not exist."""
-    seconds = {table: 30, walk: 125}[path]
+    seconds = {table: 30, walk: 125, stage: 32}[path]
+    demo.phone.size = WIDTH if path is stage else None
+    demo.phone.resize = lambda _: None
     while True:
         phone, begin = Pretended(path, seconds, gps=path is walk), time.monotonic()
         session, t = str(begin), 0.0
         while t < seconds:
             time.sleep(0.05)
             now = time.monotonic() - begin
-            demo.from_phone(phone.news(t, now) | {"session": session})
+            with demo.lock:
+                demo.heard = time.monotonic()
+                demo.phone.take(phone.news(t, now) | {"session": session}, demo.off)
+                for taken, image in phone.pictures(t, now) if path is stage else ():
+                    demo.phone.look(taken, image, demo.off)
             t = now
 
 
@@ -213,11 +274,13 @@ def main():
     parser.add_argument("--address", help="of this computer, if the guess is wrong")
     parser.add_argument("--plain", action="store_true", help="http, for a tunnel or a cable")
     parser.add_argument("--filter", default="ekf", choices=["ekf", "ukf", "particles"])
-    parser.add_argument("--pretend", choices=["table", "walk"], help="without a phone")
+    parser.add_argument("--pretend", choices=["table", "walk", "stage"], help="no phone")
+    parser.add_argument("--record", type=argparse.FileType("w"), help="write what comes to a file")
+    parser.add_argument("--replay", type=argparse.FileType("r"), help="play such a file again")
     options = parser.parse_args()
-    demo = Demo(options.filter)
+    demo = Demo(options.filter, options.record)
     link, viewer = start(demo, options.address, options.plain)
-    if not options.pretend:
+    if not options.pretend and not options.replay:
         segno.make(link, error="l").terminal(compact=True)
         print(f"Scan this with the phone, or open {link}")
         if not options.plain:
@@ -226,7 +289,9 @@ def main():
     webbrowser.open(viewer)
     try:
         if options.pretend:
-            pretend(demo, {"table": table, "walk": walk}[options.pretend])
+            pretend(demo, {"table": table, "walk": walk, "stage": stage}[options.pretend])
+        if options.replay:
+            replay(demo, options.replay)
         threading.Event().wait()
     except KeyboardInterrupt:
         pass

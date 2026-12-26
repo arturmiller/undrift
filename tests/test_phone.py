@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -55,6 +56,60 @@ def test_a_walk_with_gps():
     assert np.median(angle) < 10
 
 
+def on_stage(change=lambda picture: picture, off=(), size=0.15, seconds=26):
+    """Errors in metres after each tenth of a second. The heading at the start is anything."""
+    pretended = pretend.Pretended(pretend.stage, seconds + 1, iphone=True, seed=5)
+    phone, times, errors, turn = Phone(), [], [], None
+    phone.resize(size)  # it is 0.155 m wide
+    for t in np.arange(0, seconds, 0.1):
+        phone.take(pretended.news(t, t + 0.1), off)
+        for taken, picture in pretended.pictures(t, t + 0.1):
+            phone.look(taken, change(picture), off)
+        state = phone.state()
+        if "estimate" not in state:
+            continue
+        i = np.searchsorted(pretended.t, state["t"])
+        if turn is None:
+            D = state["estimate"]["rotation"] @ pretended.rotation[i].T
+            a = np.arctan2(D[1, 0], D[0, 0])
+            turn = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        error = state["estimate"]["position"] - turn @ pretended.position[i]
+        times.append(state["t"])
+        errors.append(np.linalg.norm(error))
+    return np.array(times), np.array(errors), state
+
+
+def sideways(picture):
+    image = cv2.imdecode(np.frombuffer(picture, np.uint8), cv2.IMREAD_GRAYSCALE)
+    return cv2.imencode(".jpg", cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE))[1].tobytes()
+
+
+@pytest.mark.parametrize("change", [lambda picture: picture, sideways])
+def test_the_marker_keeps_the_position(change):
+    t, errors, state = on_stage(change)
+    assert errors[(t > 5) & (t < 13)].max() < 0.15
+    assert errors[(t > 17) & (t < 19)].max() > 0.3  # looks away
+    assert errors[t > 21].max() < 0.1  # sees it again
+    assert state["marker"]["lens"] == pytest.approx(0.82, abs=0.04)
+
+
+def test_the_marker_can_be_switched_off():
+    t, errors, state = on_stage(off=("Marker",), seconds=14)
+    assert errors.max() > 0.3
+    assert state["marker"]
+
+
+def test_pictures_without_a_marker():
+    phone, pretended = Phone(), pretend.Pretended(pretend.table, 3.0)
+    phone.take(pretended.news(0, 2))
+    grey = cv2.imencode(".jpg", np.full((90, 120), 90, np.uint8))[1].tobytes()
+    for picture in (grey, b"not a picture"):
+        for size in (None, 0.1):
+            phone.resize(size)
+            phone.look(1.5, picture)
+    assert phone.state()["marker"] is None
+
+
 def test_coarse_fixes_are_not_used():
     phone, pretended = Phone(), pretend.Pretended(pretend.table, 6.0)
     news = pretended.news(0, 3) | {"gps": [[2.0, 48.1, 11.5, 500.0, 35.0, 20.0, None, None]]}
@@ -77,10 +132,12 @@ def test_the_pages():
     link, viewer = serve.start(demo, address="127.0.0.1", port=8543, viewer_port=8865)
     trusting = ssl._create_unverified_context()
 
-    def ask(url, message=None):
-        body = None if message is None else json.dumps(message).encode()
+    def ask(url, message=None, **headers):
+        plain = message is None or isinstance(message, bytes)
+        body = message if plain else json.dumps(message).encode()
         tls = trusting if url.startswith("https") else None
-        with urllib.request.urlopen(url, body, timeout=5, context=tls) as answer:
+        request = urllib.request.Request(url, body, headers)
+        with urllib.request.urlopen(request, timeout=5, context=tls) as answer:
             return answer.read()
 
     assert b"devicemotion" in ask(link) and link.encode() in ask(viewer)
@@ -91,6 +148,10 @@ def test_the_pages():
     assert state["still"] and np.shape(state["estimate"]["rotation"]) == (3, 3)
     assert demo.off == ("GPS",)
     assert "estimate" not in json.loads(ask(viewer, {"off": [], "again": True}))
+    assert b"<path" in ask(viewer + "/marker")
+    ask(viewer + "/marker", {"size": 0.12})
+    ask(link + "/camera", b"no picture", **{"X-Time": "1.5", "X-Session": "pretended"})
+    assert json.loads(ask(viewer, {"off": []}))["shown"]
     for wrong in (link[:-1], link.rsplit("/", 1)[0] + "/"):
         with pytest.raises(urllib.error.HTTPError):
             ask(wrong, {})

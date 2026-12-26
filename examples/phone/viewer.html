@@ -28,6 +28,12 @@
   #sensors small { margin-left: auto; color: var(--soft); }
   kbd { font: inherit; color: var(--soft); min-width: 1ch; }
   #again { margin-top: 12px; width: 100%; }
+  #dock { position: fixed; right: 0; top: 0; height: 100vh; width: 44vw; border: 0; background: #fff; }
+  .docked #sensors { right: calc(44vw + 16px); }
+  .docked #scan { right: 44vw; }
+  .docked #events { left: calc(28vw); }
+  #marker { right: 16px; bottom: 16px; display: flex; gap: 8px; padding: 8px; }
+  .docked #marker { right: calc(44vw + 16px); }
   #scale { left: 16px; bottom: 16px; color: var(--soft); }
   #scan { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
           background: var(--back); text-align: center; padding: 16px; }
@@ -53,6 +59,8 @@
 <div class="panel" id="sensors"><h2>Switch sensors off</h2></div>
 <div class="panel" id="events" role="status"></div>
 <div class="panel" id="scale"></div>
+<iframe id="dock" src="/marker" title="Marker for the camera of the phone"></iframe>
+<div class="panel" id="marker"><button id="hide">Hide marker</button><button id="apart">Marker in its own window</button></div>
 <div id="scan">
   <h1>Scan this with your phone</h1>
   <!-- code -->
@@ -94,17 +102,41 @@ function listSensors() {
 const note = (name, text) => document.querySelector(`[data-sensor="${name}"] small`).textContent = off.has(name) ? "" : text;
 const meters = v => v < 1 ? `${(v * 100).toFixed(0)} cm` : `${v.toFixed(v < 10 ? 2 : 0)} m`;
 
+const laptop = new Shape().box([-0.16, -0.11, -0.005], [0.16, 0.11, 0]).box([-0.16, -0.12, 0], [0.16, -0.11, 0.21]);
+const square = new Shape().plate([-0.5, -0.5, 0.001], [0.5, -0.5, 0.001], [0.5, 0.5, 0.001], [-0.5, 0.5, 0.001]);
+let target = null;  // what the view turns around
+
+function showMarker(where) {  // "dock", "apart" or "none"
+  $("dock").hidden = where != "dock"; document.body.classList.toggle("docked", where == "dock");
+  $("dock").src = where == "dock" ? "/marker" : "about:blank";
+  dock = where == "dock" ? innerWidth * 0.44 : 0;
+  $("hide").textContent = where == "dock" ? "Hide marker" : "Show marker"; $("hide").blur();
+}
+$("hide").onclick = () => showMarker($("dock").hidden ? "dock" : "none");
+$("apart").onclick = () => { showMarker("none"); open("/marker", "marker", "popup,width=700,height=760"); };
+addEventListener("resize", () => { if (!$("dock").hidden) dock = innerWidth * 0.44; });
+showMarker("dock");
+
 function draw() {
   fit();
   g.fillStyle = "#101a20"; g.fillRect(0, 0, W, H);
-  const {estimate} = state, at = estimate.position;
+  const {estimate, marker} = state, at = estimate.position;
   if (!camera.chosen) {  // show where the phone was lately
-    const reach = Math.max(0.3, ...trail.slice(-1200).map(p => length(sub(p, at))));
+    const reach = Math.max(0.3, ...trail.slice(-1200).map(p => length(sub(p, at))),
+                           marker ? 0.8 * length(sub(marker.position, at)) : 0);
     camera.distance += (Math.min(60, 2.2 * reach) - camera.distance) * 0.05;
   }
-  aim(at);
-  const step = [0.1, 0.5, 1, 5, 10, 50, 100].find(s => s * 9 > camera.distance) ?? 500, ground = -0.1;
-  grid(at, ground, "#8fb3bf", 0.75, step);
+  // With a marker the computer stays in place and the phone moves, seen from behind the phone
+  const middle = marker ? add(at, marker.position).map(v => v / 2) : at;
+  if (marker && !target) {
+    camera.turn = 0.4;
+    camera.heading = Math.atan2(marker.position[1] - at[1], marker.position[0] - at[0]);
+  }
+  target = marker && target ? add(target, sub(middle, target).map(v => 0.04 * v)) : middle;
+  aim(target);
+  if (!marker) target = null;
+  const step = [0.1, 0.5, 1, 5, 10, 50, 100].find(s => s * 9 > camera.distance) ?? 500, ground = marker ? marker.position[2] - 0.12 : -0.1;
+  grid(target ?? at, ground, "#8fb3bf", 0.75, step);
   $("scale").textContent = `One square is ${meters(step)}`;
   const foot = [at[0], at[1], ground];
   stroke(ESTIMATE, 1, 0.5, () => line(at, foot));
@@ -115,6 +147,11 @@ function draw() {
   for (const f of fixes) {
     const c = seen(f.slice(0, 3));
     if (c[2] > NEAR) { g.beginPath(); g.arc(...flat(c), 3, 0, 7); g.fill(); }
+  }
+  if (marker) {
+    solid(laptop, marker, 210);
+    wire(square, {position: marker.position, rotation: marker.rotation}, "#fff", marker.size);
+    if (marker.seen) stroke(GPS, 1.5, 0.8, () => line(at, marker.position));
   }
   // From far away the phone is drawn larger than it is
   const scale = Math.max(1, camera.distance / 1.1), out = estimate.rotation.map(r => r[2]);
@@ -137,6 +174,7 @@ function numbers() {
   $("tilt").textContent = `${(Math.acos(Math.max(-1, Math.min(1, rotation[2][2]))) * 180 / Math.PI).toFixed(0)}°`;
   $("rate").textContent = `${state.rate.toFixed(0)} per second`;
   note("GPS", state.accuracy == null ? "no signal" : `± ${state.accuracy.toFixed(0)} m${state.coarse ? ", unused" : ""}`);
+  note("Marker", !state.shown ? "none shown" : state.marker?.seen ? "in view" : state.marker ? "not in view" : "not seen yet");
   note("Standing still", state.still ? "now" : "");
   const events = state.silent > 2 ? "No news from the phone. Is its page still open?" : state.events.join("\n");
   if ($("events").innerText != events) $("events").innerText = events;

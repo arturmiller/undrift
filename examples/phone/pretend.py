@@ -1,6 +1,8 @@
 """A pretended phone, to try the demo and the tests without a real one."""
 
+import cv2
 import numpy as np
+from marker import BACK, CELLS, LENS, NUMBER
 
 from undrift import LocalFrame
 from undrift.motion import GRAVITY
@@ -30,6 +32,51 @@ def wave(t):
     )
     R = _rotations(0.6 * on * np.sin(3.1 * t), 0.5 * on * np.sin(2.3 * t), on * np.sin(1.7 * t))
     return position, R
+
+
+def stage(t):
+    """In front of a computer: upright, moved around, turned away from 14 to 20 s, put back."""
+    on = _step(t, 4, 1) * (1 - _step(t, 27, 1))
+    position = np.stack(
+        [
+            0.25 * on * np.sin(0.9 * (t - 4)),
+            0.35 * on * np.sin(1.3 * (t - 4)),
+            0.12 * on * np.sin(2.1 * (t - 4)),
+        ],
+        -1,
+    )
+    away = np.radians(75) * (_step(t, 14, 1) - _step(t, 19, 1))
+    look = _rotations(0.1 * on * np.sin(1.7 * t), 0.15 * on * np.sin(1.1 * t) - 0.1, away)
+    upright = np.array([[0, 0, -1.0], [0, 1, 0], [1, 0, 0]])  # the back looks to the east
+    return position, look @ upright
+
+
+SCREEN = np.array([1.1, 0.1, -0.1])  # the middle of the marker for `stage`
+TILTED = np.array([[0, 0.34, -0.94], [-1, 0, 0], [0, 0.94, 0.34]])  # right, up, out of the screen
+WIDTH = 0.155  # metres
+
+
+def picture(position, rotation, focal=0.82, size=(720, 960), noise=None):
+    """What the camera sees of the marker, as a JPEG file. Upright, ``size``: width, height."""
+    book = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    cell = 40
+    page = np.full(((CELLS + 2) * cell,) * 2, 255, np.uint8)
+    page[cell:-cell, cell:-cell] = cv2.aruco.generateImageMarker(book, NUMBER, CELLS * cell)
+    n, half = len(page), WIDTH / 2 * (CELLS + 2) / CELLS
+    corners = np.array([[-half, half], [half, half], [half, -half], [-half, -half]])
+    there = SCREEN + corners @ TILTED[:, :2].T
+    seen = (there - position - rotation @ LENS) @ rotation @ BACK
+    image = np.full(size[::-1], 90, np.uint8)
+    if np.all(seen[:, 2] > 0.05):
+        f, middle = focal * max(size), (np.array(size) - 1) / 2
+        flat = seen[:, :2] / seen[:, 2:] * f + middle
+        square = np.array([[0, 0], [n, 0], [n, n], [0, n]]) - 0.5
+        M = cv2.getPerspectiveTransform(square.astype(np.float32), flat.astype(np.float32))
+        cv2.warpPerspective(page, M, size, image, cv2.INTER_AREA, cv2.BORDER_TRANSPARENT)
+    image = cv2.GaussianBlur(image, (0, 0), 1.0)
+    if noise is not None:
+        image = np.clip(image + noise.normal(0, 4, image.shape), 0, 255).astype(np.uint8)
+    return cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 60])[1].tobytes()
 
 
 def walk(t):
@@ -109,6 +156,13 @@ class Pretended:
             lat, lon, height = frame.to_latlon(self.position[i] + error)
             rows.append([t, lat, lon, height, 5.0, 8.0, np.hypot(*v), course])
         return rows
+
+    def pictures(self, t0, t1, every=0.1, late=0.11):
+        """The time and the picture. Cameras are slow, so what it shows is older than its time."""
+        rng = np.random.default_rng(round(t0 * 1000))
+        for t in np.arange(np.ceil(t0 / every), np.ceil(t1 / every)) * every:
+            i = np.searchsorted(self.t, t - late)
+            yield t, picture(self.position[i], self.rotation[i], noise=rng)
 
     def news(self, t0, t1):
         """What the phone sends between two times. GPS arrives a second late."""
