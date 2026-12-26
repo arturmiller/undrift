@@ -22,7 +22,7 @@ from undrift import GPS, IMU, Message, NoSideSlip, Robot, Start, Wheels
 URL = "https://s3.us-east-2.amazonaws.com/nclt.perl.engin.umich.edu"
 CACHE = Path.home() / ".cache/undrift/nclt"
 LOOKED_AT = ("2013-01-10", "2012-01-08", "2012-06-15", "2012-11-17")  # while developing
-UNTOUCHED = ("2012-04-29", "2012-09-28", "2013-04-05")
+UNTOUCHED = ("2012-04-29", "2012-09-28", "2013-04-05", "2012-08-04", "2013-02-23")
 
 # The dataset has x forward, y right, z down, and north, east, down for the world.
 FLU = np.array([1.0, -1.0, -1.0])

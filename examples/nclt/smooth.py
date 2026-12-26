@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from plotting import COLORS, GRID, INK, MUTED, SHADE
 
-DAYS = sorted([*nclt.LOOKED_AT, *nclt.UNTOUCHED, "2012-08-04", "2013-02-23"])
+DAYS = sorted([*nclt.LOOKED_AT, *nclt.UNTOUCHED])
 
 
 def row(day) -> str:

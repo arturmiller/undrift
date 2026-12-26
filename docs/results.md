@@ -38,66 +38,53 @@ Reproduce with `uv run examples/rover.py`, `uv run examples/auv.py` and
 ## A real robot
 
 The [NCLT dataset](https://robots.engin.umich.edu/nclt) of the University of Michigan: a Segway with
-an IMU, wheels and a cheap GPS, 31 km on seven days, outdoors and through buildings. The reference
+an IMU, wheels and a cheap GPS, 42 km on nine days, outdoors and through buildings. The reference
 comes from laser scans and RTK GPS, which the filter does not get. Horizontal errors, RMS:
 
 | Day | Length | GPS alone | Defaults | Consistency | undrift | Consistency | undrift, whole drive |
 |---|---|---|---|---|---|---|---|
-| 2013-01-10 | 1.1 km | 6.0 m | 6.3 m | 266.9 | 4.0 m | 0.5 | 4.0 m |
-| 2012-01-08 | 6.5 km | 9.5 m | 10.0 m | 336.5 | 4.7 m | 1.0 | 4.8 m |
-| 2012-06-15 | 4.1 km | 4.9 m | 5.2 m | 121.4 | 3.9 m | 0.8 | 5.0 m |
-| 2012-11-17 | 5.8 km | 13.8 m | 6.6 m | 186.8 | 3.9 m | 0.9 | 4.2 m |
-| 2012-04-29 | 3.2 km | 4.7 m | 5.7 m | 168.5 | 3.9 m | 0.6 | 3.9 m |
-| 2012-09-28 | 5.6 km | 7.4 m | 6.2 m | 198.8 | 3.4 m | 0.5 | 3.7 m |
-| 2013-04-05 | 4.5 km | 23.6 m | 15.8 m | 1787.3 | 9.6 m | 2.3 | 10.9 m |
+| 2013-01-10 | 1.1 km | 6.0 m | 6.2 m | 214.3 | 4.1 m | 1.7 | 4.3 m |
+| 2012-01-08 | 6.5 km | 9.5 m | 10.1 m | 402.0 | 4.8 m | 2.7 | 4.9 m |
+| 2012-06-15 | 4.1 km | 4.9 m | 5.7 m | 164.1 | 3.6 m | 1.7 | 4.8 m |
+| 2012-11-17 | 5.8 km | 13.8 m | 7.0 m | 222.7 | 2.8 m | 0.9 | 3.2 m |
+| 2012-04-29 | 3.2 km | 4.7 m | 5.9 m | 204.9 | 4.6 m | 2.4 | 4.7 m |
+| 2012-09-28 | 5.6 km | 7.4 m | 6.0 m | 150.9 | 3.8 m | 1.5 | 3.8 m |
+| 2013-04-05 | 4.5 km | 23.6 m | 16.1 m | 2550.8 | 6.2 m | 2.9 | 8.9 m |
+| 2012-08-04 | 5.5 km | 10.6 m | 8.1 m | 610.3 | 4.2 m | 2.0 | 6.0 m |
+| 2013-02-23 | 5.2 km | 13.9 m | 14.5 m | 804.6 | 14.4 m | 20.0 | 13.4 m |
 
-*Defaults* leaves all settings but the GPS noise (3 m) as they are, *undrift* lets the filter learn
-the errors [as described in the guide](guide.md#errors-that-do-not-average-out), with the same settings on all days. Both are compared with the GPS at the times when it has a fix, the last column
-is for the whole drive. *Consistency* is 1 if the filter states its uncertainty correctly.
+*Defaults* leaves all settings but the GPS noise (3 m) as they are, *undrift* has larger ones for the GPS and the
+IMU [as described in the guide](guide.md#errors-that-do-not-average-out), the same on all days. For both, the
+wheels are calibrated once, with one factor for all days from the reference of the first four. Both are
+compared with the GPS at the times when it has a fix, the last column is for the whole drive. *Consistency* is 1
+if the filter states its uncertainty correctly.
 
-undrift was developed with the first four days. **The last three were used only after that.** On the
-last day the GPS wanders off slowly for minutes, and the filter follows it.
+The settings were chosen with the first four days. **The last five were used only after that.** On 2013-04-05 the GPS
+wanders off slowly for minutes, and the filter follows it. On 2013-02-23 undrift is no better than the GPS alone, and
+does not notice.
 
 ![NCLT](nclt.png)
 
 Reproduce with `uv run examples/nclt/nclt.py`, which downloads about 100 MB per day.
 
-**The same without tuning by hand.** `segway.tune` started from the defaults and got the 17 minutes
-of 2013-01-10, without the reference. It found `accel_noise=0.85` instead of 0.0015, a GPS with
-`noise=0.6, offset=3` and the scale of the wheels. With these settings on the other days:
-
-| Day | GPS alone | Defaults | Consistency | Tuned | Consistency | By hand |
-|---|---|---|---|---|---|---|
-| 2012-01-08 | 9.5 m | 10.0 m | 336.5 | 5.6 m | 3.0 | 4.7 m |
-| 2012-04-29 | 4.7 m | 5.7 m | 168.5 | 4.2 m | 1.7 | 3.9 m |
-| 2012-06-15 | 4.9 m | 5.2 m | 121.4 | 3.7 m | 1.6 | 3.9 m |
-| 2012-09-28 | 7.4 m | 6.2 m | 198.8 | 4.5 m | 1.9 | 3.4 m |
-| 2012-11-17 | 13.8 m | 6.6 m | 186.8 | 4.2 m | 2.2 | 3.9 m |
-| 2013-04-05 | 23.6 m | 15.8 m | 1787.3 | 9.7 m | 4.7 | 9.6 m |
-| 2012-08-04 | 10.6 m | 8.8 m | 730.6 | 4.6 m | 1.9 | 5.1 m |
-| 2013-02-23 | 13.9 m | 14.6 m | 947.6 | 9.6 m | 6.7 | 9.3 m |
-
-`tune` itself was developed with the first six of these days, the last two were new. The tuned filter
-is still somewhat too sure of itself. Reproduce with `uv run examples/nclt/tune.py`.
-
 ## Smoothing
 
-The same drives and settings by hand as above, plus two more days. Horizontal error for the whole drive, RMS:
+The same drives and settings as above. Horizontal error for the whole drive, RMS:
 
 | Day | Filter | Consistency | Smoothed | Consistency |
 |---|---|---|---|---|
-| 2012-01-08 | 4.8 m | 1.0 | 3.5 m | 1.3 |
-| 2012-04-29 | 3.9 m | 0.7 | 2.7 m | 0.7 |
-| 2012-06-15 | 5.0 m | 0.8 | 4.1 m | 0.9 |
-| 2012-08-04 | 8.3 m | 1.9 | 10.0 m | 4.4 |
-| 2012-09-28 | 3.7 m | 0.5 | 2.5 m | 0.6 |
-| 2012-11-17 | 4.2 m | 0.9 | 3.0 m | 1.1 |
-| 2013-01-10 | 4.0 m | 0.5 | 3.1 m | 0.7 |
-| 2013-02-23 | 8.9 m | 2.6 | 8.1 m | 4.2 |
-| 2013-04-05 | 10.9 m | 2.3 | 8.8 m | 2.8 |
+| 2012-01-08 | 4.9 m | 2.7 | 3.1 m | 3.3 |
+| 2012-04-29 | 4.7 m | 2.4 | 3.0 m | 2.8 |
+| 2012-06-15 | 4.8 m | 1.7 | 2.6 m | 1.2 |
+| 2012-08-04 | 6.0 m | 2.0 | 6.0 m | 4.6 |
+| 2012-09-28 | 3.8 m | 1.5 | 2.6 m | 1.8 |
+| 2012-11-17 | 3.2 m | 0.9 | 2.2 m | 1.5 |
+| 2013-01-10 | 4.3 m | 1.7 | 3.6 m | 3.2 |
+| 2013-02-23 | 13.4 m | 20.0 | 11.7 m | 33.9 |
+| 2013-04-05 | 8.9 m | 2.9 | 5.1 m | 9.1 |
 
-Eight drives get better. The one of 2012-08-04 gets worse: it ends with GPS readings that are 70 m off, and nothing
-after them could correct that. In its first 68 of 80 minutes the smoother is better, too (3.1 m instead of 3.9 m).
+Eight drives get better, on average from 6.0 m to 4.4 m for all nine. The one of 2012-08-04 does not: it ends with GPS
+readings that are 70 m off, and nothing after them could correct that. The smoothed track is more often too sure of itself.
 
 ![Error of a real drive](smooth.png)
 
@@ -106,7 +93,7 @@ Reproduce with `uv run examples/nclt/smooth.py table`, without `table` for the f
 ## RexROV in Gazebo
 
 A dive in POSIM, a simulator that shares no code with undrift: 153 m, 174 seconds of it without
-GPS, with a start heading that is 10 degrees off. The EKF is off by 0.12 m RMS, and by 1.23 m
+GPS, with a start heading that is 10 degrees off. The EKF is off by 0.36 m RMS, and by 1.22 m
 without the magnetometer. See [examples/rexrov](../examples/rexrov/README.md).
 
 ![RexROV](rexrov_ekf.png)
@@ -115,12 +102,12 @@ On the same dive the EKF of robot_localization, with its best noise setting, com
 
 | Error (RMS) | robot_localization | undrift |
 |---|---|---|
-| Magnetometer, sensors as they are | 1.56 m | 0.12 m |
-| Magnetometer, gyro and compass calibrated beforehand | 0.41 m | 0.12 m |
-| No magnetometer, gyro calibrated beforehand | 1.22 m | 1.23 m |
+| Magnetometer, sensors as they are | 1.56 m | 0.36 m |
+| Magnetometer, gyro and compass calibrated beforehand | 0.41 m | 0.36 m |
+| No magnetometer, gyro calibrated beforehand | 1.22 m | 1.22 m |
 
-undrift got the sensors as they are in all three. It learns their errors itself, which makes the
-difference. [How the comparison was made](../examples/rexrov/robot_localization/README.md), and how fair
+undrift got the sensors as they are in all three. It estimates the bias of the gyro itself, and gives the
+uncalibrated magnetometer a large noise, chosen on this dive. [How the comparison was made](../examples/rexrov/robot_localization/README.md), and how fair
 it is.
 
 ## Not knowing the start
@@ -141,9 +128,9 @@ is possible, all unknown means in addition that the position is off by 30 m. *Fo
 | All unknown, 3 beacons | Particles | 23 of 24 | 0.10 m | 0.8 |
 
 The real Segway, first five minutes of 2013-01-10, with 12 random headings at the start: the particles find
-the right one every time within 20 seconds. The horizontal error is 4.5 to 4.6 m after two minutes, with
-the true heading it is 4.3 m. The EKF gets there in 9 cases (4.5 to 5.7 m). If the start is
-the wrong way round, by more than 160 degrees, its error is 14 to 21 m.
+the right one every time within 35 seconds. The horizontal error is 3.9 to 4.0 m after two minutes, with
+the true heading it is 3.5 m. The EKF gets there in 7 cases (3.9 to 5.5 m) and nearly in 2 (7.5 and 9.5 m). If the start is
+the wrong way round, by more than 160 degrees, its error is 17 to 91 m.
 
 Reproduce with `uv run examples/lost.py` and `uv run examples/nclt/heading.py`.
 

@@ -98,7 +98,7 @@ vessel.add(Compass("/heading"))
 ```
 
 In the simulated AUV a magnetometer brings the error just before surfacing from 2.20 m down to
-0.30 m (24 dives, EKF).
+0.27 m (24 dives, EKF). There it is calibrated.
 
 ## Faulty sensors
 
@@ -136,7 +136,8 @@ segway = Robot(
 ```
 
 That looks like a lot, but IMU and wheels carry the robot from one second to the next, and the GPS only has to keep
-them from drifting. On [real drives](results.md#a-real-robot) it is what makes the filter honest about its error.
+them from drifting. On eight of nine [real drives](results.md#a-real-robot) it
+brings the consistency from several hundred down to 1 to 3, where 1 is ideal.
 
 `print(track.diagnosis())` tells whether the assumptions hold, without a true position:
 
