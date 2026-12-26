@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>undrift: where is the phone?</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --back: #101a20; --panel: #17262ed9; --line: #34505c; --text: #e8f1f2; --soft: #a9bfc6; --estimate: #5fe0ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; overflow: hidden; background: var(--back); color: var(--text);
+         font: 15px/1.4 system-ui, sans-serif; }
+  #view { position: fixed; inset: 0; display: block; cursor: grab; touch-action: none; }
+  .panel { position: fixed; background: var(--panel); border-radius: 10px; padding: 12px 14px; }
+  #numbers { left: 16px; top: 16px; width: 270px; }
+  #sensors { right: 16px; top: 16px; width: 212px; }
+  #events { left: 50%; top: 16px; transform: translateX(-50%); max-width: 40vw; padding: 8px 14px; }
+  #events:empty { display: none; }
+  h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 0; }
+  dt { color: var(--soft); } dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+  dl .big { font-size: 22px; line-height: 1.3; color: var(--text); }
+  button { font: inherit; color: inherit; background: none; border: 1px solid var(--line);
+           border-radius: 7px; padding: 5px 9px; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+  button.off { color: var(--soft); text-decoration: line-through; border-style: dashed; }
+  #sensors button { display: flex; width: 100%; gap: 10px; align-items: center; margin-top: 4px; }
+  #sensors small { margin-left: auto; color: var(--soft); }
+  kbd { font: inherit; color: var(--soft); min-width: 1ch; }
+  #again { margin-top: 12px; width: 100%; }
+  #scale { left: 16px; bottom: 16px; color: var(--soft); }
+  #scan { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
+          background: var(--back); text-align: center; padding: 16px; }
+  #scan svg { border-radius: 12px; max-height: 60vh; width: auto; }
+  #scan h1 { margin: 0; font-size: 26px; } #scan p { margin: 0; color: var(--soft); max-width: 60ch; }
+  #scan code { color: var(--text); overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="The phone in space"></canvas>
+<div class="panel" id="numbers">
+  <dl>
+    <dt class="big">Distance</dt><dd class="big" id="far"></dd>
+    <dt>Expected error</dt><dd id="unsure"></dd>
+    <dt>Height</dt><dd id="height"></dd>
+    <dt>Speed</dt><dd id="speed"></dd>
+    <dt>Tilt</dt><dd id="tilt"></dd>
+    <dt>Motion sensors</dt><dd id="rate"></dd>
+  </dl>
+  <button id="again">Start again from here</button>
+</div>
+<div class="panel" id="sensors"><h2>Switch sensors off</h2></div>
+<div class="panel" id="events" role="status"></div>
+<div class="panel" id="scale"></div>
+<div id="scan">
+  <h1>Scan this with your phone</h1>
+  <!-- code -->
+  <p><code><!-- link --></code></p>
+  <p id="hint">Both have to be in the same network. The phone will warn that it does not know this computer: go on anyway, then tap Start.</p>
+</div>
+<script src="/scene.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ESTIMATE = "#5fe0ff", GPS = "#ffc23d";
+const off = new Set();
+let state = null, trail = [], fixes = [], again = false;
+Object.assign(camera, {turn: 0.75, tilt: 0.55, distance: 0.8, heading: -Math.PI / 2, nearest: 0.3, farthest: 2000});
+
+// 15 cm long, x to its top, z out of the screen
+const phone = new Shape().box([-0.075, -0.036, -0.004], [0.075, 0.036, 0.004]);
+const screen = new Shape().plate([-0.069, -0.032, 0.0045], [0.069, -0.032, 0.0045], [0.069, 0.032, 0.0045], [-0.069, 0.032, 0.0045]);
+const camera_ = new Shape().box([0.045, 0.008, -0.007], [0.068, 0.03, -0.004]);
+
+function toggle(name) {
+  off.has(name) ? off.delete(name) : off.add(name);
+  document.querySelector(`[data-sensor="${name}"]`)?.classList.toggle("off", off.has(name));
+}
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const name = state?.sensors?.[+e.key - 1];
+  if (name) toggle(name);
+});
+$("again").onclick = () => { again = true; $("again").blur(); };
+function listSensors() {
+  state.sensors.forEach((name, i) => {
+    const b = document.createElement("button");
+    b.dataset.sensor = name;
+    b.innerHTML = `<kbd>${i + 1}</kbd> ${name}<small></small>`;
+    b.onclick = () => { toggle(name); b.blur(); };
+    $("sensors").append(b);
+  });
+}
+const note = (name, text) => document.querySelector(`[data-sensor="${name}"] small`).textContent = off.has(name) ? "" : text;
+const meters = v => v < 1 ? `${(v * 100).toFixed(0)} cm` : `${v.toFixed(v < 10 ? 2 : 0)} m`;
+
+function draw() {
+  fit();
+  g.fillStyle = "#101a20"; g.fillRect(0, 0, W, H);
+  const {estimate} = state, at = estimate.position;
+  if (!camera.chosen) {  // show where the phone was lately
+    const reach = Math.max(0.3, ...trail.slice(-1200).map(p => length(sub(p, at))));
+    camera.distance += (Math.min(60, 2.2 * reach) - camera.distance) * 0.05;
+  }
+  aim(at);
+  const step = [0.1, 0.5, 1, 5, 10, 50, 100].find(s => s * 9 > camera.distance) ?? 500, ground = -0.1;
+  grid(at, ground, "#8fb3bf", 0.75, step);
+  $("scale").textContent = `One square is ${meters(step)}`;
+  const foot = [at[0], at[1], ground];
+  stroke(ESTIMATE, 1, 0.5, () => line(at, foot));
+  const recent = trail.slice(-3000);
+  stroke("#000", 1, 0.35, () => { for (let i = 1; i < recent.length; i++) line([...recent[i - 1].slice(0, 2), ground], [...recent[i].slice(0, 2), ground]); });
+  stroke(ESTIMATE, 2.5, 0.9, () => { for (let i = 1; i < recent.length; i++) line(recent[i - 1], recent[i]); });
+  g.fillStyle = GPS;
+  for (const f of fixes) {
+    const c = seen(f.slice(0, 3));
+    if (c[2] > NEAR) { g.beginPath(); g.arc(...flat(c), 3, 0, 7); g.fill(); }
+  }
+  // From far away the phone is drawn larger than it is
+  const scale = Math.max(1, camera.distance / 1.1), out = estimate.rotation.map(r => r[2]);
+  const facing = dot(out, sub(eye, at)) > 0;
+  if (facing) solid(camera_, estimate, 200, scale);
+  solid(phone, estimate, 200, scale);
+  if (facing) {
+    const p = place(screen, estimate, scale).map(seen);
+    if (p.every(c => c[2] > NEAR)) {
+      g.fillStyle = "#0c1418"; g.beginPath(); p.forEach(c => g.lineTo(...flat(c))); g.closePath(); g.fill();
+    }
+  } else solid(camera_, estimate, 200, scale);
+}
+function numbers() {
+  const {position, rotation} = state.estimate;
+  $("far").textContent = meters(Math.hypot(position[0], position[1]));
+  $("unsure").textContent = meters(state.unsure);
+  $("height").textContent = `${position[2] < -0.005 ? "−" : ""}${meters(Math.abs(position[2]))}`;
+  $("speed").textContent = `${state.speed.toFixed(1)} m/s`;
+  $("tilt").textContent = `${(Math.acos(Math.max(-1, Math.min(1, rotation[2][2]))) * 180 / Math.PI).toFixed(0)}°`;
+  $("rate").textContent = `${state.rate.toFixed(0)} per second`;
+  note("GPS", state.accuracy == null ? "no signal" : `± ${state.accuracy.toFixed(0)} m${state.coarse ? ", unused" : ""}`);
+  note("Standing still", state.still ? "now" : "");
+  const events = state.silent > 2 ? "No news from the phone. Is its page still open?" : state.events.join("\n");
+  if ($("events").innerText != events) $("events").innerText = events;
+}
+async function tick() {
+  let pause = 25;
+  try {
+    const answer = await fetch("/", {method: "POST", body: JSON.stringify({off: [...off], again})});
+    const news = await answer.json();
+    again = false;
+    if (news.estimate) {
+      $("scan").hidden = true;
+      if (state && (news.t < state.t || news.session != state.session)) { trail = []; fixes = []; }
+      const first = !state;
+      state = news;
+      if (first) listSensors();
+      const p = news.estimate.position;
+      if (!trail.length || length(sub(p, trail.at(-1))) > 0.005) trail.push(p);
+      if (trail.length > 6000) trail.splice(0, 1500);
+      if (news.fix && news.fix[0] != fixes.at(-1)?.[0]) fixes.push(news.fix);
+      draw(); numbers();
+    } else {
+      trail = []; fixes = [];
+      if (news.silent != null) $("hint").textContent = "The phone is connected. Put it down or hold it still for a moment.";
+      if (state) $("events").innerText = "Hold the phone still for a moment";
+      pause = 200;
+    }
+  } catch { $("events").innerText = "No connection to Python. Is it still running?"; pause = 500; }
+  setTimeout(tick, pause);
+}
+tick();
+</script>
+</body>
+</html>

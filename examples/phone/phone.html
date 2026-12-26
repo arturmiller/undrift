@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>undrift: phone</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100svh; padding: 24px; display: flex; flex-direction: column; gap: 20px;
+         background: #101a20; color: #e8f1f2; font: 17px/1.45 system-ui, sans-serif; }
+  h1 { margin: 0; font-size: 22px; } p { margin: 0; color: #a9bfc6; }
+  button { font: inherit; font-size: 20px; font-weight: 600; padding: 18px; border: 0; border-radius: 14px;
+           background: #5fe0ff; color: #0b2029; }
+  #far { font-size: 64px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; margin: 0; }
+  dt { color: #a9bfc6; } dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  #trouble { color: #ffc23d; } #trouble:empty { display: none; } [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>undrift</h1>
+<p id="about">Sends the motion, compass and GPS of this phone to the computer you scanned the code from, as long as this page is open.</p>
+<button id="start">Start</button>
+<p id="trouble" role="alert"></p>
+<div id="live" hidden>
+  <p>Away from the start</p>
+  <div id="far">–</div>
+  <p id="hint">Put the phone down or hold it still for a moment.</p>
+</div>
+<dl id="sensors" hidden>
+  <dt>Motion</dt><dd id="motion">waiting</dd>
+  <dt>Orientation</dt><dd id="angles">waiting</dd>
+  <dt>GPS</dt><dd id="gps">waiting</dd>
+  <dt>Computer</dt><dd id="computer">waiting</dd>
+</dl>
+<script>
+const $ = id => document.getElementById(id);
+const KINDS = ["motion", "angles", "gps"], waiting = {motion: [], angles: [], gps: []};
+let session = null, absolute = false, lastAngles = 0, count = 0, lock = null;
+
+// All times are seconds since this page was opened
+const now = () => performance.now() / 1000;
+const time = e => Math.abs(e.timeStamp / 1000 - now()) < 1 ? e.timeStamp / 1000 : now();
+
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity, r = e.rotationRate;
+  if (!a || a.x == null) return;
+  if (!r || r.alpha == null) { $("motion").textContent = "no gyroscope"; return; }
+  waiting.motion.push([time(e), a.x, a.y, a.z, r.alpha, r.beta, r.gamma]);
+  count++;
+}
+function onAngles(e) {
+  if (e.type == "deviceorientationabsolute") absolute = e.beta != null;
+  else if (absolute) return;  // Android tells both, one is enough
+  const t = time(e), north = e.webkitCompassHeading;
+  if (e.beta == null || t - lastAngles < 0.045) return;
+  lastAngles = t;
+  waiting.angles.push([t, e.alpha, e.beta, e.gamma, e.type == "deviceorientationabsolute" || e.absolute === true,
+                       north >= 0 && !(e.webkitCompassAccuracy < 0) ? north : null]);
+  $("angles").textContent = absolute || north >= 0 ? "with compass" : "without compass";
+}
+function onFix(p) {
+  const c = p.coords, age = Math.min(2.5, Math.max(0, (Date.now() - p.timestamp) / 1000));
+  waiting.gps.push([now() - age, c.latitude, c.longitude, c.altitude, c.accuracy, c.altitudeAccuracy, c.speed,
+                    c.heading == null || isNaN(c.heading) ? null : c.heading]);
+  $("gps").textContent = `± ${c.accuracy.toFixed(0)} m`;
+}
+async function stayAwake() {
+  try { lock = await navigator.wakeLock?.request("screen"); } catch {}
+}
+
+$("start").onclick = async () => {
+  $("trouble").textContent = "";
+  if (!isSecureContext || !window.DeviceMotionEvent) {
+    $("trouble").textContent = "This browser does not give the page its sensors. The address has to start with https.";
+    return;
+  }
+  // iPhones ask, and only right after a tap
+  const asks = [DeviceMotionEvent, window.DeviceOrientationEvent].filter(E => E?.requestPermission);
+  const answers = await Promise.allSettled(asks.map(E => E.requestPermission()));
+  const allowed = answers.every(a => a.value == "granted");
+  session = `${Date.now()}-${Math.random()}`;
+  $("start").hidden = $("about").hidden = true; $("live").hidden = $("sensors").hidden = false;
+  addEventListener("devicemotion", onMotion);
+  addEventListener("deviceorientationabsolute", onAngles);
+  addEventListener("deviceorientation", onAngles);
+  navigator.geolocation?.watchPosition(onFix, e => $("gps").textContent = e.code == 1 ? "not allowed" : "no signal",
+                                       {enableHighAccuracy: true, maximumAge: 0});
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) stayAwake(); });
+  stayAwake();
+  setInterval(() => { if (count) $("motion").textContent = `${count} per second`; count = 0; }, 1000);
+  setTimeout(() => { if ($("motion").textContent == "waiting") $("trouble").textContent = allowed
+    ? "No motion data. Some browsers hide the sensors: try Chrome or Safari."
+    : "The sensors were not allowed. Close this page, open it again and allow them."; }, 4000);
+  send();
+};
+
+async function send() {
+  const news = {session};
+  for (const kind of KINDS) news[kind] = waiting[kind].splice(0);
+  let pause = 60;
+  try {
+    const answer = await fetch(location.pathname, {method: "POST", body: JSON.stringify(news)});
+    if (answer.status == 404) {
+      $("trouble").textContent = "The computer started again. Scan its new code."; return;
+    }
+    if (!answer.ok) throw 0;
+    show(await answer.json());
+    $("computer").textContent = "connected";
+  } catch {  // keep it for the next time, but not for ever
+    for (const kind of KINDS) waiting[kind].unshift(...news[kind].slice(-4000));
+    $("computer").textContent = "no connection"; pause = 500;
+  }
+  setTimeout(send, pause);
+}
+function show(state) {
+  if (!state.estimate) { $("far").textContent = "–"; $("hint").textContent = "Put the phone down or hold it still for a moment."; return; }
+  const far = Math.hypot(...state.estimate.position);
+  $("far").textContent = `${far.toFixed(far < 10 ? 2 : 0)} m`;
+  $("hint").textContent = state.still ? "Standing still" : `Give or take ${state.unsure.toFixed(state.unsure < 10 ? 2 : 0)} m`;
+  if (state.coarse) $("gps").textContent = `± ${state.accuracy.toFixed(0)} m, too coarse`;
+}
+</script>
+</body>
+</html>

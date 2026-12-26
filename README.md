@@ -47,6 +47,7 @@ pip install git+https://github.com/arturmiller/undrift
 | [2. Make a sensor](tutorials/2-sensor.md) | that undrift does not know yet |
 | [3. Make a filter](tutorials/3-filter.md) | if you want to try your own ideas |
 | [4. Steer an underwater vehicle](tutorials/4-underwater.md) | with the keyboard, and switch its sensors off |
+| [5. Your phone as a robot](tutorials/5-phone.md) | live, with nothing but its browser |
 
 ## Read more
 

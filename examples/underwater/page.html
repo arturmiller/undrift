@@ -75,6 +75,7 @@
   </div>
 </div></div>
 <div id="lost">Waiting for the first measurements ...</div>
+<script src="/scene.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const TRUE = "#ffc23d", ESTIMATE = "#5fe0ff";
@@ -114,84 +115,7 @@ function listSensors() {
 }
 
 // ------------------------------------------------------------------ the view in 3D
-const view = $("view"), g = view.getContext("2d");
-const camera = {turn: -0.6, tilt: 0.35, distance: 9, heading: 0};
-let drag = null;
-view.onpointerdown = e => { drag = [e.clientX, e.clientY]; view.setPointerCapture(e.pointerId); };
-view.onpointermove = e => {
-  if (!drag) return;
-  camera.turn -= (e.clientX - drag[0]) / 200;
-  camera.tilt = Math.min(1.5, Math.max(-0.4, camera.tilt + (e.clientY - drag[1]) / 200));
-  drag = [e.clientX, e.clientY];
-};
-view.onpointerup = view.onpointercancel = () => drag = null;
-view.onwheel = e => camera.distance = Math.min(80, Math.max(3, camera.distance * Math.exp(e.deltaY / 800)));
-
-const add = (a, b) => a.map((v, i) => v + b[i]), sub = (a, b) => a.map((v, i) => v - b[i]);
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
-const length = a => Math.hypot(...a);
-let eye, axes, W, H;
-
-function aim(target) {
-  const a = camera.heading + camera.turn + Math.PI, c = Math.cos(camera.tilt);
-  const back = [Math.cos(a) * c, Math.sin(a) * c, Math.sin(camera.tilt)];
-  eye = add(target, back.map(v => v * camera.distance));
-  const right = [-Math.sin(a), Math.cos(a), 0];
-  axes = [right, cross(back, right), back.map(v => -v)];
-}
-const seen = p => { const d = sub(p, eye); return axes.map(a => dot(a, d)); };
-const flat = c => { const f = 0.9 * H / c[2]; return [W / 2 + c[0] * f, H / 2 - c[1] * f]; };
-function line(p, q) {  // cut off what is behind the camera
-  let a = seen(p), b = seen(q);
-  if (a[2] < 0.1 && b[2] < 0.1) return;
-  if (a[2] < 0.1 || b[2] < 0.1) {
-    const s = (0.1 - a[2]) / (b[2] - a[2]), cut = a.map((v, i) => v + s * (b[i] - v));
-    if (a[2] < 0.1) a = cut; else b = cut;
-  }
-  g.moveTo(...flat(a)); g.lineTo(...flat(b));
-}
-function stroke(color, width, alpha, draw) {
-  g.strokeStyle = color; g.lineWidth = width; g.globalAlpha = alpha;
-  g.beginPath(); draw(); g.stroke(); g.globalAlpha = 1;
-}
-function grid(center, z, color, alpha) {
-  const step = camera.distance > 35 ? 10 : 5, n = 12;
-  const [x, y] = center.map(v => Math.round(v / step) * step);
-  for (let i = -n; i <= n; i++) {
-    const fade = alpha * (1 - Math.abs(i) / (n + 1));
-    for (let j = -n; j < n; j++) {
-      const f = fade * (1 - Math.abs(j + 0.5) / (n + 1)), [s, t, u] = [i, j, j + 1].map(v => v * step);
-      stroke(color, 1, f, () => { line([x + s, y + t, z], [x + s, y + u, z]); line([x + t, y + s, z], [x + u, y + s, z]); });
-    }
-  }
-}
-
-// The vehicles, in metres: x forward, y left, z up
-class Shape {
-  points = []; faces = []; edges = [];
-  ring(k, i, n) { return k * n + i % n; }
-  hull(rings, n) {  // [x, radius] of each ring
-    rings.forEach(([x, r], k) => { for (let i = 0; i < n; i++) {
-      const a = 2 * Math.PI * i / n, here = this.ring(k, i, n), next = this.ring(k, i + 1, n);
-      this.points.push([x, r * Math.cos(a), r * Math.sin(a)]);
-      this.edges.push([here, next]);
-      if (k) { this.faces.push([here, next, next - n, here - n]); if (i % 2 == 0) this.edges.push([here, here - n]); }
-    } });
-    return this;
-  }
-  plate(...corners) {
-    const k = this.points.length;
-    this.points.push(...corners); this.faces.push([k, k+1, k+2, k+3]);
-    this.edges.push([k, k+1], [k+1, k+2], [k+2, k+3], [k+3, k]);
-    return this;
-  }
-  box([x, y, z], [X, Y, Z]) {
-    return this.plate([x,y,z], [X,y,z], [X,Y,z], [x,Y,z]).plate([x,y,Z], [X,y,Z], [X,Y,Z], [x,Y,Z])
-      .plate([x,y,z], [X,y,z], [X,y,Z], [x,y,Z]).plate([x,Y,z], [X,Y,z], [X,Y,Z], [x,Y,Z])
-      .plate([x,y,z], [x,Y,z], [x,Y,Z], [x,y,Z]).plate([X,y,z], [X,Y,z], [X,Y,Z], [X,y,Z]);
-  }
-}
+// The camera, lines and shapes are in scene.js
 const auv = new Shape().hull([[-0.85, 0.04], [-0.55, 0.17], [0.55, 0.2], [0.75, 0.15], [0.85, 0.05]], 10)
   .plate([0.1, 0, 0.19], [0.25, 0, 0.19], [0.2, 0, 0.42], [0.1, 0, 0.42]);  // the GPS antenna
 for (const [y, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
@@ -200,30 +124,8 @@ const rov = new Shape().box([-1.3, -0.75, 0.2], [1.3, 0.75, 0.8]).box([-1.2, -0.
   .box([-1.2, 0.6, -0.8], [1.1, 0.75, 0.2]).box([-0.9, -0.45, -0.5], [0.9, 0.45, 0.2]).box([0.9, -0.2, -0.3], [1.35, 0.2, 0.1]);
 const SHAPES = {auv, rov};
 let shape = auv;
-const place = pose => shape.points.map(p => add(pose.position, pose.rotation.map(row => dot(row, p))));
-
-function solid(pose) {
-  const p = place(pose), c = p.map(seen);
-  const order = shape.faces.map(f => [f, f.reduce((s, i) => s + c[i][2], 0)]).sort((a, b) => b[1] - a[1]);
-  for (const [f] of order) {
-    if (f.some(i => c[i][2] < 0.1)) continue;
-    const n = cross(sub(p[f[1]], p[f[0]]), sub(p[f[3]], p[f[0]]));
-    const light = 50 + 22 * Math.abs(n[2] * 0.85 + n[0] * 0.3) / (length(n) || 1);
-    g.fillStyle = g.strokeStyle = `hsl(42 95% ${light}%)`;
-    g.lineWidth = 1; g.beginPath(); f.forEach(i => g.lineTo(...flat(c[i]))); g.closePath(); g.fill(); g.stroke();
-  }
-}
-function wire(pose) {
-  const p = place(pose);
-  stroke(ESTIMATE, 1.6, 0.95, () => shape.edges.forEach(([a, b]) => line(p[a], p[b])));
-}
 function draw() {
-  const ratio = devicePixelRatio || 1;
-  W = innerWidth; H = innerHeight;
-  if (view.width != W * ratio || view.height != H * ratio) {
-    view.width = W * ratio; view.height = H * ratio; view.style.width = W + "px"; view.style.height = H + "px";
-  }
-  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  fit();
   const {true: real, estimate, seabed} = state, at = real.position, depth = Math.max(0, -at[2]);
   const heading = Math.atan2(real.rotation[1][0], real.rotation[0][0]);
   camera.heading += Math.atan2(Math.sin(heading - camera.heading), Math.cos(heading - camera.heading)) * 0.08;
@@ -231,8 +133,9 @@ function draw() {
   const water = g.createLinearGradient(0, 0, 0, H), dark = Math.min(1, depth / -seabed);
   water.addColorStop(0, `hsl(197 62% ${26 - 12 * dark}%)`); water.addColorStop(1, `hsl(200 66% ${11 - 4 * dark}%)`);
   g.fillStyle = water; g.fillRect(0, 0, W, H);
-  grid(at, seabed, "#d8c08a", 0.6);
-  grid(at, 0, "#bfeaf5", 0.4);
+  const step = camera.distance > 35 ? 10 : 5;
+  grid(at, seabed, "#d8c08a", 0.6, step);
+  grid(at, 0, "#bfeaf5", 0.4, step);
   for (const [who, color, pose] of [["true", TRUE, real], ["estimate", ESTIMATE, estimate]]) {
     const p = pose.position, foot = [p[0], p[1], seabed];
     stroke(color, 1, 0.35, () => line(p, foot));
@@ -241,7 +144,7 @@ function draw() {
     const trail = trails[who].slice(-1500);
     stroke(color, 1.5, 0.55, () => { for (let i = 1; i < trail.length; i++) line(trail[i - 1], trail[i]); });
   }
-  solid(real); wire(estimate);
+  solid(shape, real, 42); wire(shape, estimate, ESTIMATE);
   if (length(sub(at, estimate.position)) > 1)
     stroke("#fff", 1, 0.7, () => line(at, estimate.position));
 }

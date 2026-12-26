@@ -106,7 +106,12 @@ class _Estimator:
             ]
         )
         vector = np.concatenate([s.velocity, s.position, np.zeros(n - 9)])
-        x = State(rotation_from_rpy(0.0, 0.0, np.radians(s.yaw_deg)), vector, layout, gyro)
+        x = State(
+            rotation_from_rpy(*np.radians([s.roll_deg, s.pitch_deg, s.yaw_deg])),
+            vector,
+            layout,
+            gyro,
+        )
         return x, _covariance(x, std**2)
 
     def _read(self, message) -> _Correction | None:
