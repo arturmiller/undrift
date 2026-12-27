@@ -249,22 +249,35 @@ h(\mathbf{x}) = \mathbf{p}_w + \mathbf{C}_{wb} \, \mathbf{r}_b + \mathbf{o}_w
   $`\mathbf{H}`$ and the filter handle them from there. Without the sensor they are gone.
 - It is switched off until you ask for it, for example with `GPS("/fix", at=..., offset=5.0)`. Until then it is zero and
   not in the state.
-- `@sensor` makes a class. `GPS` is derived from it and only adds that latitude and longitude are turned into metres.
 
-Without the offset there is not much left. Here it is once more, next to the built-in one:
+How does this function become `GPS`? In two steps. First, `@sensor` turns it into a class. From then on
+`antenna_position` is no longer a function but a type of sensor, with its noise, its Jacobian and its offset. It could
+be used as it is. Second, `GPS` is derived from it, and adds what is not part of the formula:
+
+```py
+# sensors/gps.py
+class GPS(antenna_position):
+    def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
+        size = (offset, offset, 2 * offset) if np.ndim(offset) == 0 else offset
+        offset = Vector(3, start=size, lasts=offset_lasts)
+        super().__init__(topic, at, noise=noise, offset=offset)
+        self.frame = frame
+
+    def read(self, value, covariance=None):
+        if self.frame is None or not np.all(np.isfinite(value)):
+            return super().read(value, covariance)
+        return super().read(self.frame.from_latlon(*value), covariance)
+    ...
+```
+
+- `offset=5.0` is not the offset itself but its usual size, as a standard deviation. The offset has three values, which
+  nobody knows beforehand: the filter starts at zero and estimates them. One number counts for east and north, and the
+  height gets twice as much, because it is usually less accurate. With `offset=(5.0, 5.0, 5.0)` you choose each yourself.
+- `read` converts the *message*. With a `frame`, latitude and longitude become metres before the filter sees them.
+  $`h`$ and $`\mathbf{H}`$ do not notice.
 
 ```python
-from undrift import sensor
-
-
-@sensor(dim=3, noise=(0.5, 0.5, 1.0))
-def my_gps(x, at):
-    return x.position_w(at)
-
-
-mine = my_gps("/my_fix", at=(0.6, 0.0, 0.8))
-built_in = GPS("/fix", at=(0.6, 0.0, 0.8))
-print(np.allclose(mine.jacobian(x), built_in.jacobian(x)))  # True
+print(GPS("/fix", at=(0.6, 0.0, 0.8), offset=5.0).offset.start)  # [ 5.  5. 10.]
 ```
 
 **Message:** east, north and up in metres, or latitude, longitude and height with `frame=LocalFrame()`.
@@ -637,6 +650,8 @@ h(\mathbf{x}) = \left\lVert \mathbf{p}_w - \mathbf{p}_{\mathrm{beacon},w} \right
 ```
 
 ```python
+from undrift import sensor
+
 BEACON_W = np.array([20.0, 5.0, 1.0])  # east, north, up, in metres
 
 
