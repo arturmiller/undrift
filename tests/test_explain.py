@@ -59,8 +59,47 @@ def value_by_value(x, scale_error):
 
 @sensor(dim=1, noise=0.1)
 def branching(x):
+    """A formula for each case."""
+    p, v = x["position"], x["velocity"]
+    if p[2] > 0:
+        return p[2:]  # $5
+    elif v[0] <= 0.2 * p[1]:
+        return v[2] * p[0]
+    return 3.0
+
+
+@sensor(dim=1, noise=0.1)
+def rounding(x):
     """Not a formula."""
-    return x["position"][2:] if x["position"][2] > 0 else x["velocity"][2:]  # $5
+    return float(x["position"][2])  # $5
+
+
+@sensor(dim=1, noise=0.1)
+def loop(x):
+    """Too many formulas."""
+    root = square = 1 + x["position"] @ x["position"]
+    while abs(root**2 - square) > 1e-9:
+        root = (root + square / root) / 2
+    return root
+
+
+@sensor(dim=5, noise=0.1)
+def bent(x):
+    """Not straight, but without cases."""
+    p, v = x["position"], x["velocity"]
+    either = np.where((p[2] > v[0]) & (p[1] < 1), p[0] ** 2, 3.0)
+    larger = np.maximum(v[0], p[2] * p[1])
+    return np.stack([np.tanh(p[0] - v[1]), np.abs(p[1]) * 2, np.mean(v), either, larger])
+
+
+@sensor(dim=3, noise=0.1)
+def limited(x):
+    """The same for each value."""
+    return np.clip(x["position"], -0.5, 0.5) - abs(x["velocity"])
+
+
+COMPARE = {"<": np.less, "≤": np.less_equal, ">": np.greater, "≥": np.greater_equal,
+           "≠": np.not_equal}  # fmt: skip
 
 
 class Calculator:
@@ -72,7 +111,8 @@ class Calculator:
     def __call__(self, text):
         names = "|".join(map(re.escape, sorted(self.names, key=len, reverse=True)))
         pattern = (
-            rf"\s*(∂ψ/∂θ|(?:{names})(?![A-Za-z0-9])|\d+\.?\d*(?:e-?\d+)?|sqrt|sin|cos|diag|exp|J|.)"
+            rf"\s*(∂ψ/∂θ|(?:{names})(?![A-Za-z0-9])|\d+\.?\d*(?:e-?\d+)?|"
+            r"sqrt|sin|cos|tanh|sign|diag|exp|max|min|where|J|.)"
         )
         self.tokens = [*re.findall(pattern, text.strip()), "end"]
         value = self.sum()
@@ -93,7 +133,9 @@ class Calculator:
 
     def product(self):
         value = self.factor()
-        while self.tokens[0] not in ("+", "-", ")", "]", ";", ",", "end", "]×"):
+        while self.tokens[0] not in ("+", "-", ")", "]", ";", ",", "end", "]×", *COMPARE):
+            if self.tokens[0] == "|" and self.inside_bars:
+                break
             if self.tokens[0] == "‖" and self.inside_norm:
                 break
             if self.take("/"):
@@ -114,7 +156,11 @@ class Calculator:
         product = a @ b
         return product if np.size(product) > 1 else float(np.squeeze(product))
 
-    inside_norm = False
+    inside_norm = inside_bars = False
+
+    def comparison(self):
+        left = self.sum()
+        return 1.0 * COMPARE[self.take()](left, self.sum()) if self.tokens[0] in COMPARE else left
 
     def in_brackets(self):
         assert self.take("(")
@@ -159,7 +205,20 @@ class Calculator:
             self.inside_norm = False
             assert self.take("‖")
             return value
-        if token in ("sin", "cos", "sqrt", "diag"):
+        if token == "|":
+            self.inside_bars = True
+            value = np.abs(self.sum())
+            self.inside_bars = False
+            assert self.take("|")
+            return value
+        if token in ("max", "min", "where"):
+            assert self.take("(")
+            values = [self.comparison()]
+            while self.take(","):
+                values.append(self.sum())
+            assert self.take(")")
+            return {"max": np.maximum, "min": np.minimum, "where": np.where}[token](*values)
+        if token in ("sin", "cos", "sqrt", "diag", "tanh", "sign"):
             return getattr(np, token)(self.atom())
         if token == "exp":  # of [θ]×
             K = self.in_brackets()
@@ -168,7 +227,7 @@ class Calculator:
             return turn_jacobian(self.atom())
         if token == "[":
             outside, self.inside_norm = self.inside_norm, False
-            parts = [self.sum()]
+            parts = [self.comparison()]
             while self.take(";"):
                 parts.append(self.sum())
             self.inside_norm = outside
@@ -247,6 +306,8 @@ SENSORS = [
     lambda: beacon_range("/range"),
     lambda: odd("/odd"),
     lambda: value_by_value("/far/away"),
+    lambda: bent("/bent"),
+    lambda: limited("/limited"),
 ]
 
 
@@ -286,6 +347,35 @@ def test_the_shown_measurement_equations_are_those_of_the_code(make, with_imu):
         np.testing.assert_allclose(noise, s.R, rtol=2e-3)
 
 
+def test_each_case_has_its_formulas():
+    s = branching("/some_topic")
+    robot = Robot(IMU("/imu", at=(0, 0, 0)), s)
+    text = str(robot.explain()).split("branching: ")[1].split("    R = ")[0]
+    cases = [c.splitlines() for c in text.split("    If ")[1:]]
+    assert len(cases) == 3
+    seen, names = set(), {"H[C]": "rotation", "H[v]": "velocity", "H[p]": "position"}
+    for seed in range(20):
+        x = some_state(robot, np.random.default_rng(seed))
+        calculate = Calculator(symbols(x))
+        conditions = [case[0].strip(":").split(" and ") for case in cases]
+        true = [i for i, c in enumerate(conditions) if all(calculate(f"[{one}]") for one in c)]
+        assert len(true) == 1
+        seen.add(true[0])
+        shown = dict(line.strip().split(" = ") for line in cases[true[0]][1:])
+        assert calculate(shown.pop("h(x)")) == pytest.approx(s.expected(x)[0], abs=2e-3)
+        H = np.zeros((1, x.dim))
+        for left, right in shown.items():
+            if left != "H":
+                H[:, x.layout[names[left]]] = calculate(right)
+        np.testing.assert_allclose(H, s.numeric_jacobian(x), atol=2e-3)
+    assert seen == {0, 1, 2}
+
+
+def test_a_loop_is_not_written_down():
+    text = str(Robot(IMU("/imu", at=(0, 0, 0)), loop("/loop")).explain())
+    assert "The formula is not shown" in text and "numeric" not in text
+
+
 @pytest.mark.parametrize("errors", [{}, dict(gyro_scale=1, accel_scale=1, gyro_tilt=1), None])
 def test_the_shown_equations_of_motion_are_those_of_the_code(errors):
     robot = Robot(GPS("/gps", at=(0, 0, 1)))
@@ -315,6 +405,7 @@ def full_robot():
     return Robot(IMU("/imu", at=(0, 0, 0)), DVL("/dvl", at=(1, 0, 0)),
                  Compass("/left/compass", bias_deg=3), Compass("/right/compass", bias_deg=3),
                  beacon_range("/range"), branching("/some_topic"), odd("/odd"),
+                 rounding("/rounding"), loop("/loop"), bent("/bent"), limited("/limited"),
                  value_by_value("/far/away"), GPS("/gps", at="tf"))  # fmt: skip
 
 

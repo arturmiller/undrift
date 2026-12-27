@@ -729,6 +729,9 @@ for estimate in estimator.process(message):
   left out: is the noise larger than you said, or is a sign or an axis wrong?
 - `track.events` says if a sensor was ignored for a longer time, and why.
 - You do not know the noise? Start with a large one. Too much costs a little accuracy, too little does more harm.
-- An `if` on the state works, but undrift cannot look into it. It then uses a numeric derivative, which is slower.
+- An `if` or a `while` on the state is fine. undrift derives each way through your function exactly, as soon as a state
+  takes it. Only right where two ways meet, the derivative is that of one side.
+- Use the functions of NumPy. undrift cannot look into others, such as `math.sqrt`, nor into `int(...)` of the state. The
+  sensor still works, but with a numeric derivative, which is slower.
 
 **Next:** [Filters](3-filter.md), or [steer an underwater vehicle](4-underwater.md)

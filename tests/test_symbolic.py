@@ -46,8 +46,24 @@ def pieces(x):
     return np.concatenate([x.position[:2], x.velocity_at((0, 0, 0))[[2]], [x.rotation[0, 1]]])
 
 
+def bends(x):
+    p, v = x.position, x.velocity
+    a, b, c = p
+    return np.concatenate([
+        np.clip(p, -0.2, 0.3), np.clip(v, None, 0.1), np.maximum(v, a), np.minimum(b, v),
+        np.where(p > 0, v, 1.0), np.where(a > b, v, c), np.abs(v - 1),
+        [abs(b), np.tanh(3 * a), np.mean(p), np.mean(v[:2]), np.sum((p > 0) * v)],
+    ])  # fmt: skip
+
+
+def chosen(x):
+    a, b, c = x.position
+    inside = (a > -1) & (b < 3) | ~(c >= 0.5)
+    return np.array([np.where(inside, a * b, c), np.where(a > 9, np.sqrt(a - 9), b), inside * c])
+
+
 FUNCTIONS = {distance: 1, distance_by_hand: 1, bearing: 1, speed_through_water: 2, several: 3,
-             turning: 3, pieces: 4}  # fmt: skip
+             turning: 3, pieces: 4, bends: 26, chosen: 3}  # fmt: skip
 
 
 @pytest.mark.parametrize("without_imu", [False, True])
@@ -85,8 +101,135 @@ def test_dvl_does_not_see_a_turn():
     assert np.all(H[:, 0:3] == 0)
 
 
-def decides(x):
-    return x.position[2] if x.position[2] > 0 else 0.0
+def two_sides(x):
+    z = x.position[2]
+    return np.exp(0.1 * z) if z < 0 else 1 + 0.2 * z + x.velocity[0]
+
+
+def several_conditions(x):
+    a, b, c = x.position
+    if a > 0 and b < 0 or not c >= 0.3:
+        return a * b
+    elif 0.1 < a < 0.5:
+        return max(a, c)
+    return min(abs(b), c)
+
+
+def root(x):
+    """Newton's method. The number of rounds depends on the state."""
+    square = 1 + x.position @ x.position
+    y = square
+    while abs(y * y - square) > 1e-9:
+        y = (y + square / y) / 2
+    return y
+
+
+def stops_early(x):
+    """Kepler's equation."""
+    E = x.position[0]
+    for _ in range(30):
+        d = (E - 0.3 * np.sin(E) - x.position[0]) / (1 - 0.3 * np.cos(E))
+        E = E - d
+        if abs(d) < 1e-10:
+            break
+    return E
+
+
+def states(n):
+    rng, x = np.random.default_rng(5), busy_state()
+    return x.plus(rng.normal(size=(n, x.dim)) * 0.5)
+
+
+@pytest.mark.parametrize("function", [two_sides, several_conditions, root, stops_early])
+def test_decisions(function):
+    s, many = sensor(dim=1, noise=1.0)(function)("/own"), states(60)
+    H = [symbolic.jacobian(s, many.pick(i)) for i in range(60)]  # exact, so none is None
+    numeric = [s.numeric_jacobian(many.pick(i)) for i in range(60)]
+    np.testing.assert_allclose(H, numeric, atol=1e-6)
+    assert len(symbolic._records[s].programs) > 1
+
+
+@pytest.mark.parametrize("function", [two_sides, several_conditions, root, stops_early])
+def test_decisions_in_many_states_at_once(function, monkeypatch):
+    s, many = sensor(dim=1, noise=1.0)(function)("/own"), states(60)
+    Z = [s.expected(many.pick(i)) for i in range(60)]
+    numeric = [s.numeric_jacobian(many.pick(i)) for i in range(60)]
+    s(many)
+    calls, expected = [], type(s).expected
+    monkeypatch.setattr(type(s), "expected", lambda self, x: calls.append(1) or expected(self, x))
+    type(s).expected.function = expected.function
+    np.testing.assert_allclose(s(many), Z, atol=1e-9)
+    assert len(calls) <= len(symbolic._records[s].programs)  # one for each group
+    np.testing.assert_allclose(s.jacobian(many), numeric, atol=1e-6)
+
+
+def halves(x):
+    """Here each way returns a constant, so what is recorded has no derivative."""
+    square = 1 + x.position @ x.position
+    low, high = 0.0, 10.0
+    while high - low > 1e-10:
+        middle = (low + high) / 2
+        if middle * middle > square:
+            high = middle
+        else:
+            low = middle
+    return low
+
+
+def test_steps_do_not_hide_the_derivative():
+    s, many = sensor(dim=1, noise=1.0)(halves)("/own"), states(20)
+    for i in range(20):
+        x = many.pick(i)
+        exact = x.position / np.sqrt(1 + x.position @ x.position)
+        np.testing.assert_allclose(s.jacobian(x)[0, x.layout["position"]], exact, atol=1e-3)
+
+
+def test_too_many_ways_are_left_to_the_numeric_derivative():
+    def steps(x):
+        total, n = 0.0, 0
+        while n < x.position[0]:
+            total, n = total + x.position[1], n + 1
+        return total
+
+    s, x = sensor(dim=1, noise=1.0)(steps)("/own"), busy_state()
+    seen = []
+    for n in range(20):
+        x.vector[x.layout["position"].start - 3] = n + 0.5
+        seen.append(symbolic.jacobian(s, x) is not None)
+        np.testing.assert_allclose(s.jacobian(x), s.numeric_jacobian(x), atol=1e-6)
+    assert seen == [True] * 16 + [False] * 4
+    x.vector[x.layout["position"].start - 3] = 0.5  # what was recorded is still used
+    assert symbolic.jacobian(s, x) is not None
+
+
+def test_only_one_of_the_ways_cannot_be_recorded():
+    import math
+
+    @sensor(dim=1, noise=1.0)
+    def half(x):
+        return math.sqrt(x.position[0]) if x.position[0] > 0 else x.position[1]
+
+    s, many = half("/half"), states(60)
+    right = [many.pick(i).position[0] > 0 for i in range(60)]
+    assert any(right) and not all(right)
+    exact = [symbolic.jacobian(s, many.pick(i)) is not None for i in range(60)]
+    assert exact == [not r for r in right]
+    numeric = [s.numeric_jacobian(many.pick(i)) for i in range(60)]
+    np.testing.assert_allclose(s.jacobian(many), numeric, atol=1e-6)
+
+
+def test_a_threshold_that_moves_is_noticed():
+    level = np.array([0.0])
+
+    @sensor(dim=1, noise=1.0)
+    def above(x):
+        return x.position[2] if x.position[2] > level[0] else 2 * x.position[2]
+
+    s, x = above("/above"), busy_state()
+    before = s.jacobian(x)
+    level[0] = 1000.0 if x.position[2] > 0 else -1000.0
+    assert not np.allclose(s.jacobian(x), before)
+    np.testing.assert_allclose(s.jacobian(x), s.numeric_jacobian(x), atol=1e-7)
 
 
 def other_library(x):
@@ -103,10 +246,14 @@ def loops(x):
 
 
 def rounds(x):
-    return np.abs(x.position[0])
+    return np.round(x.position[0], 3) + x.position[1]
 
 
-@pytest.mark.parametrize("function", [decides, other_library, loops, rounds])
+def counts(x):
+    return sum(x.position[0] for _ in range(int(abs(x.position[2]) * 5) + 1))
+
+
+@pytest.mark.parametrize("function", [other_library, loops, rounds, counts])
 def test_what_cannot_be_recorded_still_works(function):
     s = sensor(dim=1, noise=1.0)(function)("/own")
     x = busy_state()
