@@ -27,9 +27,14 @@ def skew(w) -> np.ndarray:
     return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
 
 
-def rotate(R, v) -> np.ndarray:
-    """``R @ v``, also for many rotations, many vectors, or both."""
-    return R @ v if v.ndim == 1 else (R @ v[..., None])[..., 0]
+def times(M, v) -> np.ndarray:
+    """``M @ v``, also for many matrices, many vectors, or both."""
+    return M @ v if v.ndim == 1 else (M @ v[..., None])[..., 0]
+
+
+def flip(M) -> np.ndarray:
+    """The transpose of a matrix, or of each of many."""
+    return M.T if M.ndim == 2 else np.swapaxes(M, -1, -2)
 
 
 def _skew_many(w) -> np.ndarray:
@@ -207,15 +212,15 @@ class State:
         )
 
     def plus(self, d) -> State:
-        turn = so3_exp(d[..., :3])
+        E = so3_exp(d[..., :3])
         vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = rotate(turn, self.vector[..., 0:3]) + d[..., 3:6]
-        return State(turn @ self.rotation, vector, self.layout, self.gyro, self.origin)
+        vector[..., 0:3] = times(E, self["velocity"]) + d[..., 3:6]
+        return State(E @ self.rotation, vector, self.layout, self.gyro, self.origin)
 
     def minus(self, other) -> np.ndarray:
-        turn = self.rotation @ np.swapaxes(other.rotation, -1, -2)
-        d = np.concatenate([so3_log(turn), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self.vector[..., 0:3] - rotate(turn, other.vector[..., 0:3])
+        E = self.rotation @ flip(other.rotation)
+        d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
+        d[..., 3:6] = self["velocity"] - times(E, other["velocity"])
         return d
 
 

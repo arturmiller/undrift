@@ -79,13 +79,13 @@ class Mounted:
 
     def numeric_jacobian(self, x) -> np.ndarray:
         step = 1e-6
-        J = np.empty((self.dim, x.dim))
+        H = np.empty((self.dim, x.dim))
         d = np.zeros(x.dim)
         for i in range(x.dim):
             d[i] = step
-            J[:, i] = (self.expected(x.plus(d)) - self.expected(x.plus(-d))) / (2 * step)
+            H[:, i] = (self.expected(x.plus(d)) - self.expected(x.plus(-d))) / (2 * step)
             d[i] = 0.0
-        return J
+        return H
 
 
 class Sensor(Mounted):

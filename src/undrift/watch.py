@@ -110,7 +110,7 @@ class Quality(NamedTuple):
 
 def _sensitivity(P, expected):
     """The Jacobian of the sensor. Filters without one have it in their covariances."""
-    return np.linalg.solve(P, expected.cross).T
+    return np.linalg.solve(P, expected.P_xz).T
 
 
 def _seen_parts(x, H) -> list[str]:
@@ -162,7 +162,7 @@ class Watch:
         if judged is None:
             quality = quality._replace(left_out=quality.left_out + 1)
         else:
-            quality = quality.add(z - judged[1].z, judged[1].spread + R)
+            quality = quality.add(z - judged[1].z, judged[1].P_zz + R)
         self.quality = {**self.quality, sensor.topic: quality}
         return judged
 
@@ -175,7 +175,7 @@ class Watch:
         if self.patience is None:
             return P, expected
         topic, error = sensor.topic, z - expected.z
-        S = expected.spread + R
+        S = expected.P_zz + R
         d = distance(error, S)
         before = self.state.get(topic)
         known = hasattr(sensor, "every")  # always says the same

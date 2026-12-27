@@ -22,7 +22,7 @@ import weakref
 
 import numpy as np
 
-from .state import State, _skew_many, rotate, skew, so3_exp, turn_jacobian
+from .state import State, _skew_many, flip, skew, so3_exp, times, turn_jacobian
 
 log = logging.getLogger("undrift")
 
@@ -719,10 +719,6 @@ class _Program:
         return name
 
 
-def _flip(a):
-    return np.swapaxes(a, -1, -2)
-
-
 def _dot(a, b):
     return np.sum(a * b, axis=-1, keepdims=True)
 
@@ -752,8 +748,8 @@ class _ManyProgram:
 
     def __init__(self, sensor, layout):
         self.single = _Program(sensor, layout)
-        self.scope = {**_SCOPE, "skew": _skew_many, "rotate": rotate, "dot": _dot}
-        self.scope |= {"flip": _flip, "stack": _stack_many, "one": np.atleast_1d}
+        self.scope = {**_SCOPE, "skew": _skew_many, "times": times, "dot": _dot}
+        self.scope |= {"flip": flip, "stack": _stack_many, "one": np.atleast_1d}
         self.scope |= {"blocks": _blocks_many, "yaw_row": _yaw_row_many}
         self.lines, self.known = [], {}
         h = record(sensor, layout)
@@ -797,7 +793,7 @@ class _ManyProgram:
             "neg": lambda: f"-{a[0]}",
             "mul": lambda: f"{a[0]} * {a[1]}",
             "pow": lambda: f"{a[0]} ** {e.data!r}",
-            "mat": lambda: f"{a[0]} @ {a[1]}" if len(e.shape) > 1 else f"rotate({a[0]}, {a[1]})",
+            "mat": lambda: f"{a[0]} @ {a[1]}" if len(e.shape) > 1 else f"times({a[0]}, {a[1]})",
             "dot": lambda: f"dot({a[0]}, {a[1]})",
             "T": lambda: f"flip({a[0]})",
             "skew": lambda: f"skew({a[0]})",

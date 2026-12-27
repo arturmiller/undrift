@@ -81,6 +81,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 |---|---|---|---|
 | $\mathbf{z} - h(\mathbf{x})$ | `z - h(x)` | how far the measurement is from what was expected, in textbooks the *innovation* | `z - expected.z` |
 | $\mathbf{H} \mathbf{P} \mathbf{H}^\top + \mathbf{R}$ | `H P Hᵀ + R` | covariance of that difference, in textbooks **S** | `S` |
+| $\mathbf{P}_{zz}$, $\mathbf{P}_{xz}$ | | covariance of $h(\mathbf{x})$, and between the state and it. In an EKF $\mathbf{H} \mathbf{P} \mathbf{H}^\top$ and $\mathbf{P} \mathbf{H}^\top$ | `P_zz`, `P_xz` in `Expected` |
 | $\mathbf{K}$ | `K` | Kalman gain: how much of the difference goes into the state | `K` in `Filter.correct` |
 | $\leftarrow$ | `←` | the new value on the left comes from the old ones on the right | |
 

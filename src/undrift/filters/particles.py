@@ -17,8 +17,8 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ..state import State
-from .base import Expected, flip, mean
+from ..state import State, flip, times
+from .base import Expected, mean
 from .ekf import EKF
 
 
@@ -35,8 +35,8 @@ class ExpectedByEach(NamedTuple):
     """Like :class:`Expected`, and what each particle expects."""
 
     z: np.ndarray
-    spread: np.ndarray
-    cross: np.ndarray
+    P_zz: np.ndarray
+    P_xz: np.ndarray
     each: Expected
     cloud: Cloud
 
@@ -78,14 +78,14 @@ class Particles(EKF):
         # An EKF takes the circle around a beacon for a line, and is soon sure of a wrong
         # place. So what is not straight counts as additional uncertainty.
         bends = self._bends(cloud, sensor, "rotation", "position")
-        spread = each.spread + 2 * np.einsum("kni,knj->nij", bends, bends)
-        each = Expected(each.z + bends.sum(axis=0), spread, each.cross)
+        P_zz = each.P_zz + 2 * np.einsum("kni,knj->nij", bends, bends)
+        each = Expected(each.z + bends.sum(axis=0), P_zz, each.P_xz)
 
         z = w @ each.z
         Z, D = each.z - z, cloud.x.minus(x)
-        spread = np.tensordot(w, each.spread, 1) + (w * Z.T) @ Z
-        cross = np.tensordot(w, each.cross, 1) + (w * D.T) @ Z
-        return ExpectedByEach(z, spread, cross, each, cloud)
+        P_zz = np.tensordot(w, each.P_zz, 1) + (w * Z.T) @ Z
+        P_xz = np.tensordot(w, each.P_xz, 1) + (w * D.T) @ Z
+        return ExpectedByEach(z, P_zz, P_xz, each, cloud)
 
     def correct(self, x, P, expected, z, R):
         if isinstance(expected, Expected):
@@ -94,7 +94,7 @@ class Particles(EKF):
         states, covariances = super().correct(cloud.x, cloud.P, each, z, R)
 
         # Those that expected something else lose weight
-        S, error = each.spread + R, z - each.z
+        S, error = each.P_zz + R, z - each.z
         d = np.sum(error * np.linalg.solve(S, error[..., None])[..., 0], axis=1)
         log = np.log(cloud.weights) - 0.5 * (d + np.linalg.slogdet(S)[1])
         weights = np.exp(log - log.max())
@@ -164,8 +164,8 @@ class Particles(EKF):
             return cloud.weights, cloud.x, cloud.P
         copies = max(1, self.n // len(cloud.weights))
         i = np.repeat(np.arange(len(cloud.weights)), copies)
-        moves, size = self._moves(cloud, part)
-        moves = moves * np.sqrt(np.maximum(size - 0.5, 0.0) / size)[:, None, :]
-        dice = self.random.normal(size=(len(i), moves.shape[-1]))
-        x = cloud.x.pick(i).plus(np.einsum("nij,nj->ni", moves[i], dice))
-        return cloud.weights[i] / copies, x, (cloud.P - moves @ flip(moves))[i]
+        M, size = self._moves(cloud, part)
+        M = M * np.sqrt(np.maximum(size - 0.5, 0.0) / size)[:, None, :]
+        u = self.random.normal(size=(len(i), M.shape[-1]))
+        x = cloud.x.pick(i).plus(times(M[i], u))
+        return cloud.weights[i] / copies, x, (cloud.P - M @ flip(M))[i]

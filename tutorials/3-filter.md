@@ -46,10 +46,10 @@ All filters share it, so it comes first:
 class Filter:
     ...
     def correct(self, x, P, expected, z, R):
-        S = expected.spread + R
-        K = flip(np.linalg.solve(S, flip(expected.cross)))
+        S = expected.P_zz + R
+        K = flip(np.linalg.solve(S, flip(expected.P_xz)))
         P_new = P - K @ S @ flip(K)
-        return x.plus(rotate(K, z - expected.z)), 0.5 * (P_new + flip(P_new))
+        return x.plus(times(K, z - expected.z)), 0.5 * (P_new + flip(P_new))
 ```
 
 ```math
@@ -62,13 +62,14 @@ class Filter:
 ```
 
 It gets an `Expected` with three values: the measurement to expect $`\hat{\mathbf{z}}`$ (`z`), its covariance
-$`\mathbf{P}_{zz}`$ (`spread`), and the covariance between state and measurement $`\mathbf{P}_{xz}`$ (`cross`). Then, line
-by line:
+$`\mathbf{P}_{zz}`$ (`P_zz`), and the covariance between state and measurement $`\mathbf{P}_{xz}`$ (`P_xz`). Then, line by
+line:
 
 1. $`\mathbf{S}`$ says how far off the measurement $`\mathbf{z}`$ may be: because of the state, and because of the noise
    of the sensor.
 2. $`\mathbf{K}`$ weighs both. A sure state hardly moves for a noisy reading, and an unsure one follows it. `solve` is
-   the inverse, only more exact. `flip` is the transpose.
+   the inverse, only more exact. `flip` is the transpose, and `times(K, v)` is `K @ v`, both also for
+   many states at once.
 3. The error $`\mathbf{z} - \hat{\mathbf{z}}`$ becomes a small vector for the state, and $`\boxplus`$ applies it. This is
    the only line that differs from the textbook. It turns the orientation, moves the position and changes the biases,
    all at once.
@@ -90,8 +91,8 @@ class EKF(Filter):
 
     def expect(self, x, P, sensor):
         H = sensor.jacobian(x)
-        cross = P @ flip(H)
-        return Expected(sensor(x), H @ cross, cross)
+        P_xz = P @ flip(H)
+        return Expected(sensor(x), H @ P_xz, P_xz)
 ```
 
 **Predict.** The state goes through $`f`$, and its error through the slope of $`f`$:
@@ -134,19 +135,22 @@ class UKF(Filter):
     @staticmethod
     def _deviations(P):
         n = len(P)
-        L = np.linalg.cholesky(n * P).T
-        return np.concatenate([L, -L]), 1.0 / (2 * n)
+        L = np.linalg.cholesky(n * P)
+        return np.concatenate([L.T, -L.T]), 1.0 / (2 * n)
 
     def predict(self, x, P, motion, Q):
         D, w = self._deviations(P)
-        x, E = mean(motion(x.plus(D)), w, motion(x))
+        Y = motion(x.plus(D))
+        x, E = mean(Y, w, motion(x))
         return x, w * E.T @ E + Q
 
     def expect(self, x, P, sensor):
         D, w = self._deviations(P)
         Z = sensor(x.plus(D))
         z = Z.mean(axis=0)
-        return Expected(z, w * (Z - z).T @ (Z - z), w * D.T @ (Z - z))
+        P_zz = w * (Z - z).T @ (Z - z)
+        P_xz = w * D.T @ (Z - z)
+        return Expected(z, P_zz, P_xz)
 ```
 
 **Spread out.** `_deviations` takes the root $`\mathbf{L}`$ of the covariance,
@@ -228,7 +232,7 @@ class Particles(EKF):
         states, covariances = super().correct(cloud.x, cloud.P, each, z, R)
 
         # Those that expected something else lose weight
-        S, error = each.spread + R, z - each.z
+        S, error = each.P_zz + R, z - each.z
         d = np.sum(error * np.linalg.solve(S, error[..., None])[..., 0], axis=1)
         log = np.log(cloud.weights) - 0.5 * (d + np.linalg.slogdet(S)[1])
         weights = np.exp(log - log.max())
@@ -258,11 +262,11 @@ class Particles(EKF):
         ...
         copies = max(1, self.n // len(cloud.weights))
         i = np.repeat(np.arange(len(cloud.weights)), copies)
-        moves, size = self._moves(cloud, part)
-        moves = moves * np.sqrt(np.maximum(size - 0.5, 0.0) / size)[:, None, :]
-        dice = self.random.normal(size=(len(i), moves.shape[-1]))
-        x = cloud.x.pick(i).plus(np.einsum("nij,nj->ni", moves[i], dice))
-        return cloud.weights[i] / copies, x, (cloud.P - moves @ flip(moves))[i]
+        M, size = self._moves(cloud, part)
+        M = M * np.sqrt(np.maximum(size - 0.5, 0.0) / size)[:, None, :]
+        u = self.random.normal(size=(len(i), M.shape[-1]))
+        x = cloud.x.pick(i).plus(times(M[i], u))
+        return cloud.weights[i] / copies, x, (cloud.P - M @ flip(M))[i]
 ```
 
 ```math
@@ -273,7 +277,7 @@ class Particles(EKF):
 \mathbf{P}_i = \mathbf{P} - \mathbf{M} \, \mathbf{M}^\top
 ```
 
-$`\mathbf{M}`$ (`moves`) is the part of the uncertainty that is too much for one EKF. It is taken out of the covariance,
+$`\mathbf{M}`$ is the part of the uncertainty that is too much for one EKF. It is taken out of the covariance,
 and comes back as the distance between the particles. $`\mathbf{u}_i`$ is rolled with dice. Again $`\boxplus`$ makes a
 valid state out of each random vector, even if it turns the robot by 180 degrees.
 
@@ -396,7 +400,7 @@ gets the measurement `z` and its noise `R`:
 ```python
 class Careful(EKF):
     def correct(self, x, P, expected, z, R):
-        S = expected.spread + R  # how far off z may be
+        S = expected.P_zz + R  # how far off z may be
         error = z - expected.z
         surprise = error @ np.linalg.solve(S, error) / len(z)  # about 1 is normal
         return super().correct(x, P, expected, z, R * max(1.0, surprise))
