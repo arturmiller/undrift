@@ -29,7 +29,7 @@ are added to.
 
 | Symbol | Plain text | Meaning | Unit | Code |
 |---|---|---|---|---|
-| $`\mathbf{x}`$ | `x` | state: all that the filter estimates | | `State` |
+| $`\mathbf{x}`$ | `x` | state: all that the filter estimates | | `BaseState`, and with what is known besides it `State` |
 | $`\mathbf{C}_{wb}`$ | `C_wb` | rotation from the robot to the world. Often called R elsewhere | | `x.C_wb` |
 | $`\mathbf{v}_w`$ | `v_w` | velocity of `base_link` in the world | m/s | `x.velocity_w()` |
 | $`\mathbf{p}_w`$ | `p_w` | position of `base_link` in the world | m | `x.position_w()` |

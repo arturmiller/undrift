@@ -123,16 +123,14 @@ def rotation_from_rpy(roll, pitch, yaw) -> np.ndarray:
     )
 
 
-class State:
-    """Orientation, velocity and position, plus whatever sensors and motion bring along.
+class BaseState:
+    """What is estimated, and nothing else: the x of the formulas, with its two operators.
 
-    From the outside, position and velocity are those of ``base_link``. Inside,
-    ``vector`` holds them for ``origin_b``, a point fixed to the body that suits
-    the filter better (with IMUs: their weighted centre).
+    ``vector`` holds everything except the orientation: velocity, position, then what else
+    there is, such as biases.
 
     The error vector used by ``plus`` and ``minus`` is ordered: rotation, velocity,
-    position, all three in the world frame, then what else there is, see :mod:`undrift.parts`.
-    ``layout`` maps names to slices of that vector.
+    position, all three in the world frame, then the rest of ``vector``.
 
     Turning the state also turns its velocity. A velocity sensor on the robot
     cannot see that joint turn, so its Jacobian for the rotation is exactly zero
@@ -144,19 +142,49 @@ class State:
     that work with samples need this, because one by one would be slow.
     """
 
-    __slots__ = ("C_wb", "vector", "layout", "gyro_b", "origin_b", "cloud")
+    __slots__ = ("C_wb", "vector")
 
-    def __init__(self, C_wb, vector, layout, gyro_b=None, origin_b=None):
+    def __init__(self, C_wb, vector):
         self.C_wb = C_wb  # from the body to the world frame
         self.vector = vector  # everything except the rotation
-        self.layout = layout
-        self.gyro_b = np.zeros(3) if gyro_b is None else gyro_b  # last raw gyro reading
-        self.origin_b = np.zeros(3) if origin_b is None else origin_b
-        self.cloud = None  # what a filter wants to keep besides x and P
 
     @property
     def dim(self) -> int:
         return 3 + self.vector.shape[-1]
+
+    def plus(self, d) -> BaseState:
+        E = so3_exp(d[..., :3])
+        vector = self.vector + d[..., 3:]
+        vector[..., 0:3] = times(E, self.vector[..., 0:3]) + d[..., 3:6]
+        return BaseState(E @ self.C_wb, vector)
+
+    def minus(self, other) -> np.ndarray:
+        E = self.C_wb @ flip(other.C_wb)
+        d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
+        d[..., 3:6] = self.vector[..., 0:3] - times(E, other.vector[..., 0:3])
+        return d
+
+
+class State(BaseState):
+    """What sensors and users see as ``x``: a ``BaseState`` and what is known besides it.
+
+    None of the following is estimated, so ``plus`` only passes it on:
+
+    - ``layout`` maps names to slices of the error vector, see :mod:`undrift.parts`.
+    - ``gyro_b`` is the last raw gyro reading.
+    - ``origin_b`` is the point fixed to the body whose velocity and position are in ``vector``.
+      It is one that suits the filter (with IMUs: their weighted centre). From the outside,
+      position and velocity are those of ``base_link``.
+    """
+
+    __slots__ = ("layout", "gyro_b", "origin_b", "cloud")
+
+    def __init__(self, C_wb, vector, layout, gyro_b=None, origin_b=None):
+        super().__init__(C_wb, vector)
+        self.layout = layout
+        self.gyro_b = np.zeros(3) if gyro_b is None else gyro_b
+        self.origin_b = np.zeros(3) if origin_b is None else origin_b
+        self.cloud = None  # what a filter wants to keep besides x and P
 
     def with_gyro(self, gyro_b) -> State:
         x = State(self.C_wb, self.vector, self.layout, gyro_b, self.origin_b)
@@ -216,16 +244,8 @@ class State:
         return self.C_wb.T @ self["velocity_w"] + skew(self.angular_velocity_b) @ lever_b
 
     def plus(self, d) -> State:
-        E = so3_exp(d[..., :3])
-        vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = times(E, self["velocity_w"]) + d[..., 3:6]
-        return State(E @ self.C_wb, vector, self.layout, self.gyro_b, self.origin_b)
-
-    def minus(self, other) -> np.ndarray:
-        E = self.C_wb @ flip(other.C_wb)
-        d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self["velocity_w"] - times(E, other["velocity_w"])
-        return d
+        x = super().plus(d)
+        return State(x.C_wb, x.vector, self.layout, self.gyro_b, self.origin_b)
 
 
 def eyes(x) -> np.ndarray:
