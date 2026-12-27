@@ -62,7 +62,7 @@ class Play(UndriftNode):
             t=self.last,
             model="rov",
             true=pose([p.x, p.y, p.z], rotation(msg.pose.pose.orientation)),
-            estimate=pose(x.position, x.rotation),
+            estimate=pose(x.position_w(), x.C_wb),
             sensors=list(SENSORS),
             unsure=np.sqrt(np.trace(self.estimate.P[6:9, 6:9])),
             speed=np.linalg.norm([v.x, v.y, v.z]),

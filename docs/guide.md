@@ -210,14 +210,14 @@ print(vessel.explain(start))  # plain text in a terminal
 vessel.explain(start).save("vessel.tex")  # also .md, .html and .txt
 ```
 
-For a DVL this gives, with its mounting position **r** and orientation **M**:
+For a DVL this gives, with its mounting position **r**_b and orientation **C**_bs:
 
 ```math
 \begin{aligned}
-h(\mathbf{x}) &= \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \left[\boldsymbol{\omega}_m - \mathbf{b}_\omega\right]_\times \mathbf{r}\right) \\
-\mathbf{H}_{\mathbf{C}} &= \mathbf{0} \\
-\mathbf{H}_{\mathbf{v}} &= \mathbf{M}^\top \mathbf{C}^\top \\
-\mathbf{H}_{\mathbf{b}_\omega} &= \mathbf{M}^\top \left[\mathbf{r}\right]_\times
+h(\mathbf{x}) &= \mathbf{C}_{bs}^\top \left(\mathbf{C}_{wb}^\top \mathbf{v}_w + \left[\boldsymbol{\omega}_{m,b} - \mathbf{b}_\omega\right]_\times \mathbf{r}_b\right) \\
+\mathbf{H}_{\mathbf{C}_{wb}} &= \mathbf{0} \\
+\mathbf{H}_{\mathbf{v}_w} &= \mathbf{C}_{bs}^\top \mathbf{C}_{wb}^\top \\
+\mathbf{H}_{\mathbf{b}_\omega} &= \mathbf{C}_{bs}^\top \left[\mathbf{r}_b\right]_\times
 \end{aligned}
 ```
 
@@ -225,7 +225,9 @@ The zero is worth a look: turn the robot together with its velocity, and a DVL m
 before. So it says nothing about the orientation. All equations of the
 RexROV are in [docs/rexrov_equations.md](rexrov_equations.md).
 
-The rotation is called **C**, because **R** is the measurement noise. In code it is `x.rotation`.
+The end of an index says in which axes a vector is given: w for the world, b for the robot, s for the
+sensor. The code uses the same letters, for example `x.velocity_w` and `x.velocity_b(at)`. The rotation from b
+to w is **C**_wb, in code `x.C_wb`. It is called **C**, because **R** is the measurement noise.
 This is where the matrices of a Kalman filter come from:
 
 | Matrix | Comes from |

@@ -44,7 +44,7 @@ def test_coasting_keeps_a_circle():
     x.vector[6:9] = (0, 0, 0.5)  # radius 2 m
     for _ in range(round(2 * np.pi / 0.5 / 0.01)):
         x = CoastingMotion(0.01)(x)
-    np.testing.assert_allclose(x.position, 0, atol=0.01)
+    np.testing.assert_allclose(x.position_w(), 0, atol=0.01)
 
 
 @pytest.mark.parametrize("filter,duration", [("ekf", 180), ("ukf", 60)])
@@ -69,7 +69,7 @@ def test_something_has_to_tell_roll_and_pitch():
 
     @sensor(dim=3, noise=0.01, gives_level=True)
     def up(x):
-        return x.rotation[2]
+        return x.C_wb[2]
 
     assert robot.add(up("/level")).run([], Start()).estimates == []
 

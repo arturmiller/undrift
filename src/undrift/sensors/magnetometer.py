@@ -9,8 +9,8 @@ from .base import sensor
 
 
 @sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
-def magnetic_field(x, mount, bias, field=(0.0, 1.0, 0.0)):
-    return mount.T @ (x.rotation.T @ field + bias)
+def magnetic_field(x, C_bs, bias, field_w=(0.0, 1.0, 0.0)):
+    return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
 
 
 class Magnetometer(magnetic_field):
@@ -35,9 +35,9 @@ class Magnetometer(magnetic_field):
         bias_walk=1e-4,
     ):
         self.strength = float(np.linalg.norm(field))
-        field = np.asarray(field, dtype=float) / self.strength
+        field_w = np.asarray(field, dtype=float) / self.strength
         bias = Vector(3, start=bias, drift=bias_walk)
-        super().__init__(topic, at, rpy_deg, noise, bias=bias, field=field)
+        super().__init__(topic, at, rpy_deg, noise, bias=bias, field_w=field_w)
 
     def read(self, value, covariance=None):
         if covariance is not None:

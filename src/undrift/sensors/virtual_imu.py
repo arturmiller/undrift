@@ -142,8 +142,8 @@ class VirtualIMU:
             return False
         if t - stream.last > self.timeout:
             stream.age, stream.offset = 0.0, np.zeros(6)  # it may have been restarted
-        R = stream.imu.R_mount
-        stream.samples.append((t, np.concatenate([R @ value[:3], R @ value[3:]])))
+        C_bs = stream.imu.C_bs
+        stream.samples.append((t, np.concatenate([C_bs @ value[:3], C_bs @ value[3:]])))
         return True
 
     def pull(self, now):

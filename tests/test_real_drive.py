@@ -30,7 +30,7 @@ def drive():
 
 def test_better_than_gps_and_honest(drive):
     track = nclt.segway().run(drive.messages, drive.start)
-    error = drive.error(track.t, track.position)
+    error = drive.error(track.t, track.position_w)
     fixes = [m for m in drive.messages if m.topic == "/fix" and m.t > 20]
     gps = nclt.rms(drive.error(np.array([m.t for m in fixes]), np.array([m.value for m in fixes])))
     assert nclt.rms(error[track.t > 20]) < 0.85 * gps

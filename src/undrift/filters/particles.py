@@ -54,30 +54,30 @@ class Particles(EKF):
 
     def __init__(self, n=1000, angle_deg=30.0, distance=5.0, seed=0):
         self.n = n
-        self.limits = {"rotation": np.radians(angle_deg), "position": distance}
+        self.limits = {"C_wb": np.radians(angle_deg), "position_w": distance}
         self.random = np.random.default_rng(seed)
 
     def predict(self, x, P, motion, Q):
         cloud = self._cloud(x, P)
-        if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "rotation"):
+        if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "C_wb"):
             return super().predict(x, P, motion, Q)
-        w, states, covariances = self._split(cloud, "rotation")
+        w, states, covariances = self._split(cloud, "C_wb")
         states, covariances = super().predict(states, covariances, motion, Q)
         return self._together(w, states, covariances, motion(x))
 
     def expect(self, x, P, sensor):
         cloud = self._cloud(x, P)
-        if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "position"):
+        if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "position_w"):
             return super().expect(x, P, sensor)
-        if self._too_uncertain(cloud, "position"):
-            bends = self._bends(cloud, sensor, "position")
+        if self._too_uncertain(cloud, "position_w"):
+            bends = self._bends(cloud, sensor, "position_w")
             if np.any(bends**2 > np.diag(sensor.R)):  # not straight, so one EKF would go wrong
-                cloud = Cloud(*self._split(cloud, "position"), P)
+                cloud = Cloud(*self._split(cloud, "position_w"), P)
         w, each = cloud.weights, super().expect(cloud.x, cloud.P, sensor)
 
         # An EKF takes the circle around a beacon for a line, and is soon sure of a wrong
         # place. So what is not straight counts as additional uncertainty.
-        bends = self._bends(cloud, sensor, "rotation", "position")
+        bends = self._bends(cloud, sensor, "C_wb", "position_w")
         P_zz = each.P_zz + 2 * np.einsum("kni,knj->nij", bends, bends)
         each = Expected(each.z + bends.sum(axis=0), P_zz, each.P_xz)
 

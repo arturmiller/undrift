@@ -25,7 +25,7 @@ FILTERS = {"ekf": EKF, "ukf": UKF, "particles": Particles}
 
 
 class Estimate(NamedTuple):
-    """The state at one time. ``P`` belongs to ``x.minus``, which refers to ``x.origin``."""
+    """The state at one time. ``P`` belongs to ``x.minus``, which refers to ``x.origin_b``."""
 
     t: float
     x: State
@@ -47,7 +47,7 @@ def _covariance(x, variances):
     of both plus a velocity error.
     """
     T = np.eye(x.dim)
-    T[x.layout["velocity"], 0:3] = skew(x["velocity"])
+    T[x.layout["velocity_w"], 0:3] = skew(x["velocity_w"])
     return T * variances @ T.T
 
 
@@ -82,7 +82,7 @@ class _Estimator:
         self._brought_std, self._drift, fades = values_of(self.layout, owners)
         self._fades = fades if np.any(fades) else None
 
-    def _start(self, gyro=None):
+    def _start(self, gyro_b=None):
         """State and covariance at ``base_link`` for the start guess."""
         s = self.start
         std = self._brought_std.copy()
@@ -92,7 +92,7 @@ class _Estimator:
             rotation_from_rpy(*np.radians([s.roll_deg, s.pitch_deg, s.yaw_deg])),
             np.concatenate([s.velocity, s.position, np.zeros(len(std) - 9)]),
             self.layout,
-            gyro,
+            gyro_b,
         )
         return x, _covariance(x, std**2)
 
@@ -118,15 +118,15 @@ class _Estimator:
         if self.recording is not None and self.t is not None:
             self.recording.add(self.x, self.P, what)
 
-    def _predict(self, motion, noise, t, gyro=None):
-        self._record(Predicted(self.t, motion, noise, gyro))
+    def _predict(self, motion, noise, t, gyro_b=None):
+        self._record(Predicted(self.t, motion, noise, gyro_b))
         self.x, self.P = self.filter.predict(self.x, self.P, motion, noise(self.x))
         self.t = t
 
     def _estimate(self) -> Estimate:
         x = self.x
         if x.cloud is not None:  # too large to keep for each estimate
-            x = State(x.rotation, x.vector, x.layout, x.gyro, x.origin)
+            x = State(x.C_wb, x.vector, x.layout, x.gyro_b, x.origin_b)
         return Estimate(self.t, x, self.P)
 
     def _apply_knowledge(self):
@@ -178,9 +178,9 @@ class Estimator(_Estimator):
         self._history = deque()  # (IMU item, what the state was before it)
         self._begin(np.zeros(3))
 
-    def _begin(self, gyro):
+    def _begin(self, gyro_b):
         self._use(self.imus.setup)
-        x, P = self._start(gyro)
+        x, P = self._start(gyro_b)
         self.x, self.P, _ = move_origin(x, P, self._imu.at)
 
     def _use(self, imu):
@@ -312,7 +312,7 @@ class Estimator(_Estimator):
                 where = np.r_[x.layout[name]]
                 vector[where - 3] += step
                 P[where, where] += variance
-        x = State(x.rotation, vector, x.layout, change.value[:3], x.origin)
+        x = State(x.C_wb, vector, x.layout, change.value[:3], x.origin_b)
         self._record(Replaced(self.t, self.P @ T.T, x, P))
         self.x, self.P = x, P
         self._reading = (change.t, change.value)
@@ -366,19 +366,19 @@ class CoastingEstimator(_Estimator):
         if dt <= 0:
             return
         motion = CoastingMotion(dt, self._fades)
-        self._predict(motion, lambda x: self._noise(motion(x).rotation, dt), t)
+        self._predict(motion, lambda x: self._noise(motion(x).C_wb, dt), t)
 
-    def _noise(self, C, dt):
+    def _noise(self, C_wb, dt):
         """Random changes of speed and turn rate, and what they do to position and rotation."""
         c, eye = self.robot.coasting, np.eye(3)
         rot, vel, pos, omega = (
-            self.layout[k] for k in ("rotation", "velocity", "position", c.angular_velocity.key)
+            self.layout[k] for k in ("C_wb", "velocity_w", "position_w", c.angular_velocity_b.key)
         )
         Q = np.diag(self._drift**2 * dt)
         Q[vel, vel] = c.accel_noise**2 * dt * eye
         Q[pos, pos] = c.accel_noise**2 * dt**3 / 3 * eye
         Q[pos, vel] = Q[vel, pos] = c.accel_noise**2 * dt**2 / 2 * eye
         Q[rot, rot] = c.turn_noise**2 * dt**3 / 3 * eye
-        Q[rot, omega] = c.turn_noise**2 * dt**2 / 2 * C
+        Q[rot, omega] = c.turn_noise**2 * dt**2 / 2 * C_wb
         Q[omega, rot] = Q[rot, omega].T
         return Q

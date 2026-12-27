@@ -42,12 +42,12 @@ class Mounted:
             setattr(self, name, part)
         self.at_tf = isinstance(at, str) and at == "tf"
         self.at = None if at is None or self.at_tf else np.asarray(at, dtype=float)
-        self.R_mount = rotation_from_rpy(*np.radians(rpy_deg))
+        self.C_bs = rotation_from_rpy(*np.radians(rpy_deg))  # from the sensor to the body frame
 
-    def mount(self, at, rotation):
+    def mount(self, at, C_bs):
         """Set the mounting position and the rotation from sensor to body frame."""
         self.at_tf = False
-        self.at, self.R_mount = np.asarray(at, dtype=float), np.asarray(rotation, dtype=float)
+        self.at, self.C_bs = np.asarray(at, dtype=float), np.asarray(C_bs, dtype=float)
 
     def check(self):
         if self.at_tf and not hasattr(self, "every"):
@@ -118,7 +118,7 @@ class Sensor(Mounted):
 class _FunctionSensor(Sensor):
     """Base class of what :func:`sensor` makes."""
 
-    uses = ()  # which of "at" and "mount" the function wants
+    uses = ()  # which of "at" and "C_bs" the function wants
     settings: dict = {}  # its other arguments with their defaults
     applied_every = None  # seconds, for knowledge
 
@@ -132,7 +132,7 @@ class _FunctionSensor(Sensor):
             raise TypeError(f"{kind} needs the topic of its messages, such as '/{kind.lower()}'.")
         if at is not None and not self.uses:
             raise TypeError(f"{kind} does not use where it is mounted, so 'at' has no effect.")
-        if rpy_deg is not None and "mount" not in self.uses:
+        if rpy_deg is not None and "C_bs" not in self.uses:
             raise TypeError(f"{kind} does not use how it is turned, so 'rpy_deg' has no effect.")
         for name, value in self.settings.items():
             setattr(self, name, _numbers(options.pop(name, value)))
@@ -148,7 +148,7 @@ class InertialUnit(Mounted):
     """
 
     dim = 6
-    readings = ("gyro", "accel")
+    readings = ("gyro_b", "accel_b")
     usual_noise = (0.0, 0.0)
     concerns: dict = {}  # name of each error: 0 if the turn rate depends on it, otherwise 1
 
@@ -164,25 +164,25 @@ class InertialUnit(Mounted):
         super().__init__(topic, at, rpy_deg, **errors)
         noise = zip((gyro_noise, accel_noise), self.usual_noise, strict=True)
         self.noise = np.array([usual if own is None else own for own, usual in noise])
-        self.gyro, self.accel = np.zeros(3), np.zeros(3)  # the reading that is to be corrected
+        self.gyro_b, self.accel_b = np.zeros(3), np.zeros(3)  # what is to be corrected
 
     def errors(self, x) -> dict:
         """The errors in state ``x``, by the names of the arguments."""
         return {name: x[getattr(self, name)] for name in self.concerns}
 
-    def turn_rate(self, x):
+    def turn_rate_b(self, x):
         """That of the robot, from the last reading of the gyro in the state."""
-        return self.correct(x.gyro, _UNKNOWN, self.errors(x))[0]
+        return self.correct(x.gyro_b, _UNKNOWN, self.errors(x))[0]
 
-    def corrected(self, x, gyro, accel):
+    def corrected(self, x, gyro_b, accel_b):
         """Turn rate and acceleration in one state, or in many with a row for each."""
-        self.gyro[:], self.accel[:] = gyro, accel
+        self.gyro_b[:], self.accel_b[:] = gyro_b, accel_b
         both = self(x)
         return both[..., :3], both[..., 3:]
 
-    def derivative(self, x, gyro, accel) -> np.ndarray:
+    def derivative(self, x, gyro_b, accel_b) -> np.ndarray:
         """That of both by the state, one below the other."""
-        self.gyro[:], self.accel[:] = gyro, accel
+        self.gyro_b[:], self.accel_b[:] = gyro_b, accel_b
         return self.jacobian(x)
 
 
@@ -203,7 +203,7 @@ def _check_vectors(decorator, brings):
 
 
 def _check_arguments(function, brings, inputs="the state x"):
-    """Returns whether the function wants ``at`` and ``mount``, and its settings."""
+    """Returns whether the function wants ``at`` and ``C_bs``, and its settings."""
     kind, n = function.__name__, 1 + inputs.count(" and ")
     arguments = list(inspect.signature(function).parameters.values())
     usual = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
@@ -219,7 +219,7 @@ def _check_arguments(function, brings, inputs="the state x"):
         given = a.default is not a.empty
         if isinstance(a.default, Vector) or (given and a.name in brings):
             raise TypeError(f"{kind}: write what '{a.name}' is into the decorator only.")
-        if a.name in ("at", "mount"):
+        if a.name in ("at", "C_bs"):
             uses.append(a.name)
         elif a.name in _TAKEN:
             raise TypeError(f"{kind}: '{a.name}' already means something else, take another name.")
@@ -233,8 +233,8 @@ def _check_arguments(function, brings, inputs="the state x"):
     return tuple(uses), settings
 
 
-_TAKEN = {*dir(_FunctionSensor), "topic", "at_tf", "rpy_deg", "R", "R_mount", "fixed_noise"}
-_TAKEN |= {*dir(InertialUnit), "every", "value", "gyro", "accel", "gyro_noise", "accel_noise"}
+_TAKEN = {*dir(_FunctionSensor), "topic", "at_tf", "rpy_deg", "R", "C_bs", "fixed_noise"}
+_TAKEN |= {*dir(InertialUnit), "every", "value", "gyro_b", "accel_b", "gyro_noise", "accel_noise"}
 
 
 def sensor(dim, noise, gives_level=False, every=None, **brings: Vector):
@@ -244,13 +244,13 @@ def sensor(dim, noise, gives_level=False, every=None, **brings: Vector):
 
         @sensor(dim=1, noise=0.05)
         def depth(x):
-            return -x.position[2]
+            return -x.position_w()[2]
 
         robot.add(depth("/my_depth"))
 
     It can ask for more by the names of its arguments:
 
-    - ``at`` is the mounting position and ``mount`` the rotation from the sensor to the robot.
+    - ``at`` is the mounting position and ``C_bs`` the rotation from the sensor to the robot.
       They come from ``at`` and ``rpy_deg`` when the sensor is made, or from TF.
     - Errors that the filter estimates are declared in the decorator, as a :class:`~undrift.Vector`.
       They are switched off until they get a size, there or when the sensor is made.
@@ -258,7 +258,7 @@ def sensor(dim, noise, gives_level=False, every=None, **brings: Vector):
 
         @sensor(dim=1, noise=0.05, offset=Vector(1, drift=1e-3))
         def depth(x, at, offset, surface=0.0):
-            return surface - x.position_at(at)[2] + offset
+            return surface - x.position_w(at)[2] + offset
 
         robot.add(depth("/my_depth", at=(0, 0, 0.1), offset=0.5, surface=12.0))
 
@@ -279,8 +279,8 @@ def sensor(dim, noise, gives_level=False, every=None, **brings: Vector):
             fixed = {name: getattr(self, name) for name in settings}
             if "at" in uses:
                 fixed["at"] = self.at
-            if "mount" in uses:
-                fixed["mount"] = self.R_mount
+            if "C_bs" in uses:
+                fixed["C_bs"] = self.C_bs
             errors = {name: x[getattr(self, name)] for name in brings}
             return np.atleast_1d(function(x, **fixed, **errors))
 
@@ -314,8 +314,8 @@ def imu(gyro_noise, accel_noise, **errors: Vector):
     acceleration::
 
         @imu(gyro_noise=2e-4, accel_noise=1.5e-3, gyro_bias=Vector(3, start=2e-3, drift=1e-5))
-        def my_imu(gyro, accel, gyro_bias):
-            return gyro - gyro_bias, accel
+        def my_imu(gyro_b, accel_b, gyro_bias):
+            return gyro_b - gyro_bias, accel_b
 
         robot.add(my_imu("/imu", at=(0, 0, 0)))
 
@@ -331,11 +331,11 @@ def imu(gyro_noise, accel_noise, **errors: Vector):
             name = [*uses, *settings][0]
             raise TypeError(f"{function.__name__}: the function of an IMU cannot have '{name}'.")
 
-        def correct(self, gyro, accel, errors):
-            return function(gyro, accel, **errors)
+        def correct(self, gyro_b, accel_b, errors):
+            return function(gyro_b, accel_b, **errors)
 
         def expected(self, x):
-            return np.concatenate(function(self.gyro, self.accel, **self.errors(x)))
+            return np.concatenate(function(self.gyro_b, self.accel_b, **self.errors(x)))
 
         expected.function = function  # whose code symbolic.py looks at
         return type(
@@ -358,15 +358,15 @@ def imu(gyro_noise, accel_noise, **errors: Vector):
 
 def _concerns(function, errors) -> dict:
     """Try the function: which of its two results does each error change?"""
-    gyro, accel = np.array([0.1, 0.2, 0.3]), np.array([1.0, 2.0, 9.0])
+    gyro_b, accel_b = np.array([0.1, 0.2, 0.3]), np.array([1.0, 2.0, 9.0])
     none = {name: np.zeros(part.size) for name, part in errors.items()}
-    if not np.all(np.isfinite(function(gyro, _UNKNOWN, **none)[0])):
+    if not np.all(np.isfinite(function(gyro_b, _UNKNOWN, **none)[0])):
         raise TypeError(f"{function.__name__}: the turn rate must not depend on the acceleration.")
-    results = function(gyro, accel, **none)
+    results = function(gyro_b, accel_b, **none)
     if [np.shape(r) for r in results] != [(3,), (3,)]:
         raise TypeError(f"{function.__name__} has to return the turn rate and the acceleration.")
     concerns = {}
     for name, zero in none.items():
-        changed = function(gyro, accel, **{**none, name: zero + 0.01})
+        changed = function(gyro_b, accel_b, **{**none, name: zero + 0.01})
         concerns[name] = int(np.allclose(changed[0], results[0], rtol=0, atol=1e-9))
     return concerns

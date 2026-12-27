@@ -24,9 +24,9 @@ MOVES = {  # key: (which speed, sign)
 }  # fmt: skip
 
 
-def pose(position, rotation):
+def pose(position_w, C_wb):
     """A position and orientation as the page wants it."""
-    return {"position": position, "rotation": rotation}
+    return {"position": position_w, "rotation": C_wb}
 
 
 class Cockpit:

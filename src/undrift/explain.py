@@ -15,45 +15,45 @@ from pathlib import Path
 import numpy as np
 
 from . import symbolic
-from .motion import GRAVITY
+from .motion import GRAVITY_W
 from .parts import CORE, layout_of, values_of
 from .sensors.virtual_imu import VirtualIMU
 from .symbolic import Expr, add, constant, expand, is_identity, is_zero, mat, neg, value_of
 
-NAMES = {  # LaTeX, plain text
-    "rotation": (r"\mathbf{C}", "C"),
-    "velocity": (r"\mathbf{v}", "v"),
-    "position": (r"\mathbf{p}", "p"),
+NAMES = {  # LaTeX, plain text. The end of an index is a coordinate system, see state.py
+    "C_wb": (r"\mathbf{C}_{wb}", "C_wb"),
+    "velocity_w": (r"\mathbf{v}_w", "v_w"),
+    "position_w": (r"\mathbf{p}_w", "p_w"),
     "gyro_bias": (r"\mathbf{b}_\omega", "b_ω"),
     "gyro_scale": (r"\mathbf{s}_\omega", "s_ω"),
     "gyro_tilt": (r"\boldsymbol{\theta}_\omega", "θ_ω"),
     "accel_bias": (r"\mathbf{b}_a", "b_a"),
     "accel_scale": (r"\mathbf{s}_a", "s_a"),
-    "angular_velocity": (r"\boldsymbol{\omega}", "ω"),
-    "gyro": (r"\boldsymbol{\omega}_m", "ω_m"),
-    "accel": (r"\mathbf{a}_m", "a_m"),
-    "origin": (r"\mathbf{c}", "c"),
+    "angular_velocity_b": (r"\boldsymbol{\omega}_b", "ω_b"),
+    "gyro_b": (r"\boldsymbol{\omega}_{m,b}", "ω_m_b"),
+    "accel_b": (r"\mathbf{a}_{m,b}", "a_m_b"),
+    "origin_b": (r"\mathbf{c}_b", "c_b"),
     "yaw": (r"\psi", "ψ"),
-    "at": (r"\mathbf{r}", "r"),
-    "R_mount": (r"\mathbf{M}", "M"),
-    "field": (r"\mathbf{m}", "m"),
+    "at": (r"\mathbf{r}_b", "r_b"),
+    "C_bs": (r"\mathbf{C}_{bs}", "C_bs"),
+    "field_w": (r"\mathbf{m}_w", "m_w"),
 }
 COMPARISONS = {"<": ("<", "<"), "<=": (r"\le", "≤"), ">": (">", ">"), ">=": (r"\ge", "≥"),
                "==": ("=", "="), "!=": (r"\ne", "≠")}  # fmt: skip
-GRAVITY_NAME = (r"\mathbf{g}", "g")
+GRAVITY_NAME = (r"\mathbf{g}_w", "g_w")
 MEANING = {
-    "rotation": "rotation from the robot to the world",
-    "velocity": "velocity in the world",
-    "position": "position in the world",
+    "C_wb": "rotation from the robot to the world",
+    "velocity_w": "velocity in the world",
+    "position_w": "position in the world",
     "gyro_bias": "bias of the gyro",
     "accel_bias": "bias of the accelerometer",
     "gyro_scale": "wrong scale of the gyro",
     "accel_scale": "wrong scale of the accelerometer",
     "gyro_tilt": "how the gyro is turned against the accelerometer",
-    "angular_velocity": "turn rate of the robot",
+    "angular_velocity_b": "turn rate of the robot",
 }
-UNITS = {"rotation": "rad", "velocity": "m/s", "position": "m", "gyro_bias": "rad/s",
-         "accel_bias": "m/s²", "angular_velocity": "rad/s"}  # fmt: skip
+UNITS = {"C_wb": "rad", "velocity_w": "m/s", "position_w": "m", "gyro_bias": "rad/s",
+         "accel_bias": "m/s²", "angular_velocity_b": "rad/s"}  # fmt: skip
 
 
 # ---------------------------------------------------------------- formulas
@@ -329,7 +329,7 @@ class _Writer:
     _blocks = _stack
 
     def _yaw_row(self, e, wanted):
-        return "∂ψ/∂θ" if self.plain else r"\frac{\partial \psi}{\partial \boldsymbol{\theta}}"
+        return "∂ψ/∂θ_w" if self.plain else r"\frac{\partial \psi}{\partial \boldsymbol{\theta}_w}"
 
 
 LATEX, PLAIN = _Writer(), _Writer(plain=True)
@@ -544,30 +544,30 @@ BODY
 def error_dynamics(layout) -> dict:
     """The blocks of A in F = I + A dt, as {(row, column): expression}."""
     x = symbolic.SymbolicState(layout)
-    C, v = x.rotation, x["velocity"]
-    A = {("position", "rotation"): neg(v.skew()), ("position", "velocity"): constant(np.eye(3))}
+    C_wb, v_w = x.C_wb, x["velocity_w"]
+    A = {("position_w", "C_wb"): neg(v_w.skew()), ("position_w", "velocity_w"): constant(np.eye(3))}
     if layout.imu:
-        A["velocity", "rotation"] = constant(GRAVITY, GRAVITY_NAME).skew()
-        turn_rate, accel = _corrected(layout)
-        for error, M in symbolic.derivative(turn_rate).items():
-            A["rotation", error] = expand(mat(C, M))
-            A["velocity", error] = expand(mat(v.skew(), mat(C, M)))
-        for error, M in symbolic.derivative(accel).items():
-            M = expand(mat(C, M))
-            both = A.get(("velocity", error))
-            A["velocity", error] = M if both is None else add(both, M)
+        A["velocity_w", "C_wb"] = constant(GRAVITY_W, GRAVITY_NAME).skew()
+        turn_rate_b, accel_b = _corrected(layout)
+        for error, M in symbolic.derivative(turn_rate_b).items():
+            A["C_wb", error] = expand(mat(C_wb, M))
+            A["velocity_w", error] = expand(mat(v_w.skew(), mat(C_wb, M)))
+        for error, M in symbolic.derivative(accel_b).items():
+            M = expand(mat(C_wb, M))
+            both = A.get(("velocity_w", error))
+            A["velocity_w", error] = M if both is None else add(both, M)
     else:
-        A["rotation", "angular_velocity"] = C
-        turn = Expr("skew", (x["angular_velocity"],), shape=(3, 3))
-        A["velocity", "velocity"] = mat(C, mat(turn, C.T))
+        A["C_wb", "angular_velocity_b"] = C_wb
+        turn = Expr("skew", (x["angular_velocity_b"],), shape=(3, 3))
+        A["velocity_w", "velocity_w"] = mat(C_wb, mat(turn, C_wb.T))
     return A
 
 
 def _corrected(layout):
     """Turn rate and acceleration as the IMU gets them from its reading."""
     x, imu = symbolic.SymbolicState(layout), layout.imu
-    accel = Expr("sym", data=("accel",), shape=(3,))
-    return [symbolic.wrap(r) for r in imu.correct(x.gyro, accel, imu.errors(x))]
+    accel_b = Expr("sym", data=("accel_b",), shape=(3,))
+    return [symbolic.wrap(r) for r in imu.correct(x.gyro_b, accel_b, imu.errors(x))]
 
 
 def explain(robot, start=None) -> Explanation:
@@ -616,8 +616,8 @@ def _state(out, robot, layout, start, imu, brought):
     std = {}
     if start is not None:
         tilt, yaw = number(np.radians(start.tilt_std_deg)), number(np.radians(start.yaw_std_deg))
-        std = {"rotation": f"{tilt} (tilt), {yaw} (yaw)", "velocity": number(start.velocity_std),
-               "position": number(start.position_std)}  # fmt: skip
+        std = {"C_wb": f"{tilt} (tilt), {yaw} (yaw)", "velocity_w": number(start.velocity_std),
+               "position_w": number(start.position_std)}  # fmt: skip
     for name, part in layout.items():
         if name not in CORE:
             std[name] = _each(brought[part])
@@ -633,6 +633,11 @@ def _state(out, robot, layout, start, imu, brought):
             value += f" {UNITS[name]}" if name in UNITS else ""
         rows.append([f"${symbol(name, size=n)}$", meaning, str(n), value])
     out.table(["Symbol", "Meaning", "Size", r"Uncertainty at the start ($\sigma$)"], rows)
+    out.text(
+        "The end of an index says in which axes a vector is given: $w$ for the world (east, north, "
+        "up), $b$ for the robot (forward, left, up), $s$ for the sensor. "
+        r"$\mathbf{C}_{wb}$ turns from $b$ to $w$, and its transpose from $w$ to $b$."
+    )
     if imu is not None:
         out.text(
             "Positions and velocities are those of `base_link`. Inside, the filter uses the centre "
@@ -640,15 +645,17 @@ def _state(out, robot, layout, start, imu, brought):
         )
     out.text(
         "The filter works with small errors instead of differences. A turn "
-        r"$\boldsymbol{\theta}$ in the world takes the velocity along:"
+        r"$\boldsymbol{\theta}_w$ takes the velocity along:"
     )
     rest = r"\text{everything else: } \mathbf{a} &\to \mathbf{a} + \delta\mathbf{a}"
     out.math(
         [
-            (r"\mathbf{C} &\to \exp\left(\left[\boldsymbol{\theta}\right]_\times\right) \mathbf{C}",
-             "C → exp([θ]×) C"),
-            (r"\mathbf{v} &\to \exp\left(\left[\boldsymbol{\theta}\right]_\times\right) \mathbf{v}"
-             r" + \delta\mathbf{v}", "v → exp([θ]×) v + δv"),
+            (r"\mathbf{C}_{wb} &\to "
+             r"\exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \mathbf{C}_{wb}",
+             "C_wb → exp([θ_w]×) C_wb"),
+            (r"\mathbf{v}_w &\to "
+             r"\exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \mathbf{v}_w"
+             r" + \delta\mathbf{v}_w", "v_w → exp([θ_w]×) v_w + δv_w"),
             (rest, "everything else: a → a + δa"),
         ]
     )  # fmt: skip
@@ -701,28 +708,28 @@ def _imu_motion(out, robot, layout, imu):
     out.heading(f"Motion: driven by {_untex(topics)}")
     if len(robot.imus) > 1:
         out.text("The IMUs are averaged into one at their weighted centre.")
-    out.text(r"With the turn rate $\boldsymbol{\omega}_m$ and the acceleration $\mathbf{a}_m$ "
-             "that the IMU measures:")  # fmt: skip
+    out.text(r"With the turn rate $\boldsymbol{\omega}_{m,b}$ and the acceleration "
+             r"$\mathbf{a}_{m,b}$ that the IMU measures, in the axes of the robot:")  # fmt: skip
     try:
-        turn_rate, accel = _corrected(layout)
+        turn_rate_b, accel_b = _corrected(layout)
         blocks = error_dynamics(layout)
     except symbolic.TraceError as e:
         out.text(f"The formula of the IMU cannot be shown: {_prose(e)}.")
-        return [("rotation", imu.noise[0]), ("velocity", imu.noise[1])]
-    turn, turn_plain = LATEX(turn_rate), PLAIN(turn_rate)
-    accel, accel_plain = _Writer()(accel, _Writer.POWER), _Writer(True)(accel, _Writer.POWER)
+        return [("C_wb", imu.noise[0]), ("velocity_w", imu.noise[1])]
+    turn, turn_plain = LATEX(turn_rate_b), PLAIN(turn_rate_b)
+    accel, accel_plain = (_Writer(plain)(accel_b, _Writer.POWER) for plain in (False, True))
     out.math(
         [
-            (rf"\dot{{\mathbf{{C}}}} &= \mathbf{{C}} \left[{turn}\right]_\times",
-             f"dC/dt = C [{turn_plain}]×"),
-            (rf"\dot{{\mathbf{{v}}}} &= \mathbf{{C}} {accel} + \mathbf{{g}}",
-             f"dv/dt = C {accel_plain} + g"),
-            (r"\dot{\mathbf{p}} &= \mathbf{v}", "dp/dt = v"),
+            (rf"\dot{{\mathbf{{C}}}}_{{wb}} &= \mathbf{{C}}_{{wb}} \left[{turn}\right]_\times",
+             f"dC_wb/dt = C_wb [{turn_plain}]×"),
+            (rf"\dot{{\mathbf{{v}}}}_w &= \mathbf{{C}}_{{wb}} {accel} + \mathbf{{g}}_w",
+             f"dv_w/dt = C_wb {accel_plain} + g_w"),
+            (r"\dot{\mathbf{p}}_w &= \mathbf{v}_w", "dp_w/dt = v_w"),
         ]
     )  # fmt: skip
     _matrix(out, layout, blocks)
     _say_what_J_is(out, blocks.values())
-    return [("rotation", imu.noise[0]), ("velocity", imu.noise[1])]
+    return [("C_wb", imu.noise[0]), ("velocity_w", imu.noise[1])]
 
 
 def _coasting_motion(out, robot, layout, imu):
@@ -730,16 +737,16 @@ def _coasting_motion(out, robot, layout, imu):
     out.text("There is no IMU, so the robot is assumed to keep its speed and turn rate:")
     out.math(
         [
-            (r"\dot{\mathbf{C}} &= \mathbf{C} \left[\boldsymbol{\omega}\right]_\times",
-             "dC/dt = C [ω]×"),
-            (r"\dot{\mathbf{v}} &= \mathbf{C} \left[\boldsymbol{\omega}\right]_\times "
-             r"\mathbf{C}^\top \mathbf{v}", "dv/dt = C [ω]× Cᵀ v"),
-            (r"\dot{\mathbf{p}} &= \mathbf{v}", "dp/dt = v"),
-            (r"\dot{\boldsymbol{\omega}} &= \mathbf{0}", "dω/dt = 0"),
+            (r"\dot{\mathbf{C}}_{wb} &= \mathbf{C}_{wb} \left[\boldsymbol{\omega}_b\right]_\times",
+             "dC_wb/dt = C_wb [ω_b]×"),
+            (r"\dot{\mathbf{v}}_w &= \mathbf{C}_{wb} \left[\boldsymbol{\omega}_b\right]_\times "
+             r"\mathbf{C}_{wb}^\top \mathbf{v}_w", "dv_w/dt = C_wb [ω_b]× C_wbᵀ v_w"),
+            (r"\dot{\mathbf{p}}_w &= \mathbf{v}_w", "dp_w/dt = v_w"),
+            (r"\dot{\boldsymbol{\omega}}_b &= \mathbf{0}", "dω_b/dt = 0"),
         ]
     )  # fmt: skip
     _matrix(out, layout, error_dynamics(layout))
-    return [("velocity", robot.coasting.accel_noise)]
+    return [("velocity_w", robot.coasting.accel_noise)]
 
 
 def _angles(R) -> str:
@@ -812,7 +819,7 @@ def _correction(out, sensor, layout, topic):
         out.text(f"This is knowledge without a message, applied every {every:g} s.")
     placed, from_tf = _placed(sensor)
     try:
-        cases = symbolic.cases(placed, layout, origin=np.zeros(3))
+        cases = symbolic.cases(placed, layout, origin_b=np.zeros(3))
         cases = [(decisions, h, _blocks(h)) for decisions, h in cases]
     except symbolic.TooLong as e:
         out.text(f"The formula is not shown, because {e}. The sensor works all the same.")
@@ -851,12 +858,12 @@ def _correction(out, sensor, layout, topic):
         elif name == "at":
             text = "from TF" if from_tf else f"({', '.join(f'{v:g}' for v in value)}) m"
             rows.append([f"${symbol(name)}$", "mounting position", text])
-        elif name == "R_mount":
+        elif name == "C_bs":
             text = "from TF" if from_tf else _angles(value)
             rows.append([f"${symbol(name)}$", "mounting orientation, as roll, pitch, yaw", text])
         else:
             field = "direction of the earth's field: east, north, up"
-            meaning = field if name == "field" else "parameter"
+            meaning = field if name == "field_w" else "parameter"
             rows.append([f"${symbol(name)}$", meaning, _numbers(value)])
     if rows:
         out.table(["Symbol", "Meaning", "Value"], rows)

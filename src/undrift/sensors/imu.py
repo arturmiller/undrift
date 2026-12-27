@@ -16,7 +16,7 @@ from .base import imu
     accel_scale=Vector(3, drift=1e-6),
     gyro_tilt=Vector(3, drift=1e-7),
 )
-def IMU(gyro, accel, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
+def IMU(gyro_b, accel_b, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
     """Gyroscope and accelerometer. IMUs drive the prediction, see :mod:`undrift.motion`.
 
     Noise is per square root of hertz. The other options say how large an error may be, 0
@@ -27,5 +27,5 @@ def IMU(gyro, accel, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
 
     How the whole IMU is mounted is not estimated: all other sensors refer to it.
     """
-    turn_rate = so3_exp(gyro_tilt).T @ ((gyro - gyro_bias) / (1 + gyro_scale))
-    return turn_rate, (accel - accel_bias) / (1 + accel_scale)
+    turn_rate_b = so3_exp(gyro_tilt).T @ ((gyro_b - gyro_bias) / (1 + gyro_scale))
+    return turn_rate_b, (accel_b - accel_bias) / (1 + accel_scale)

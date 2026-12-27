@@ -148,5 +148,5 @@ if __name__ == "__main__":
                 print(f"  robot_localization, {name + ', ' + label:32}{r[0]:6.2f} {r[1]:7.2f}")
         for filter in ("ekf", "ukf"):
             track = replay(rexrov.rexrov(magnetometer), source, rexrov.start, filter)
-            r = errors(track.t, track.position, true)
+            r = errors(track.t, track.position_w, true)
             print(f"  undrift, {filter:43}{r[0]:6.2f} {r[1]:7.2f}")

@@ -160,17 +160,17 @@ def to_odometry(estimate, stamp, world_frame="map", base_frame="base_link") -> O
     msg.header.stamp = stamp
     msg.header.frame_id = world_frame
     msg.child_frame_id = base_frame
-    _fill(msg.pose.pose.position, x.position)
-    _fill(msg.pose.pose.orientation, quaternion(x.rotation), "xyzw")
-    _fill(msg.twist.twist.linear, x.rotation.T @ x.velocity)
-    _fill(msg.twist.twist.angular, x.angular_velocity)
+    _fill(msg.pose.pose.position, x.position_w())
+    _fill(msg.pose.pose.orientation, quaternion(x.C_wb), "xyzw")
+    _fill(msg.twist.twist.linear, x.velocity_b())
+    _fill(msg.twist.twist.angular, x.angular_velocity_b)
 
     pose = [6, 7, 8, 0, 1, 2]  # position, then rotation about the world axes, as in ROS
     msg.pose.covariance = P[np.ix_(pose, pose)].ravel().tolist()
     # The velocity turns along with the orientation (see State), so this is all there is to it.
     J = np.zeros((6, x.dim))
-    J[:3, x.layout["velocity"]] = x.rotation.T
-    J[3:] = x.angular_velocity_jacobian()
+    J[:3, x.layout["velocity_w"]] = x.C_wb.T
+    J[3:] = x.angular_velocity_b_jacobian()
     msg.twist.covariance = (J @ P @ J.T).ravel().tolist()
     return msg
 

@@ -42,7 +42,7 @@ start = sim.uncertain_start(truth)
 
 track = rover.run(messages, start)
 
-print(track.position[-1])
+print(track.position_w[-1])
 print(f"Error: {sim.rms(track, truth):.2f} m")
 ```
 
@@ -61,7 +61,7 @@ The simulated GPS alone is off by 1.2 m.
   Here they are simulated. With your own data you make this list yourself.
 - **`start`** says where the robot begins, and how sure that is: `Start(position=(0, 0, 0), yaw_deg=90)`.
   Yaw is counted from east, to the left.
-- **`track`** is the result: `track.t`, `track.position`, `track.yaw` and more for every moment.
+- **`track`** is the result: `track.t`, `track.position_w`, `track.yaw` and more for every moment.
 
 If something looks wrong, `print(track.diagnosis())` compares each sensor with what undrift expected of it.
 

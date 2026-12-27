@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-CORE = {"rotation": slice(0, 3), "velocity": slice(3, 6), "position": slice(6, 9)}
+CORE = {"C_wb": slice(0, 3), "velocity_w": slice(3, 6), "position_w": slice(6, 9)}
 
 
 class Vector:
@@ -19,7 +19,7 @@ class Vector:
 
         @sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
         def dvl(x, at, bias):
-            return x.velocity_at(at) + bias
+            return x.velocity_b(at) + bias
 
         dvl("/dvl", at=(0, 0, -0.2), bias=0.05)
 
@@ -100,7 +100,7 @@ def layout_of(owners) -> Layout:
     """Where each part is in the error vector: the core first, then what the owners bring."""
     owners = list(owners)
     layout, n = Layout(CORE), 9
-    layout.imu = next((o for o in owners if hasattr(o, "turn_rate")), None)
+    layout.imu = next((o for o in owners if hasattr(o, "turn_rate_b")), None)
     for part in (p for owner in owners for p in brought_by(owner) if p.on):
         layout[part.key] = slice(n, n + part.size)
         n += part.size

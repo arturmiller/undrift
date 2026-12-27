@@ -51,10 +51,10 @@ class LocalFrame:
             self._set_zero(lat, lon, height)
         return self._axes @ (_to_ecef(lat, lon, height) - self._ecef)
 
-    def to_latlon(self, position) -> tuple[float, float, float]:
+    def to_latlon(self, position_w) -> tuple[float, float, float]:
         if self.zero is None:
             raise ValueError("The frame has no zero point yet.")
-        x, y, z = self._ecef + self._axes.T @ position
+        x, y, z = self._ecef + self._axes.T @ position_w
         p, lat = hypot(x, y), atan2(z, hypot(x, y) * (1 - E2))
         for _ in range(5):
             n = A / sqrt(1 - E2 * sin(lat) ** 2)

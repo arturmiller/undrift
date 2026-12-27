@@ -26,7 +26,7 @@ def beacon(i):
 
     @sensor(dim=1, noise=0.3)
     def distance(x):
-        return np.linalg.norm(x.position - place)
+        return np.linalg.norm(x.position_w() - place)
 
     return distance(f"/beacon{i}")
 
@@ -49,13 +49,13 @@ def test_same_as_the_ekf_if_the_start_is_known():
     truth, messages = drive(with_gps)
     start = sim.uncertain_start(truth)
     ekf, particles = (with_gps.run(messages, start, f) for f in ("ekf", "particles"))
-    np.testing.assert_array_equal(ekf.position, particles.position)
+    np.testing.assert_array_equal(ekf.position_w, particles.position_w)
 
 
 @pytest.mark.parametrize("heading", [90, 180, -90])
 def test_unknown_heading(heading):
     truth, messages = drive(with_gps)
-    start = Start(tuple(truth.position[0]), heading, yaw_std_deg=100.0, velocity_std=2.0)
+    start = Start(tuple(truth.position_w[0]), heading, yaw_std_deg=100.0, velocity_std=2.0)
     track = with_gps.run(messages, start, "particles")
     assert sim.rms(track, truth, after=15) < 1.0
     assert sim.consistency(track, truth, np.arange(10, 25)) < 3
@@ -73,13 +73,13 @@ def test_nothing_known_but_distances(seed):
 def test_late_messages():
     truth, messages = drive(with_gps, duration=15.0)
     messages.sort(key=lambda m: m.t + 0.2 * (m.topic == "/fix"))
-    start = Start(tuple(truth.position[0]), 150.0, yaw_std_deg=100.0, velocity_std=2.0)
+    start = Start(tuple(truth.position_w[0]), 150.0, yaw_std_deg=100.0, velocity_std=2.0)
     track = with_gps.run(messages, start, "particles")
     assert track.late_messages == 0
     assert sim.rms(track, truth, after=12) < 1.5
 
 
-@pytest.mark.parametrize("part", ["rotation", "position"])
+@pytest.mark.parametrize("part", ["C_wb", "position_w"])
 def test_a_split_loses_nothing(part):
     x = with_gps.estimator(Start()).x
     size = np.r_[np.full(3, 0.3), np.full(3, 1.0), np.full(3, 9.0), np.full(6, 0.01)]

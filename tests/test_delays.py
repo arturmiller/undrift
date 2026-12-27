@@ -25,7 +25,7 @@ def test_late_corrections_give_the_same_result(imus):
     assert late.late_messages == 0
     assert late.events == on_time.events
     assert late.t == on_time.t
-    np.testing.assert_allclose(late.x.position, on_time.x.position, atol=1e-7)
+    np.testing.assert_allclose(late.x.position_w(), on_time.x.position_w(), atol=1e-7)
     np.testing.assert_allclose(late.P, on_time.P, atol=1e-7)
 
 
@@ -54,5 +54,5 @@ def test_late_correction_across_an_imu_failure():
     for m in messages:
         estimator.process(m)
     assert estimator.late_messages == 0
-    np.testing.assert_allclose(estimator.x.origin, IMU_FRONT.at)
+    np.testing.assert_allclose(estimator.x.origin_b, IMU_FRONT.at)
     assert [text for _, text in estimator.events] == [f"{REAR} is silent"]

@@ -9,13 +9,33 @@ through the code of all ten sensors that undrift has, with the formulas behind i
 All code in the first part is copied from [src/undrift](../src/undrift), only without its docstrings. `...`
 marks what is left out.
 
+## World, robot and sensor
+
+The same velocity has different numbers for somebody on the shore, somebody on the robot, and the sensor that hangs
+upside down below it. So in undrift the end of a name says in which axes a vector is given. The formulas and the code use
+the same letters:
+
+| Index | Axes | Formula | Code |
+|---|---|---|---|
+| `w`, world | x east, y north, z up | $`\mathbf{v}_w`$ | `x.velocity_w` |
+| `b`, body, which is the robot | x forward, y left, z up | $`\mathbf{v}_b`$ | `x.velocity_b(at)` |
+| `s`, sensor | those of the device itself | $`\mathbf{v}_s`$ | `v_s` |
+| `wb` | turns a vector from b to w | $`\mathbf{v}_w = \mathbf{C}_{wb} \, \mathbf{v}_b`$ | `x.C_wb @ v_b` |
+| `bs` | turns a vector from s to b | $`\mathbf{v}_b = \mathbf{C}_{bs} \, \mathbf{v}_s`$ | `C_bs @ v_s` |
+
+Read it like dominoes: in $`\mathbf{C}_{wb} \, \mathbf{v}_b`$ equal letters meet, and what is left is w. The transpose
+swaps the letters, so `x.C_wb.T @ v_w` is in b. If the letters that meet are different, something is wrong.
+
+What you write when you make a sensor has no index. `at` is always a point on the robot, in b, and in the formulas it is
+$`\mathbf{r}_b`$. Errors such as `bias` are in the axes of what they are added to.
+
 ## Box plus and box minus
 
-The state holds an orientation $`\mathbf{C}`$, a velocity $`\mathbf{v}`$, a position $`\mathbf{p}`$, and whatever else is
+The state holds an orientation $`\mathbf{C}_{wb}`$, a velocity $`\mathbf{v}_w`$, a position $`\mathbf{p}_w`$, and whatever else is
 estimated, such as the errors $`\mathbf{b}`$ that the sensors bring:
 
 ```math
-\mathbf{x} = \left(\mathbf{C}, \mathbf{v}, \mathbf{p}, \mathbf{b}\right)
+\mathbf{x} = \left(\mathbf{C}_{wb}, \mathbf{v}_w, \mathbf{p}_w, \mathbf{b}\right)
 ```
 
 An orientation is a rotation matrix. It has nine numbers but only three degrees of freedom, and the sum of two
@@ -23,7 +43,7 @@ rotation matrices is not a rotation. So $`\mathbf{x} + \boldsymbol{\delta}`$ mak
 operators of its own.
 
 **Box plus** $`\boxplus`$ changes a state by a small vector
-$`\boldsymbol{\delta} = \left(\boldsymbol{\theta}, \delta\mathbf{v}, \delta\mathbf{p}, \delta\mathbf{b}\right)`$. **Box
+$`\boldsymbol{\delta} = \left(\boldsymbol{\theta}_w, \delta\mathbf{v}_w, \delta\mathbf{p}_w, \delta\mathbf{b}\right)`$. **Box
 minus** $`\boxminus`$ is the way back: the vector that leads from one state to another.
 
 ```py
@@ -33,31 +53,31 @@ class State:
     def plus(self, d) -> State:
         E = so3_exp(d[..., :3])
         vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = times(E, self["velocity"]) + d[..., 3:6]
-        return State(E @ self.rotation, vector, self.layout, self.gyro, self.origin)
+        vector[..., 0:3] = times(E, self["velocity_w"]) + d[..., 3:6]
+        return State(E @ self.C_wb, vector, self.layout, self.gyro_b, self.origin_b)
 
     def minus(self, other) -> np.ndarray:
-        E = self.rotation @ flip(other.rotation)
+        E = self.C_wb @ flip(other.C_wb)
         d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self["velocity"] - times(E, other["velocity"])
+        d[..., 3:6] = self["velocity_w"] - times(E, other["velocity_w"])
         return d
 ```
 
-As a formula, with $`\mathbf{E} = \exp\left(\left[\boldsymbol{\theta}\right]_\times\right)`$ for the turn around
-$`\boldsymbol{\theta}`$ by its length:
+As a formula, with $`\mathbf{E} = \exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right)`$ for the turn around
+$`\boldsymbol{\theta}_w`$ by its length:
 
 ```math
-\mathbf{x} \boxplus \boldsymbol{\delta} = \begin{pmatrix} \mathbf{E} \, \mathbf{C} \\ \mathbf{E} \, \mathbf{v} + \delta\mathbf{v} \\ \mathbf{p} + \delta\mathbf{p} \\ \mathbf{b} + \delta\mathbf{b} \end{pmatrix}
+\mathbf{x} \boxplus \boldsymbol{\delta} = \begin{pmatrix} \mathbf{E} \, \mathbf{C}_{wb} \\ \mathbf{E} \, \mathbf{v}_w + \delta\mathbf{v}_w \\ \mathbf{p}_w + \delta\mathbf{p}_w \\ \mathbf{b} + \delta\mathbf{b} \end{pmatrix}
 \qquad
-\mathbf{x}_2 \boxminus \mathbf{x}_1 = \begin{pmatrix} \log\left(\mathbf{C}_2 \mathbf{C}_1^\top\right) \\ \mathbf{v}_2 - \mathbf{C}_2 \mathbf{C}_1^\top \mathbf{v}_1 \\ \mathbf{p}_2 - \mathbf{p}_1 \\ \mathbf{b}_2 - \mathbf{b}_1 \end{pmatrix}
+\mathbf{x}_2 \boxminus \mathbf{x}_1 = \begin{pmatrix} \log\left(\mathbf{C}_{wb,2} \mathbf{C}_{wb,1}^\top\right) \\ \mathbf{v}_{w,2} - \mathbf{C}_{wb,2} \mathbf{C}_{wb,1}^\top \mathbf{v}_{w,1} \\ \mathbf{p}_{w,2} - \mathbf{p}_{w,1} \\ \mathbf{b}_2 - \mathbf{b}_1 \end{pmatrix}
 ```
 
-- `E` is $`\mathbf{E}`$, and `rotation` is $`\mathbf{C}`$. They are multiplied, not added, so the result is always a
+- `E` is $`\mathbf{E}`$, and `C_wb` is $`\mathbf{C}_{wb}`$. They are multiplied, not added, so the result is always a
   rotation again.
 - `vector` holds everything but the orientation, with the velocity first. For position and biases, $`\boxplus`$ is an
-  ordinary plus. `layout` says what is where, and `origin` is the point of the robot that position and velocity belong
+  ordinary plus. `layout` says what is where, and `origin_b` is the point of the robot that position and velocity belong
   to.
-- `times(E, v)` is $`\mathbf{E} \, \mathbf{v}`$, and `flip` is the transpose. They are there because a `State` can also
+- `times(E, v)` is $`\mathbf{E} \, \mathbf{v}_w`$, and `flip` is the transpose. They are there because a `State` can also
   hold many states at once, for the filters that need that. For one state they are `E @ v` and `C.T`.
 - The velocity is turned along with the robot. That looks like a detail, and [pays off with the DVL](#dvl).
 
@@ -139,24 +159,24 @@ Measures where its antenna is.
 # sensors/gps.py
 @sensor(dim=3, noise=(0.5, 0.5, 1.0), offset=Vector(3, lasts=60))
 def antenna_position(x, at, offset):
-    return x.position_at(at) + offset
+    return x.position_w(at) + offset
 ```
 
 ```math
-h(\mathbf{x}) = \mathbf{p} + \mathbf{C} \, \mathbf{r} + \mathbf{o}
+h(\mathbf{x}) = \mathbf{p}_w + \mathbf{C}_{wb} \, \mathbf{r}_b + \mathbf{o}_w
 \qquad
-\mathbf{H}_{\mathbf{C}} = -\left[\mathbf{C} \, \mathbf{r}\right]_\times
+\mathbf{H}_{\mathbf{C}_{wb}} = -\left[\mathbf{C}_{wb} \, \mathbf{r}_b\right]_\times
 \qquad
-\mathbf{H}_{\mathbf{p}} = \mathbf{I}
+\mathbf{H}_{\mathbf{p}_w} = \mathbf{I}
 ```
 
-- $`\mathbf{r}`$ is `at`, the place of the antenna on the robot. $`\mathbf{C} \mathbf{r}`$ turns it into the world, and
-  `x.position_at` does both.
+- $`\mathbf{r}_b`$ is `at`, the place of the antenna on the robot. $`\mathbf{C}_{wb} \mathbf{r}_b`$ turns it into the world, and
+  `x.position_w` does both.
 - $`\mathbf{H}`$ is not in the code. For a small turn
-  $`\mathbf{E} \approx \mathbf{I} + \left[\boldsymbol{\theta}\right]_\times`$, so the antenna moves by
-  $`\left[\boldsymbol{\theta}\right]_\times \mathbf{C} \mathbf{r} = -\left[\mathbf{C} \mathbf{r}\right]_\times \boldsymbol{\theta}`$.
-  That is $`\mathbf{H}_{\mathbf{C}}`$: an antenna beside the centre also says something about the orientation.
-- $`\mathbf{o}`$ is an error that stays for a while. A `Vector` in the decorator is something that the sensor *brings
+  $`\mathbf{E} \approx \mathbf{I} + \left[\boldsymbol{\theta}_w\right]_\times`$, so the antenna moves by
+  $`\left[\boldsymbol{\theta}_w\right]_\times \mathbf{C}_{wb} \mathbf{r}_b = -\left[\mathbf{C}_{wb} \mathbf{r}_b\right]_\times \boldsymbol{\theta}_w`$.
+  That is $`\mathbf{H}_{\mathbf{C}_{wb}}`$: an antenna beside the centre also says something about the orientation.
+- $`\mathbf{o}_w`$ is an error that stays for a while. A `Vector` in the decorator is something that the sensor *brings
   into the state*: three more values, which the function gets as an argument of the same name. $`\boxplus`$,
   $`\mathbf{H}`$ and the filter handle them from there. Without the sensor they are gone.
 - It is switched off until you ask for it, for example with `GPS("/fix", at=..., offset=5.0)`. Until then it is zero and
@@ -171,7 +191,7 @@ from undrift import sensor
 
 @sensor(dim=3, noise=(0.5, 0.5, 1.0))
 def my_gps(x, at):
-    return x.position_at(at)
+    return x.position_w(at)
 
 
 mine = my_gps("/my_fix", at=(0.6, 0.0, 0.8))
@@ -189,11 +209,11 @@ Measures how far it is below the surface.
 # sensors/depth.py
 @sensor(dim=1, noise=0.05)
 def Depth(x, at):
-    return -x.position_at(at)[2:]
+    return -x.position_w(at)[2:]
 ```
 
 ```math
-h(\mathbf{x}) = -\left(\mathbf{p} + \mathbf{C} \, \mathbf{r}\right)_z
+h(\mathbf{x}) = -\left(\mathbf{p}_w + \mathbf{C}_{wb} \, \mathbf{r}_b\right)_z
 ```
 
 This is the third row of the GPS, with a minus, because depth counts down and $`z`$ counts up. This is the whole sensor.
@@ -245,49 +265,49 @@ Sends sound to the sea floor and measures how fast the vehicle moves over it.
     scale=Vector(1, drift=2e-5),
     bias=Vector(3, drift=1e-4),
 )
-def DVL(x, at, mount, tilt, scale, bias):
-    velocity = mount.T @ x.velocity_at(at)
-    return (1 + scale) * (so3_exp(tilt) @ velocity) + bias
+def DVL(x, at, C_bs, tilt, scale, bias):
+    v_s = C_bs.T @ x.velocity_b(at)
+    return (1 + scale) * (so3_exp(tilt) @ v_s) + bias
 ```
 
 Without the errors in the last line, which are zero until you switch them on, this is
 
 ```math
-h(\mathbf{x}) = \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \boldsymbol{\omega} \times \mathbf{r}\right)
+h(\mathbf{x}) = \mathbf{v}_s = \mathbf{C}_{bs}^\top \left(\mathbf{C}_{wb}^\top \mathbf{v}_w + \boldsymbol{\omega}_b \times \mathbf{r}_b\right)
 \qquad
-\boldsymbol{\omega} = \boldsymbol{\omega}_m - \mathbf{b}_\omega
+\boldsymbol{\omega}_b = \boldsymbol{\omega}_{m,b} - \mathbf{b}_\omega
 ```
 
 Read it from the inside:
 
-1. $`\mathbf{C}^\top \mathbf{v}`$ is the velocity as seen from the robot.
-2. $`\boldsymbol{\omega} \times \mathbf{r}`$ is added because a sensor away from the centre also moves when the robot
-   turns. The turn rate $`\boldsymbol{\omega}`$ is that of the gyro without its bias. Both steps are `x.velocity_at`.
-3. $`\mathbf{M}^\top`$, in code `mount.T`, turns the result into the axes of the sensor, which usually hangs upside
+1. $`\mathbf{C}_{wb}^\top \mathbf{v}_w`$ is the velocity as seen from the robot, so from w to b.
+2. $`\boldsymbol{\omega}_b \times \mathbf{r}_b`$ is added because a sensor away from the centre also moves when the robot
+   turns. The turn rate $`\boldsymbol{\omega}_b`$ is that of the gyro without its bias. Both steps are `x.velocity_b(at)`.
+3. $`\mathbf{C}_{bs}^\top`$, in code `C_bs.T`, turns the result from b into the axes of the sensor, which usually hangs upside
    down (`rpy_deg=(180, 0, 0)`).
 
-And here the choice of $`\boxplus`$ pays off. What happens to $`h`$ if the robot is turned by $`\boldsymbol{\theta}`$?
+And here the choice of $`\boxplus`$ pays off. What happens to $`h`$ if the robot is turned by $`\boldsymbol{\theta}_w`$?
 
 ```math
-\left(\mathbf{E} \, \mathbf{C}\right)^\top \left(\mathbf{E} \, \mathbf{v}\right) = \mathbf{C}^\top \mathbf{E}^\top \mathbf{E} \, \mathbf{v} = \mathbf{C}^\top \mathbf{v}
+\left(\mathbf{E} \, \mathbf{C}_{wb}\right)^\top \left(\mathbf{E} \, \mathbf{v}_w\right) = \mathbf{C}_{wb}^\top \mathbf{E}^\top \mathbf{E} \, \mathbf{v}_w = \mathbf{C}_{wb}^\top \mathbf{v}_w
 \qquad \Rightarrow \qquad
-\mathbf{H}_{\mathbf{C}} = \mathbf{0}
+\mathbf{H}_{\mathbf{C}_{wb}} = \mathbf{0}
 ```
 
 Nothing, because the velocity turns along. That is right: a DVL cannot know which way is north. With separate errors
-for orientation and velocity, $`\mathbf{H}_{\mathbf{C}}`$ would not be zero, and an EKF would slowly become sure of a
+for orientation and velocity, $`\mathbf{H}_{\mathbf{C}_{wb}}`$ would not be zero, and an EKF would slowly become sure of a
 heading that nobody has measured.
 
 The last line has the errors that a DVL can bring, in the order in which they arise:
 
 ```math
-h(\mathbf{x}, \mathbf{b}) = \left(1 + s\right) \exp\left(\left[\boldsymbol{\theta}\right]_\times\right) h(\mathbf{x}) + \mathbf{b}
+h(\mathbf{x}, \mathbf{b}) = \left(1 + s\right) \exp\left(\left[\boldsymbol{\theta}_s\right]_\times\right) \mathbf{v}_s + \mathbf{b}_s
 ```
 
-- `tilt=0.05` switches on $`\boldsymbol{\theta}`$: the device may be mounted wrong by about 0.05 radians, 3 degrees, around
+- `tilt=0.05` switches on $`\boldsymbol{\theta}_s`$: the device may be mounted wrong by about 0.05 radians, 3 degrees, around
   each axis. It is a small turn, so it uses the same $`\exp`$ as $`\boxplus`$.
 - `scale=0.02` switches on $`s`$, for example because the speed of sound is not exactly known.
-- `bias=0.05` switches on $`\mathbf{b}`$, about 5 cm/s that are added to every reading.
+- `bias=0.05` switches on $`\mathbf{b}_s`$, about 5 cm/s that are added to every reading.
 
 The DVL cannot find them alone: another sensor has to tell the way, such as GPS, and the vehicle has to move in a way
 that shows them. A vehicle that only goes straight ahead cannot tell a tilt around its long axis. So switch on what you
@@ -302,11 +322,11 @@ A DVL that only sees forward. With `yaw_rate=True` it also measures the turn rat
 ```py
 # sensors/wheels.py
 @sensor(dim=1, noise=0.03, scale=Vector(1, drift=1e-4))
-def wheel_speed(x, at, mount, scale, yaw_rate=False):
-    speed = (1 + scale) * (mount.T @ x.velocity_at(at))[:1]
+def wheel_speed(x, at, C_bs, scale, yaw_rate=False):
+    speed = (1 + scale) * (C_bs.T @ x.velocity_b(at))[:1]
     if not yaw_rate:
         return speed
-    return np.append(speed, mount[:, 2] @ x.angular_velocity)
+    return np.append(speed, C_bs[:, 2] @ x.angular_velocity_b)
 
 
 class Wheels(wheel_speed):
@@ -317,7 +337,7 @@ class Wheels(wheel_speed):
 ```
 
 ```math
-h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_x^\top \, \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \boldsymbol{\omega} \times \mathbf{r}\right) \\ \mathbf{e}_z^\top \, \mathbf{M}^\top \boldsymbol{\omega} \end{pmatrix}
+h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_x^\top \, \mathbf{C}_{bs}^\top \left(\mathbf{C}_{wb}^\top \mathbf{v}_w + \boldsymbol{\omega}_b \times \mathbf{r}_b\right) \\ \mathbf{e}_z^\top \, \mathbf{C}_{bs}^\top \boldsymbol{\omega}_b \end{pmatrix}
 ```
 
 `[:1]` picks the first value, in the formula $`\mathbf{e}_x^\top`$. The second row is the turn rate around the
@@ -335,11 +355,11 @@ A sensor without a device: wheels roll forward, but not sideways and not up.
 # sensors/no_side_slip.py
 @sensor(dim=2, noise=0.03, every=0.1)
 def NoSideSlip(x, at):
-    return x.velocity_at(at)[1:]
+    return x.velocity_b(at)[1:]
 ```
 
 ```math
-h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_y^\top \\ \mathbf{e}_z^\top \end{pmatrix} \left(\mathbf{C}^\top \mathbf{v} + \boldsymbol{\omega} \times \mathbf{r}\right)
+h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_y^\top \\ \mathbf{e}_z^\top \end{pmatrix} \left(\mathbf{C}_{wb}^\top \mathbf{v}_w + \boldsymbol{\omega}_b \times \mathbf{r}_b\right)
 \qquad
 \mathbf{z} = \begin{pmatrix} 0 \\ 0 \end{pmatrix}
 ```
@@ -359,16 +379,16 @@ is up.
 # sensors/flat_ground.py
 @sensor(dim=2, noise=0.04, every=0.5, gives_level=True)
 def FlatGround(x):
-    return x.rotation[2, :2]  # the forward and left axes point neither up nor down
+    return x.C_wb[2, :2]  # the forward and left axes point neither up nor down
 ```
 
 ```math
-h(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{zx} \\ \mathbf{C}_{zy} \end{pmatrix} = \begin{pmatrix} -\sin\left(\mathrm{pitch}\right) \\ \cos\left(\mathrm{pitch}\right) \sin\left(\mathrm{roll}\right) \end{pmatrix}
+h(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{wb,zx} \\ \mathbf{C}_{wb,zy} \end{pmatrix} = \begin{pmatrix} -\sin\left(\mathrm{pitch}\right) \\ \cos\left(\mathrm{pitch}\right) \sin\left(\mathrm{roll}\right) \end{pmatrix}
 \qquad
 \mathbf{z} = \begin{pmatrix} 0 \\ 0 \end{pmatrix}
 ```
 
-The columns of $`\mathbf{C}`$ are the axes of the robot in the world, and the last row says how far each of them points
+The columns of $`\mathbf{C}_{wb}`$ are the axes of the robot in the world, and the last row says how far each of them points
 up. For the forward and the left axis that should be about zero. No roll or pitch has to be computed, and none can
 jump. The noise of 0.04 is how much the ground really varies, about 2 degrees.
 
@@ -381,23 +401,23 @@ Measures the magnetic field of the earth, and so tells where north is.
 ```py
 # sensors/magnetometer.py
 @sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
-def magnetic_field(x, mount, bias, field=(0.0, 1.0, 0.0)):
-    return mount.T @ (x.rotation.T @ field + bias)
+def magnetic_field(x, C_bs, bias, field_w=(0.0, 1.0, 0.0)):
+    return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
 ```
 
 ```math
-h(\mathbf{x}) = \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{m} + \mathbf{b}\right)
+h(\mathbf{x}) = \mathbf{C}_{bs}^\top \left(\mathbf{C}_{wb}^\top \mathbf{m}_w + \mathbf{b}_b\right)
 \qquad
-\mathbf{m} = \frac{\mathbf{B}}{\left\lVert \mathbf{B} \right\rVert}
+\mathbf{m}_w = \frac{\mathbf{B}_w}{\left\lVert \mathbf{B}_w \right\rVert}
 ```
 
-- $`\mathbf{B}`$ is `field`, the field of the earth at this place as east, north and up. Only its direction $`\mathbf{m}`$
+- $`\mathbf{B}_w`$ is `field`, the field of the earth at this place as east, north and up. Only its direction $`\mathbf{m}_w`$
   matters, so the class `Magnetometer`, which is derived from this function, divides `field` and every message by
-  $`\left\lVert \mathbf{B} \right\rVert`$. $`\mathbf{C}^\top \mathbf{m}`$ is the direction as seen from the robot.
-- $`\mathbf{b}`$ is the field of the robot itself, of its motors and its iron. It turns with the robot, so it is added
-  after $`\mathbf{C}^\top`$. That one difference lets the filter tell both apart as soon as the robot turns.
+  $`\left\lVert \mathbf{B}_w \right\rVert`$. $`\mathbf{C}_{wb}^\top \mathbf{m}_w`$ is the direction as seen from the robot.
+- $`\mathbf{b}_b`$ is the field of the robot itself, of its motors and its iron. It turns with the robot, so it is added
+  after $`\mathbf{C}_{wb}^\top`$. That one difference lets the filter tell both apart as soon as the robot turns.
 - With `bias=0.05` it is part of the state, about 5 percent of the earth's field at the start, and may drift slowly.
-  Without, $`\mathbf{b}`$ is zero. That is right for a device that was calibrated on the robot.
+  Without, $`\mathbf{b}_b`$ is zero. That is right for a device that was calibrated on the robot.
 
 **Message:** the field along x, y and z of the sensor, in the same unit as `field`.
 
@@ -439,7 +459,7 @@ between them, so the noise stays what it was. $`b`$ is a constant error, for exa
 
 ## IMU
 
-The exception. An IMU measures the turn rate $`\boldsymbol{\omega}_m`$ and the acceleration $`\mathbf{a}_m`$ a hundred
+The exception. An IMU measures the turn rate $`\boldsymbol{\omega}_{m,b}`$ and the acceleration $`\mathbf{a}_{m,b}`$ a hundred
 times per second or more, and undrift does not correct the state with them but moves it forward. So its function goes
 the other way: it gets what was measured, and takes the errors out.
 
@@ -454,18 +474,19 @@ the other way: it gets what was measured, and takes the errors out.
     accel_scale=Vector(3, drift=1e-6),
     gyro_tilt=Vector(3, drift=1e-7),
 )
-def IMU(gyro, accel, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
-    turn_rate = so3_exp(gyro_tilt).T @ ((gyro - gyro_bias) / (1 + gyro_scale))
-    return turn_rate, (accel - accel_bias) / (1 + accel_scale)
+def IMU(gyro_b, accel_b, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
+    turn_rate_b = so3_exp(gyro_tilt).T @ ((gyro_b - gyro_bias) / (1 + gyro_scale))
+    return turn_rate_b, (accel_b - accel_bias) / (1 + accel_scale)
 ```
 
 ```math
-\boldsymbol{\omega} = \exp\left(\left[\boldsymbol{\theta}_\omega\right]_\times\right)^\top \frac{\boldsymbol{\omega}_m - \mathbf{b}_\omega}{1 + \mathbf{s}_\omega}
+\boldsymbol{\omega}_b = \exp\left(\left[\boldsymbol{\theta}_\omega\right]_\times\right)^\top \frac{\boldsymbol{\omega}_{m,b} - \mathbf{b}_\omega}{1 + \mathbf{s}_\omega}
 \qquad
-\mathbf{a}_{\mathrm{true}} = \frac{\mathbf{a}_m - \mathbf{b}_a}{1 + \mathbf{s}_a}
+\mathbf{a}_b = \frac{\mathbf{a}_{m,b} - \mathbf{b}_a}{1 + \mathbf{s}_a}
 ```
 
-The errors are declared as for every other sensor. The two biases have a `start` in the decorator, so they are
+undrift has already turned the reading from the axes of the device into those of the robot, so everything here is in b, the
+errors as well. They are declared as for every other sensor. The two biases have a `start` in the decorator, so they are
 switched on, because every IMU has them. The others are off, until you give them a size:
 
 - `gyro_scale=0.01` and `accel_scale=0.01`: each axis may show about 1 percent too much or too little.
@@ -486,29 +507,29 @@ What moves the state is a function $`f`$ from one state to the next:
 class StrapdownMotion(_Motion):
     ...
     def __call__(self, x):
-        return self._move(x, *x.layout.imu.corrected(x, self.gyro, self.accel))
+        return self._move(x, *x.layout.imu.corrected(x, self.gyro_b, self.accel_b))
 
-    def _move(self, x, turn_rate, accel):
+    def _move(self, x, turn_rate_b, accel_b):
         dt = self.dt
-        a = times(x.rotation, accel) + GRAVITY
+        a_w = times(x.C_wb, accel_b) + GRAVITY_W
         vector = x.vector.copy()
-        vector[..., 0:3] += a * dt
-        vector[..., 3:6] += x["velocity"] * dt + 0.5 * a * dt**2
-        C = x.rotation @ so3_exp(turn_rate * dt)
-        return State(C, self._faded(vector), x.layout, self.gyro, x.origin)
+        vector[..., 0:3] += a_w * dt
+        vector[..., 3:6] += x["velocity_w"] * dt + 0.5 * a_w * dt**2
+        C_wb = x.C_wb @ so3_exp(turn_rate_b * dt)
+        return State(C_wb, self._faded(vector), x.layout, self.gyro_b, x.origin_b)
 ```
 
 ```math
-f(\mathbf{x}) = \begin{pmatrix} \mathbf{C} \exp\left(\left[\boldsymbol{\omega} \, \Delta t\right]_\times\right) \\ \mathbf{v} + \mathbf{a} \, \Delta t \\ \mathbf{p} + \mathbf{v} \, \Delta t + \tfrac{1}{2} \, \mathbf{a} \, \Delta t^2 \\ \mathbf{b} \end{pmatrix}
+f(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{wb} \exp\left(\left[\boldsymbol{\omega}_b \, \Delta t\right]_\times\right) \\ \mathbf{v}_w + \mathbf{a}_w \, \Delta t \\ \mathbf{p}_w + \mathbf{v}_w \, \Delta t + \tfrac{1}{2} \, \mathbf{a}_w \, \Delta t^2 \\ \mathbf{b} \end{pmatrix}
 \qquad
-\mathbf{a} = \mathbf{C} \, \mathbf{a}_{\mathrm{true}} + \mathbf{g}
+\mathbf{a}_w = \mathbf{C}_{wb} \, \mathbf{a}_b + \mathbf{g}_w
 ```
 
 - `corrected` calls the function of the IMU with the reading and the errors in the state.
-- `a`: the acceleration without its errors, turned into the world, plus gravity. At rest an accelerometer shows 9.81
+- `a_w`: the acceleration without its errors, turned into the world, plus gravity. At rest an accelerometer shows 9.81
   upwards, and the sum is zero.
-- The velocity grows by $`\mathbf{a} \Delta t`$, the position by the way that belongs to it.
-- `C`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}`$, because the
+- The velocity grows by $`\mathbf{a}_w \Delta t`$, the position by the way that belongs to it.
+- `C_wb`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}_{wb}`$, because the
   gyro measures in the axes of the robot.
 - `_faded` lets errors such as the `offset` of a GPS slowly go to zero. The biases stay.
 
@@ -532,8 +553,8 @@ from undrift import Vector, imu
 
 
 @imu(gyro_noise=2e-4, accel_noise=1e-3, gyro_bias=Vector(3, start=5e-3, drift=1e-3))
-def warm_imu(gyro, accel, gyro_bias):
-    return gyro - gyro_bias, accel
+def warm_imu(gyro_b, accel_b, gyro_bias):
+    return gyro_b - gyro_bias, accel_b
 
 
 robot = Robot(warm_imu("/imu", at=(0, 0, 0)), GPS("/fix", at=(0.6, 0.0, 0.8)))
@@ -544,16 +565,16 @@ robot = Robot(warm_imu("/imu", at=(0, 0, 0)), GPS("/fix", at=(0.6, 0.0, 0.8)))
 Now one that undrift does not know: a radio beacon that tells how far away it is.
 
 ```math
-h(\mathbf{x}) = \left\lVert \mathbf{p} - \mathbf{p}_{\mathrm{beacon}} \right\rVert
+h(\mathbf{x}) = \left\lVert \mathbf{p}_w - \mathbf{p}_{\mathrm{beacon},w} \right\rVert
 ```
 
 ```python
-BEACON = np.array([20.0, 5.0, 1.0])  # east, north, up, in metres
+BEACON_W = np.array([20.0, 5.0, 1.0])  # east, north, up, in metres
 
 
 @sensor(dim=1, noise=0.1)
 def distance(x):
-    return np.linalg.norm(x.position - BEACON)
+    return np.linalg.norm(x.position_w() - BEACON_W)
 ```
 
 That is all. The function is the formula.
@@ -601,11 +622,11 @@ setting, so one function is enough for any number of beacons:
 
 ```python
 @sensor(dim=1, noise=0.1)
-def distance_to(x, place=BEACON):
-    return np.linalg.norm(x.position - place)
+def distance_to(x, place_w=BEACON_W):
+    return np.linalg.norm(x.position_w() - place_w)
 
 
-with_two = with_beacon.add(distance_to("/other_beacon", place=(-30.0, 60.0, 2.0)))
+with_two = with_beacon.add(distance_to("/other_beacon", place_w=(-30.0, 60.0, 2.0)))
 print(f"with two:       {largest_error(with_two):.1f} m")
 ```
 
@@ -624,34 +645,34 @@ Among others, this prints what undrift has made of your function, with its deriv
 ```
 distance: /beacon
 -----------------
-    d = p - BEACON
+    d = p_w - BEACON_W
     h(x) = ‖d‖
-    H[p] = dᵀ/‖d‖
+    H[p_w] = dᵀ/‖d‖
     R = 0.1²
 ```
 
 This is the Jacobian from above, for your sensor:
-$`\mathbf{H}_{\mathbf{p}} = \mathbf{d}^\top / \left\lVert \mathbf{d} \right\rVert`$. If this is not what you meant, you
+$`\mathbf{H}_{\mathbf{p}_w} = \mathbf{d}^\top / \left\lVert \mathbf{d} \right\rVert`$. If this is not what you meant, you
 have found a mistake before the robot has.
 
 ### What a sensor can use
 
 | In `x` | Meaning |
 |---|---|
-| `x.position` | position of the robot in the world: east, north, up |
-| `x.velocity` | velocity in the world |
-| `x.rotation` | matrix from the robot to the world. `x.rotation.T @ v` turns a world vector into the robot |
+| `x.position_w()` | position of the robot in the world: east, north, up |
+| `x.velocity_w` | velocity of the robot in the world, without brackets |
+| `x.C_wb` | matrix that turns from b to w. `x.C_wb.T @ v_w` turns a vector of the world into the axes of the robot |
 | `x.yaw` | heading in radians, from east to the left |
-| `x.angular_velocity` | turn rate of the robot, in the robot |
-| `x.position_at(point)` | position of a point on the robot, given as (forward, left, up) |
-| `x.velocity_at(point)` | velocity of that point, in the robot |
+| `x.angular_velocity_b` | turn rate in the axes of the robot |
+| `x.position_w(at)` | position in the world of a point on the robot, given as (forward, left, up) |
+| `x.velocity_b(at)` | velocity of that point, in the axes of the robot |
 
 And these are the arguments that the function can ask for, besides `x`:
 
 | Argument | Meaning |
 |---|---|
 | `at` | mounting position. Comes from `at=` when the sensor is made, or from TF |
-| `mount` | matrix from the sensor to the robot. Comes from `rpy_deg=`, or from TF. `mount.T @ v` turns a vector of the robot into the sensor |
+| `C_bs` | matrix that turns from s to b. Comes from `rpy_deg=`, or from TF. `C_bs.T @ v_b` turns a vector of the robot into the axes of the sensor |
 | the name of a `Vector` in the decorator | an error that the filter estimates, or zero if it is switched off |
 | any other name, with a default | a setting |
 
@@ -664,7 +685,7 @@ If names do not fit together, undrift says so as soon as the function is defined
 ```python
 @sensor(dim=1, noise=0.1)
 def distance_of_antenna(x, at):
-    return np.linalg.norm(x.position_at(at) - BEACON)
+    return np.linalg.norm(x.position_w(at) - BEACON_W)
 
 
 distance_of_antenna("/beacon", at=(0.5, 0.0, 1.2))
@@ -679,7 +700,7 @@ from undrift import Vector
 
 @sensor(dim=1, noise=0.1, offset=Vector(1, drift=0.001))
 def distance_with_offset(x, offset):
-    return np.linalg.norm(x.position - BEACON) + offset
+    return np.linalg.norm(x.position_w() - BEACON_W) + offset
 
 
 distance_with_offset("/beacon")  # without an offset
@@ -697,8 +718,8 @@ sine, in the function and in the message. This is a camera that sees the beacon 
 ```python
 @sensor(dim=2, noise=0.05)
 def direction(x):
-    to_beacon = x.rotation.T @ (BEACON - x.position)
-    angle = np.arctan2(to_beacon[1], to_beacon[0])
+    to_beacon_b = x.C_wb.T @ (BEACON_W - x.position_w())
+    angle = np.arctan2(to_beacon_b[1], to_beacon_b[0])
     return np.array([np.cos(angle), np.sin(angle)])
 ```
 
@@ -717,7 +738,7 @@ message = Message(12.5, "/beacon", [23.4])
 ```python
 estimator = with_beacon.estimator(start)
 for estimate in estimator.process(message):
-    print(estimate.t, estimate.x.position)
+    print(estimate.t, estimate.x.position_w())
 ```
 
 (With an IMU there is one estimate for each IMU reading, so this prints nothing yet.) In ROS 2 publish the value as

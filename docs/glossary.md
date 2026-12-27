@@ -10,21 +10,36 @@ Bold capitals are matrices, bold small letters are vectors. Some browsers do not
 GitHub. *Plain text* is what `print(robot.explain())` shows in a terminal. In the code, `x` is a
 `State` and `e` an `Estimate`.
 
+### Coordinate systems
+
+The end of an index says in which axes a vector is given, and the end of a name in the code as well:
+
+| Index | Axes |
+|---|---|
+| w | world: x east, y north, z up |
+| b | body, which is the robot: x forward, y left, z up |
+| s | sensor: those of the device itself |
+
+A rotation has two letters. $\mathbf{C}_{wb}$ turns a vector from b to w, and its transpose from w to b, so equal
+letters meet: $\mathbf{v}_w = \mathbf{C}_{wb} \, \mathbf{v}_b$. In the terminal a further letter picks one value: `p_w_z` is
+the height. What is written when a sensor is made has no index: `at` is in b, and the errors of a sensor are in the axes of what they
+are added to.
+
 ### State
 
 | Symbol | Plain text | Meaning | Unit | Code |
 |---|---|---|---|---|
 | $\mathbf{x}$ | `x` | state: all that the filter estimates | | `State` |
-| $\mathbf{C}$ | `C` | rotation from the robot to the world. Often called R elsewhere | | `x.rotation` |
-| $\mathbf{v}$ | `v` | velocity of `base_link` in the world | m/s | `x.velocity` |
-| $\mathbf{p}$ | `p` | position of `base_link` in the world | m | `x.position` |
-| $\mathbf{b}_\omega$ | `b_ω` | bias of the gyro, only with an IMU | rad/s | `x["gyro_bias"]` |
+| $\mathbf{C}_{wb}$ | `C_wb` | rotation from the robot to the world. Often called R elsewhere | | `x.C_wb` |
+| $\mathbf{v}_w$ | `v_w` | velocity of `base_link` in the world | m/s | `x.velocity_w` |
+| $\mathbf{p}_w$ | `p_w` | position of `base_link` in the world | m | `x.position_w()` |
+| $\mathbf{b}_\omega$ | `b_ω` | bias of the gyro, only with an IMU. All errors of the IMU are in b | rad/s | `x["gyro_bias"]` |
 | $\mathbf{b}_a$ | `b_a` | bias of the accelerometer, only with an IMU | m/s² | `x["accel_bias"]` |
 | $\mathbf{s}_\omega$ | `s_ω` | scale error of the gyro, one for each axis, if switched on | | `x["gyro_scale"]` |
 | $\mathbf{s}_a$ | `s_a` | scale error of the accelerometer, one for each axis, if switched on | | `x["accel_scale"]` |
 | $\boldsymbol{\theta}_\omega$ | `θ_ω` | how far the gyro is turned against the accelerometer, if switched on | rad | `x["gyro_tilt"]` |
-| $\boldsymbol{\omega}$ | `ω` | turn rate in the robot frame, part of the state only without an IMU | rad/s | `x["angular_velocity"]` |
-| $\psi$ | `ψ` | yaw, computed from $\mathbf{C}$ | rad | `x.yaw` |
+| $\boldsymbol{\omega}_b$ | `ω_b` | turn rate in the robot frame, part of the state only without an IMU | rad/s | `x.angular_velocity_b` |
+| $\psi$ | `ψ` | yaw, computed from $\mathbf{C}_{wb}$ | rad | `x.yaw` |
 
 Sensors can bring errors of their own into the state, see `Vector`. Their index is the end of the topic, for
 example of `/mag`, `/heading`, `/fix` and `/odom`:
@@ -42,8 +57,8 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 
 | Symbol | Plain text | Meaning | Unit | Code |
 |---|---|---|---|---|
-| $\boldsymbol{\theta}$ | `θ` | error of $\mathbf{C}$, as a small turn in the world frame | rad | `d[:3]` in `x.plus(d)` |
-| $\delta\mathbf{v}$, $\delta\mathbf{a}$ | `δv`, `δa` | error of the velocity, and of any other part $\mathbf{a}$ of the state | | `d[3:]` in `x.plus(d)` |
+| $\boldsymbol{\theta}_w$ | `θ_w` | error of $\mathbf{C}_{wb}$, as a small turn in the world frame | rad | `d[:3]` in `x.plus(d)` |
+| $\delta\mathbf{v}_w$, $\delta\mathbf{a}$ | `δv_w`, `δa` | error of the velocity, and of any other part $\mathbf{a}$ of the state | | `d[3:]` in `x.plus(d)` |
 | $\mathbf{P}$ | `P` | covariance of the errors of the state | | `e.P` |
 | $\sigma$ | `σ` | standard deviation | | names with `_std`, and `noise` |
 
@@ -51,11 +66,11 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 
 | Symbol | Plain text | Meaning | Unit | Code |
 |---|---|---|---|---|
-| $\boldsymbol{\omega}_m$ | `ω_m` | turn rate that the IMU measures | rad/s | `x.gyro` |
-| $\mathbf{a}_m$ | `a_m` | acceleration that the IMU measures. At rest it shows 9.81 upwards | m/s² | `StrapdownMotion.accel` |
-| $\mathbf{g}$ | `g` | gravity, (0, 0, -9.81) | m/s² | `GRAVITY` |
+| $\boldsymbol{\omega}_{m,b}$ | `ω_m_b` | turn rate that the IMU measures, in the axes of the robot | rad/s | `x.gyro_b` |
+| $\mathbf{a}_{m,b}$ | `a_m_b` | acceleration that the IMU measures, in the axes of the robot. At rest it shows 9.81 upwards | m/s² | `StrapdownMotion.accel_b` |
+| $\mathbf{g}_w$ | `g_w` | gravity, (0, 0, -9.81) | m/s² | `GRAVITY_W` |
 | $\Delta t$ | `Δt` | a short time, usually from one IMU reading to the next | s | `dt` |
-| $\dot{\mathbf{p}}$ | `dp/dt` | a dot means change per second | | |
+| $\dot{\mathbf{p}}_w$ | `dp_w/dt` | a dot means change per second | | |
 | $\mathbf{F}$ | `F` | transition: what the errors become after $\Delta t$ | | `motion.jacobian(x)` |
 | | `A` | the blocks of $\mathbf{F} \approx \mathbf{I} + \mathbf{A} \Delta t$ | | `error_dynamics` |
 | $\mathbf{Q}$ | `Q` | covariance that is added in each prediction | | `Q` |
@@ -67,13 +82,13 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | $\mathbf{z}$ | `z` | what a sensor has measured | | `z` |
 | $h(\mathbf{x})$ | `h(x)` | what it should measure in state $\mathbf{x}$, without noise | | `sensor.expected(x)` |
 | $\mathbf{H}$ | `H` | Jacobian of *h*: how it changes with the errors of the state | | `sensor.jacobian(x)` |
-| $\mathbf{H}_{\mathbf{v}}$ | `H[v]` | the columns of $\mathbf{H}$ for one part of the state, here the velocity | | `H[:, x.layout["velocity"]]` |
+| $\mathbf{H}_{\mathbf{v}_w}$ | `H[v_w]` | the columns of $\mathbf{H}$ for one part of the state, here the velocity | | `H[:, x.layout["velocity_w"]]` |
 | $\mathbf{R}$ | `R` | covariance of the measurement noise. Not a rotation | | `sensor.R`, or from the message |
-| $\mathbf{r}$ | `r` | mounting position relative to `base_link` | m | `at` |
-| $\mathbf{M}$ | `M` | mounting orientation: rotation from the sensor to the robot | | `rpy_deg`, inside `R_mount` |
-| $\mathbf{m}$ | `m` | direction of the earth's magnetic field: east, north, up. Its length is 1 | | `Magnetometer.field` |
+| $\mathbf{r}_b$ | `r_b` | mounting position relative to `base_link` | m | `at` |
+| $\mathbf{C}_{bs}$ | `C_bs` | mounting orientation: rotation from the sensor to the robot | | `C_bs`, made from `rpy_deg` |
+| $\mathbf{m}_w$ | `m_w` | direction of the earth's magnetic field: east, north, up. Its length is 1 | | `Magnetometer.field_w` |
 | $\mathbf{d}$ | `d` | shorthand for a vector whose length a sensor measures, for example from a beacon to the robot | | |
-| $\frac{\partial \psi}{\partial \boldsymbol{\theta}}$ | `∂ψ/∂θ` | how yaw changes with a small turn. About (0, 0, 1) if the robot is level | | |
+| $\frac{\partial \psi}{\partial \boldsymbol{\theta}_w}$ | `∂ψ/∂θ_w` | how yaw changes with a small turn. About (0, 0, 1) if the robot is level | | |
 
 ### Correction
 
@@ -93,10 +108,10 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | $\boxminus$ | | the reverse: the difference of two states as a small error. Not in the formulas, but in the paper by Hertzberg et al. | `x.minus(other)` |
 | $\left[\mathbf{r}\right]_\times$ | `[r]×` | matrix for the cross product: $\left[\mathbf{r}\right]_\times \mathbf{a} = \mathbf{r} \times \mathbf{a}$ | `skew(r)` |
 | $\exp\left(\left[\boldsymbol{\theta}\right]_\times\right)$ | `exp([θ]×)` | rotation matrix for a turn around $\boldsymbol{\theta}$ by its length | `so3_exp(theta)` |
-| $\mathbf{C}^\top$ | `Cᵀ` | transpose. For a rotation this is the reverse turn, here from the world to the robot | `C.T` |
+| $\mathbf{C}_{wb}^\top$ | `C_wbᵀ` | transpose. For a rotation this is the reverse turn, here from the world to the robot | `x.C_wb.T` |
 | $\mathbf{I}$, $\mathbf{0}$ | `I`, `0` | identity matrix, and all zeros | |
 | $\mathbf{e}_x$, $\mathbf{e}_y$, $\mathbf{e}_z$ | `e_x`, `e_y`, `e_z` | unit vectors along the axes | |
-| $\mathbf{p}_z$, $\left(\mathbf{C}^\top\right)_x$ | `p_z`, `(Cᵀ)_x` | one value of a vector, one row of a matrix | `p[2]`, `C.T[0]` |
+| $\mathbf{p}_{w,z}$, $\left(\mathbf{C}_{wb}^\top\right)_x$ | `p_w_z`, `(C_wbᵀ)_x` | one value of a vector, one row of a matrix | `p_w[2]`, `C_wb.T[0]` |
 | $\mathrm{diag}(\ldots)$ | `diag(...)` | matrix with these values on the diagonal and zeros elsewhere | `np.diag` |
 | $\left\lVert \mathbf{d} \right\rVert$ | `‖d‖` | length of a vector | `np.linalg.norm(d)` |
 | $\odot$, $\oslash$ | `⊙`, `⊘` | multiply or divide value by value | `a * b`, `a / b` |
@@ -104,11 +119,12 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 
 ### Easy to mix up
 
-- $\mathbf{C}$ is a rotation, $\mathbf{R}$ is noise. Many books use R for both.
-- $\mathbf{p}$ is a position, $\mathbf{P}$ is a covariance.
-- $\mathbf{m}$ is the magnetic field, $\mathbf{M}$ is a mounting orientation, m is metres.
-- $\boldsymbol{\omega}$ is estimated, $\boldsymbol{\omega}_m$ is measured and still has its bias.
-- `x.velocity` and `x.position` are those of `base_link`. `x["velocity"]` and `x["position"]` are
+- $\mathbf{C}_{wb}$ and $\mathbf{C}_{bs}$ are rotations, $\mathbf{R}$ is noise. Many books use R for both.
+- $\mathbf{p}_w$ is a position, $\mathbf{P}$ is a covariance.
+- $\mathbf{m}_w$ is the magnetic field. In $\boldsymbol{\omega}_{m,b}$ the m means measured, and m alone is metres.
+- $\boldsymbol{\omega}_b$ is estimated, $\boldsymbol{\omega}_{m,b}$ is measured and still has its bias.
+- $\mathbf{b}$ is a bias. As the last letter of an index, b means the axes of the robot.
+- `x.velocity_w` and `x.position_w()` are those of `base_link`. `x["velocity_w"]` and `x["position_w"]` are
   those of the point the filter uses inside, see *origin*. $\mathbf{P}$ belongs to that point too.
 
 ## Terms

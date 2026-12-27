@@ -12,4 +12,4 @@ def FlatGround(x):
     ``noise`` is how much they really vary, in radians. Like :class:`NoSideSlip`
     this is knowledge and is applied every ``every`` seconds.
     """
-    return x.rotation[2, :2]  # the forward and left axes point neither up nor down
+    return x.C_wb[2, :2]  # the forward and left axes point neither up nor down

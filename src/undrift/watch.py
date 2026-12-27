@@ -125,10 +125,10 @@ def _explained(x, P, expected, error):
     """
     H = _sensitivity(P, expected)
     parts = _seen_parts(x, H)
-    if "position" in parts:
-        parts = ["position"]
-    elif "velocity" in parts:
-        parts = [n for n in parts if n in ("velocity", "angular_velocity")]
+    if "position_w" in parts:
+        parts = ["position_w"]
+    elif "velocity_w" in parts:
+        parts = [n for n in parts if n in ("velocity_w", "angular_velocity_b")]
     D = np.zeros_like(P)
     for part in (x.layout[n] for n in parts):
         D[part, part] = P[part, part]
@@ -253,10 +253,10 @@ class Watch:
 
     def _manoeuvre(self, x, P, expected, errors) -> bool:
         """Without an IMU: has the robot changed its speed or turn rate by itself?"""
-        if "angular_velocity" not in x.layout or len(errors) < 3:
+        if "angular_velocity_b" not in x.layout or len(errors) < 3:
             return False
         H = _sensitivity(P, expected)
-        if np.any(np.abs(H[:, x.layout["position"]]) > 1e-6):
+        if np.any(np.abs(H[:, x.layout["position_w"]]) > 1e-6):
             return False  # no robot jumps to another place
         return all(
             a @ b > 0.5 * np.linalg.norm(a) * np.linalg.norm(b) for a, b in pairwise(errors[-3:])
@@ -266,14 +266,14 @@ class Watch:
         """Whether the filter can judge a position by the way it has come."""
         sees = _seen_parts(x, _sensitivity(P, expected))
         before = self.state.get(sensor.topic)
-        if "position" not in sees or "angular_velocity" in x.layout or dispute.fitted is None:
+        if "position_w" not in sees or "angular_velocity_b" in x.layout or dispute.fitted is None:
             return False
         if isinstance(before, Dispute) and dispute.fitted - before.moved < LONG * self.patience:
             return False  # the filter has given in lately, so it may be wrong itself
         # An error that grows slowly may come from a wrong wheel radius or heading.
         growth = np.linalg.norm(error - dispute.first) / (t - dispute.since)
         soon = dispute.since - dispute.fitted <= self.patience
-        if soon and growth < 0.3 * np.linalg.norm(x["velocity"]):
+        if soon and growth < 0.3 * np.linalg.norm(x["velocity_w"]):
             return False
         return any(
             isinstance(seen, Fit)
@@ -285,9 +285,8 @@ class Watch:
     def _measures_velocity(self, topic, x) -> bool:
         if topic not in self.moving:
             H = self.sensors[topic].numeric_jacobian(x)
-            self.moving[topic] = "velocity" in _seen_parts(x, H) and "position" not in _seen_parts(
-                x, H
-            )
+            seen = _seen_parts(x, H)
+            self.moving[topic] = "velocity_w" in seen and "position_w" not in seen
         return self.moving[topic]
 
     def _stuck(self, t, topic, dispute) -> str | None:
@@ -339,16 +338,16 @@ class Watch:
         if dispute.fitted is not None and not dispute.sudden:
             # A position error that has built up comes from a wrong speed or heading.
             shift = shift.copy()
-            missing = shift[x.layout["position"]] / (t - dispute.fitted)
-            shift[x.layout["velocity"]] += missing
+            missing = shift[x.layout["position_w"]] / (t - dispute.fitted)
+            shift[x.layout["velocity_w"]] += missing
             if heading:
-                turn = np.linalg.norm(missing) / max(np.linalg.norm(x["velocity"]), 0.1)
-                shift[x.layout["rotation"]][2] += min(1.0, turn)
+                turn = np.linalg.norm(missing) / max(np.linalg.norm(x["velocity_w"]), 0.1)
+                shift[x.layout["C_wb"]][2] += min(1.0, turn)
         P = P.copy()
         for name, part in x.layout.items():
             s = shift[part]
             # In any direction, but not for turns: a wrong heading says nothing about tilt.
-            P[part, part] += np.outer(s, s) if name == "rotation" else s @ s * np.eye(len(s))
+            P[part, part] += np.outer(s, s) if name == "C_wb" else s @ s * np.eye(len(s))
         return P
 
 

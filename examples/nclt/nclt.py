@@ -56,13 +56,13 @@ class Drive(NamedTuple):
     messages: list
     start: Start
     t: np.ndarray  # of the reference
-    position: np.ndarray
+    position_w: np.ndarray
     yaw: np.ndarray
 
-    def error(self, t, position) -> np.ndarray:
+    def error(self, t, position_w) -> np.ndarray:
         """Horizontal distance to the reference."""
-        true = [np.interp(t, self.t, self.position[:, i]) for i in (0, 1)]
-        return np.hypot(position[:, 0] - true[0], position[:, 1] - true[1])
+        true = [np.interp(t, self.t, self.position_w[:, i]) for i in (0, 1)]
+        return np.hypot(position_w[:, 0] - true[0], position_w[:, 1] - true[1])
 
 
 def download(day) -> Path:
@@ -98,7 +98,7 @@ def load(folder) -> Drive:
     reference = reference[np.isfinite(reference).all(axis=1)]
     begin = reference[0, 0]
     t = (reference[:, 0] - begin) / 1e6
-    position = reference[:, [2, 1, 3]] * [1, 1, -1]
+    position_w = reference[:, [2, 1, 3]] * [1, 1, -1]
     yaw = np.pi / 2 - reference[:, 6]
 
     messages = []
@@ -118,15 +118,15 @@ def load(folder) -> Drive:
     times, angles = read("ms25_euler.csv")
     heading = np.degrees(angles[np.searchsorted(times, 0.0), 2]) + MAGNETIC_DECLINATION
     start = Start(tuple(first), 90 - heading, position_std=5.0, yaw_std_deg=10.0)
-    return Drive(messages, start, t, position, yaw)
+    return Drive(messages, start, t, position_w, yaw)
 
 
 def consistency(track, drive) -> float:
     """Squared horizontal error relative to the stated uncertainty. 1 is ideal."""
     values = []
     for e in track.estimates[200::200]:
-        true = [np.interp(e.t, drive.t, drive.position[:, i]) for i in (0, 1)]
-        d = e.x.position[:2] - true
+        true = [np.interp(e.t, drive.t, drive.position_w[:, i]) for i in (0, 1)]
+        d = e.x.position_w()[:2] - true
         values.append(d @ np.linalg.solve(e.P[6:8, 6:8], d) / 2)
     return float(np.mean(values))
 
@@ -140,11 +140,11 @@ def row(day) -> str:
     drive = load(download(day))
     after = [m for m in drive.messages if m.topic == "/fix" and m.t > 20]
     t, fixes = np.array([m.t for m in after]), np.array([m.value for m in after])
-    cells = [day, f"{np.sum(np.hypot(*np.diff(drive.position[:, :2], axis=0).T)) / 1000:.1f} km",
+    cells = [day, f"{np.sum(np.hypot(*np.diff(drive.position_w[:, :2], axis=0).T)) / 1000:.1f} km",
              f"{rms(drive.error(t, fixes)):.1f} m"]  # fmt: skip
     for robot in (from_the_datasheet(), segway()):
         track = robot.run(drive.messages, drive.start)
-        error = drive.error(track.t, track.position)
+        error = drive.error(track.t, track.position_w)
         cells += [f"{rms(np.interp(t, track.t, error)):.1f} m"]
         cells += [f"{consistency(track, drive):.1f}"]
     cells += [f"{rms(error[track.t > 20]):.1f} m"]

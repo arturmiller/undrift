@@ -22,8 +22,8 @@ def dive(off=lambda t: (), seconds=60):
         for message in vehicle.step(wanted, off(t)):
             estimator.process(message)
         if k % 100 == 99:
-            errors.append(np.linalg.norm(estimator.x.position - vehicle.true.position))
-    assert vehicle.position[2] > play.SEABED
+            errors.append(np.linalg.norm(estimator.x.position_w() - vehicle.true.position_w()))
+    assert vehicle.position_w[2] > play.SEABED
     return np.array(errors)
 
 
