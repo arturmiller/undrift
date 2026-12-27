@@ -142,7 +142,51 @@ means, so $`\mathbf{H}`$ follows from $`h`$:
 \mathbf{H} = \left. \frac{\partial \, h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
 ```
 
-In code, one column for each direction in which the state can change:
+undrift does with this what you would do on paper: it differentiates the formula.
+
+```py
+# sensors/base.py
+class Mounted:
+    ...
+    def jacobian(self, x) -> np.ndarray:
+        ...
+        H = symbolic.jacobian(self, x)
+        return self.numeric_jacobian(x) if H is None else H
+```
+
+`symbolic.jacobian` calls your function with symbols instead of numbers, and so gets the formula that it computes. It
+differentiates that step by step with the chain rule. Take a [GPS](#gps), whose function is only
+`return x.position_w(at)`. As a formula, that is
+
+```math
+h(\mathbf{x}) = \mathbf{p}_w + \mathbf{C}_{wb} \, \mathbf{r}_b
+```
+
+where $`\mathbf{r}_b`$ is `at`, the place of the antenna on the robot. Now change the state a little with $`\boxplus`$. For
+a small turn $`\mathbf{E} \approx \mathbf{I} + \left[\boldsymbol{\theta}_w\right]_\times`$, so
+
+```math
+h(\mathbf{x} \boxplus \boldsymbol{\delta}) = \mathbf{p}_w + \delta\mathbf{p}_w + \mathbf{E} \, \mathbf{C}_{wb} \, \mathbf{r}_b
+\approx h(\mathbf{x}) + \delta\mathbf{p}_w + \left[\boldsymbol{\theta}_w\right]_\times \mathbf{C}_{wb} \, \mathbf{r}_b
+```
+
+Swapping the two sides of a cross product changes its sign:
+$`\left[\boldsymbol{\theta}_w\right]_\times \mathbf{C}_{wb} \, \mathbf{r}_b = -\left[\mathbf{C}_{wb} \, \mathbf{r}_b\right]_\times \boldsymbol{\theta}_w`$.
+What stands in front of $`\boldsymbol{\theta}_w`$ and $`\delta\mathbf{p}_w`$ is the Jacobian:
+
+```math
+\mathbf{H}_{\mathbf{C}_{wb}} = -\left[\mathbf{C}_{wb} \, \mathbf{r}_b\right]_\times
+\qquad
+\mathbf{H}_{\mathbf{p}_w} = \mathbf{I}
+```
+
+All other blocks are zero. undrift finds the same two, and computes $`\mathbf{H}`$ from them in each state. The result is
+exact and fast, and you can [look at it](#look-at-the-equations) for every sensor.
+
+### If there is no formula
+
+undrift cannot read every function, for example not one that calls another library. Then `H` is `None` in the code above,
+and the numeric derivative takes over, with one column for each direction in which the state can change:
 
 ```py
 # sensors/base.py
@@ -159,9 +203,11 @@ class Mounted:
         return H
 ```
 
-This works for every sensor, because it uses nothing but `expected`, which is $`h`$, and `plus`. undrift usually does
-better: it reads the formula from your code and differentiates that, with the same $`\boxplus`$. The result is exact and
-faster, and you can [look at it](#look-at-the-equations).
+This works for every sensor, because it uses nothing but `expected`, which is $`h`$, and `plus`. But it is slower, as it
+calls your function twice for each column, and not quite exact. undrift also uses it as a check: if your function decides
+something from the state, for example with `if`, the exact derivative is only used once it has agreed with the numeric one.
+
+### What is in the function, and what is not
 
 Here `expected` is what comes out of your function. The physics is in the function, the statistics are in the decorator
 above it:
@@ -196,10 +242,8 @@ h(\mathbf{x}) = \mathbf{p}_w + \mathbf{C}_{wb} \, \mathbf{r}_b + \mathbf{o}_w
 
 - $`\mathbf{r}_b`$ is `at`, the place of the antenna on the robot. $`\mathbf{C}_{wb} \mathbf{r}_b`$ turns it into the world, and
   `x.position_w` does both.
-- $`\mathbf{H}`$ is not in the code. For a small turn
-  $`\mathbf{E} \approx \mathbf{I} + \left[\boldsymbol{\theta}_w\right]_\times`$, so the antenna moves by
-  $`\left[\boldsymbol{\theta}_w\right]_\times \mathbf{C}_{wb} \mathbf{r}_b = -\left[\mathbf{C}_{wb} \mathbf{r}_b\right]_\times \boldsymbol{\theta}_w`$.
-  That is $`\mathbf{H}_{\mathbf{C}_{wb}}`$: an antenna beside the centre also says something about the orientation.
+- $`\mathbf{H}`$ is not in the code. It is the one [derived above](#why-one-function-is-enough).
+  $`\mathbf{H}_{\mathbf{C}_{wb}}`$ is not zero, so an antenna beside the centre also says something about the orientation.
 - $`\mathbf{o}_w`$ is an error that stays for a while. A `Vector` in the decorator is something that the sensor *brings
   into the state*: three more values, which the function gets as an argument of the same name. $`\boxplus`$,
   $`\mathbf{H}`$ and the filter handle them from there. Without the sensor they are gone.
