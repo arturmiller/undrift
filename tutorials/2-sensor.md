@@ -48,18 +48,18 @@ minus** $`\boxminus`$ is the way back: the vector that leads from one state to a
 
 ```py
 # state.py
-class State:
+class BaseState:
     ...
-    def plus(self, d) -> State:
+    def plus(self, d) -> BaseState:
         E = so3_exp(d[..., :3])
         vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = times(E, self["velocity_w"]) + d[..., 3:6]
-        return State(E @ self.C_wb, vector, self.layout, self.gyro_b, self.origin_b)
+        vector[..., 0:3] = times(E, self.vector[..., 0:3]) + d[..., 3:6]
+        return BaseState(E @ self.C_wb, vector)
 
     def minus(self, other) -> np.ndarray:
         E = self.C_wb @ flip(other.C_wb)
         d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self["velocity_w"] - times(E, other["velocity_w"])
+        d[..., 3:6] = self.vector[..., 0:3] - times(E, other.vector[..., 0:3])
         return d
 ```
 
@@ -74,12 +74,31 @@ $`\boldsymbol{\theta}_w`$ by its length:
 
 - `E` is $`\mathbf{E}`$, and `C_wb` is $`\mathbf{C}_{wb}`$. They are multiplied, not added, so the result is always a
   rotation again.
-- `vector` holds everything but the orientation, with the velocity first. For position and biases, $`\boxplus`$ is an
-  ordinary plus. `layout` says what is where, and `origin_b` is the point of the robot that position and velocity belong
-  to.
-- `times(E, v)` is $`\mathbf{E} \, \mathbf{v}_w`$, and `flip` is the transpose. They are there because a `State` can also
+- `vector` holds everything but the orientation: velocity, position and $`\mathbf{b}`$, in this order. For position and
+  biases, $`\boxplus`$ is an ordinary plus, so `self.vector + d[..., 3:]` is all they need. The next line replaces only
+  the velocity, `vector[..., 0:3]`, because that is turned as well.
+- `times(E, v)` is $`\mathbf{E} \, \mathbf{v}_w`$, and `flip` is the transpose. They are there because a state can also
   hold many states at once, for the filters that need that. For one state they are `E @ v` and `C.T`.
 - The velocity is turned along with the robot. That looks like a detail, and [pays off with the DVL](#dvl).
+
+A `BaseState` is exactly the $`\mathbf{x}`$ of the formula. What a sensor gets as `x` is a `State`. It is a `BaseState`
+that also carries what is known and not estimated, so that `x.velocity_b(at)` and the like can be computed:
+
+```py
+# state.py
+class State(BaseState):
+    ...
+    def plus(self, d) -> State:
+        x = super().plus(d)
+        return State(x.C_wb, x.vector, self.layout, self.gyro_b, self.origin_b)
+```
+
+- `layout` says which part of the state is where in $`\boldsymbol{\delta}`$.
+- `gyro_b` is the last reading of the gyro, $`\boldsymbol{\omega}_{m,b}`$. It is a measurement, not the bias. The bias is
+  estimated, so it is in `vector`.
+- `origin_b` is the point of the robot that position and velocity in `vector` belong to.
+
+$`\boxplus`$ does not change these three, it only passes them on. $`\boxminus`$ does not need them.
 
 Both fit together as plus and minus do:
 $`\mathbf{x}_1 \boxplus \left(\mathbf{x}_2 \boxminus \mathbf{x}_1\right) = \mathbf{x}_2`$. Try it with a robot that
