@@ -30,7 +30,7 @@ def distance(x):
 @sensor(dim=2, noise=0.1)
 def bearing(x):
     d = x.C_wb.T @ (BEACON - x.position_w())
-    return np.array([np.arctan2(d[1], d[0]), 3 * d[2] * x.velocity_w[0] + 1])
+    return np.array([np.arctan2(d[1], d[0]), 3 * d[2] * x.velocity_w()[0] + 1])
 
 
 @sensor(dim=1, noise=0.1)

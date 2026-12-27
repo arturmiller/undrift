@@ -226,7 +226,7 @@ before. So it says nothing about the orientation. All equations of the
 RexROV are in [docs/rexrov_equations.md](rexrov_equations.md).
 
 The end of an index says in which axes a vector is given: w for the world, b for the robot, s for the
-sensor. The code uses the same letters, for example `x.velocity_w` and `x.velocity_b(at)`. The rotation from b
+sensor. The code uses the same letters, for example `x.velocity_w()` and `x.velocity_b(at)`. The rotation from b
 to w is **C**_wb, in code `x.C_wb`. It is called **C**, because **R** is the measurement noise.
 This is where the matrices of a Kalman filter come from:
 

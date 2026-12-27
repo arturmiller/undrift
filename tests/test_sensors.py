@@ -41,9 +41,9 @@ def test_jacobian_matches_numeric(sensor, without_imu):
 
 def test_the_axes_are_those_that_the_names_say():
     x = Robot(IMU("/imu", at=(0.4, 0.1, 0.2))).estimator(Start(velocity=(1, 2, 3), yaw_deg=90)).x
-    np.testing.assert_allclose(x.velocity_w, (1, 2, 3))
+    np.testing.assert_allclose(x.velocity_w(), (1, 2, 3))
     np.testing.assert_allclose(x.velocity_b(), (2, -1, 3))  # it looks north
-    np.testing.assert_allclose(x.C_wb @ x.velocity_b(), x.velocity_w)
+    np.testing.assert_allclose(x.C_wb @ x.velocity_b(), x.velocity_w())
     np.testing.assert_allclose(x.position_w((2, 0, 1)) - x.position_w(), (0, 2, 1), atol=1e-12)
 
 
@@ -55,6 +55,7 @@ def test_velocity_b_is_the_derivative_of_position_w():
     for t in range(1, 20, 3):
         x = truth.state(t, origin_b=(0.5, 0.1, -0.2))
         np.testing.assert_allclose(x.velocity_b(point), x.C_wb.T @ velocity_w[t * 2000], atol=1e-3)
+        np.testing.assert_allclose(x.velocity_w(point), velocity_w[t * 2000], atol=1e-3)
 
 
 @pytest.mark.parametrize("make", [lambda: GPS("/fix"), lambda: IMU("/imu")])

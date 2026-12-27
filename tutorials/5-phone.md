@@ -66,7 +66,7 @@ The whole robot, from [phone.py](../examples/phone/phone.py):
 ```py
 @sensor(dim=6, noise=0.01)
 def standing_still(x):
-    return np.concatenate([x.velocity_w, x.angular_velocity_b])
+    return np.concatenate([x.velocity_w(), x.angular_velocity_b])
 
 
 Robot(

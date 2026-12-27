@@ -58,7 +58,7 @@ class Marker(Sensor):
         position_w, C_wm = self.pose(x)
         delay = x[self.delay]
         C_ws = x.C_wb @ self.C_bs
-        seen_w = [position_w - x.position_w(self.at) + x.velocity_w * delay, *C_wm.T[:2]]
+        seen_w = [position_w - x.position_w(self.at) + x.velocity_w() * delay, *C_wm.T[:2]]
         w_s = self.C_bs.T @ x.angular_velocity_b
         seen_s = (C_ws.T @ v_w for v_w in seen_w)
         middle, right, up = (v_s + delay * np.cross(w_s, v_s) for v_s in seen_s)

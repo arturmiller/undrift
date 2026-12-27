@@ -18,19 +18,19 @@ SLOW = 0.4  # m/s
 @sensor(dim=6, noise=0.01)
 def standing_still(x):
     """Not a device but knowledge: a phone on a table neither moves nor turns."""
-    return np.concatenate([x.velocity_w, x.angular_velocity_b])
+    return np.concatenate([x.velocity_w(), x.angular_velocity_b])
 
 
 @sensor(dim=3, noise=SLOW)
 def in_a_hand(x):
     """Without GPS the phone is probably in a room. Then it moves, but not fast and not for long."""
-    return x.velocity_w
+    return x.velocity_w()
 
 
 @sensor(dim=2, noise=0.3, error=Vector(1, start=0.2, lasts=20))
 def walking_speed(x, error):
     """GPS also tells how fast the phone moves to the east and to the north."""
-    return x.velocity_w[:2] + error
+    return x.velocity_w()[:2] + error
 
 
 SENSORS = {  # name in the page: topics
@@ -237,7 +237,7 @@ class Phone:
         self.seen = t
         # How wrong a picture is: by a pixel, and because the phone moves meanwhile
         away = np.linalg.norm(middle)
-        moves = away * np.linalg.norm(e.x.angular_velocity_b) + np.linalg.norm(e.x.velocity_w)
+        moves = away * np.linalg.norm(e.x.angular_velocity_b) + np.linalg.norm(e.x.velocity_w())
         across = 0.003 + 0.002 * away + 0.015 * moves
         ahead = across + 1.5 * away / pixels
         slant = 0.05 + 4 / pixels
@@ -314,7 +314,7 @@ class Phone:
             "session": self.session,
             "estimate": {"position": e.x.position_w(), "rotation": e.x.C_wb},
             "unsure": np.sqrt(np.trace(e.P[6:8, 6:8])),  # to the sides
-            "speed": np.linalg.norm(e.x.velocity_w),
+            "speed": np.linalg.norm(e.x.velocity_w()),
             "fix": self.fix,
             "accuracy": self.accuracy,
             "coarse": self.accuracy is not None and self.accuracy > COARSE,

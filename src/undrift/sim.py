@@ -154,7 +154,7 @@ def uncertain_start(truth, seed=0, **std) -> Start:
     s = Start(**std)
     x = truth.state(0)
     s.position = tuple(x.position_w() + rng.normal(size=3) * s.position_std)
-    s.velocity = tuple(x.velocity_w + rng.normal(size=3) * s.velocity_std)
+    s.velocity = tuple(x.velocity_w() + rng.normal(size=3) * s.velocity_std)
     s.yaw_deg = float(np.degrees(x.yaw) + rng.normal() * s.yaw_std_deg)
     return s
 

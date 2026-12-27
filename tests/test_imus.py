@@ -63,7 +63,7 @@ def test_move_origin_there_and_back():
     point = np.array([1.0, -2.0, 0.5])
     y, *_ = move_origin(x, np.eye(15), point)
     np.testing.assert_allclose(y.position_w(), x.position_w())
-    np.testing.assert_allclose(y.velocity_w, x.velocity_w)
+    np.testing.assert_allclose(y.velocity_w(), x.velocity_w())
     # The covariance follows the same map as the state.
     T = np.empty((15, 15))
     for i, d in enumerate(np.eye(15) * 1e-5):

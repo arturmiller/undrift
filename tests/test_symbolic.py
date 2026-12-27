@@ -30,7 +30,7 @@ def bearing(x):
 
 def speed_through_water(x):
     current = np.array([0.1, -0.2, 0.0])
-    return (x.C_wb.T @ (x.velocity_w - current))[:2]
+    return (x.C_wb.T @ (x.velocity_w() - current))[:2]
 
 
 def several(x):
@@ -47,7 +47,7 @@ def pieces(x):
 
 
 def bends(x):
-    p, v = x.position_w(), x.velocity_w
+    p, v = x.position_w(), x.velocity_w()
     a, b, c = p
     return np.concatenate([
         np.clip(p, -0.2, 0.3), np.clip(v, None, 0.1), np.maximum(v, a), np.minimum(b, v),
@@ -103,7 +103,7 @@ def test_dvl_does_not_see_a_turn():
 
 def two_sides(x):
     z = x.position_w()[2]
-    return np.exp(0.1 * z) if z < 0 else 1 + 0.2 * z + x.velocity_w[0]
+    return np.exp(0.1 * z) if z < 0 else 1 + 0.2 * z + x.velocity_w()[0]
 
 
 def several_conditions(x):

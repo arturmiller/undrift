@@ -179,11 +179,6 @@ class State:
         return self.vector[..., s.start - 3 : s.stop - 3]
 
     @property
-    def velocity_w(self) -> np.ndarray:
-        """Velocity of ``base_link`` in the world frame."""
-        return self.C_wb @ self.velocity_b()
-
-    @property
     def yaw(self) -> float:
         return float(np.arctan2(self.C_wb[1, 0], self.C_wb[0, 0]))
 
@@ -210,6 +205,10 @@ class State:
         ``at`` is the point in the body frame, relative to ``base_link``.
         """
         return self["position_w"] + self.C_wb @ (at - self.origin_b)
+
+    def velocity_w(self, at=(0.0, 0.0, 0.0)) -> np.ndarray:
+        """Velocity in the world frame of a point fixed to the body, or of ``base_link``."""
+        return self.C_wb @ self.velocity_b(at)
 
     def velocity_b(self, at=(0.0, 0.0, 0.0)) -> np.ndarray:
         """Velocity in the body frame of a point fixed to the body, or of ``base_link``."""

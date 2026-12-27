@@ -17,7 +17,7 @@ the same letters:
 
 | Index | Axes | Formula | Code |
 |---|---|---|---|
-| `w`, world | x east, y north, z up | $`\mathbf{v}_w`$ | `x.velocity_w` |
+| `w`, world | x east, y north, z up | $`\mathbf{v}_w`$ | `x.velocity_w()` |
 | `b`, body, which is the robot | x forward, y left, z up | $`\mathbf{v}_b`$ | `x.velocity_b(at)` |
 | `s`, sensor | those of the device itself | $`\mathbf{v}_s`$ | `v_s` |
 | `wb` | turns a vector from b to w | $`\mathbf{v}_w = \mathbf{C}_{wb} \, \mathbf{v}_b`$ | `x.C_wb @ v_b` |
@@ -660,12 +660,12 @@ have found a mistake before the robot has.
 | In `x` | Meaning |
 |---|---|
 | `x.position_w()` | position of the robot in the world: east, north, up |
-| `x.velocity_w` | velocity of the robot in the world, without brackets |
+| `x.velocity_w()` | velocity of the robot in the world |
 | `x.C_wb` | matrix that turns from b to w. `x.C_wb.T @ v_w` turns a vector of the world into the axes of the robot |
 | `x.yaw` | heading in radians, from east to the left |
 | `x.angular_velocity_b` | turn rate in the axes of the robot |
 | `x.position_w(at)` | position in the world of a point on the robot, given as (forward, left, up) |
-| `x.velocity_b(at)` | velocity of that point, in the axes of the robot |
+| `x.velocity_w(at)`, `x.velocity_b(at)` | velocity of that point, in the axes of the world or of the robot |
 
 And these are the arguments that the function can ask for, besides `x`:
 

@@ -31,7 +31,7 @@ are added to.
 |---|---|---|---|---|
 | $`\mathbf{x}`$ | `x` | state: all that the filter estimates | | `State` |
 | $`\mathbf{C}_{wb}`$ | `C_wb` | rotation from the robot to the world. Often called R elsewhere | | `x.C_wb` |
-| $`\mathbf{v}_w`$ | `v_w` | velocity of `base_link` in the world | m/s | `x.velocity_w` |
+| $`\mathbf{v}_w`$ | `v_w` | velocity of `base_link` in the world | m/s | `x.velocity_w()` |
 | $`\mathbf{p}_w`$ | `p_w` | position of `base_link` in the world | m | `x.position_w()` |
 | $`\mathbf{b}_\omega`$ | `b_ω` | bias of the gyro, only with an IMU. All errors of the IMU are in b | rad/s | `x["gyro_bias"]` |
 | $`\mathbf{b}_a`$ | `b_a` | bias of the accelerometer, only with an IMU | m/s² | `x["accel_bias"]` |
@@ -124,7 +124,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 - $`\mathbf{m}_w`$ is the magnetic field. In $`\boldsymbol{\omega}_{m,b}`$ the m means measured, and m alone is metres.
 - $`\boldsymbol{\omega}_b`$ is estimated, $`\boldsymbol{\omega}_{m,b}`$ is measured and still has its bias.
 - $`\mathbf{b}`$ is a bias. As the last letter of an index, b means the axes of the robot.
-- `x.velocity_w` and `x.position_w()` are those of `base_link`. `x["velocity_w"]` and `x["position_w"]` are
+- `x.velocity_w()` and `x.position_w()` are those of `base_link`. `x["velocity_w"]` and `x["position_w"]` are
   those of the point the filter uses inside, see *origin*. $`\mathbf{P}`$ belongs to that point too.
 
 ## Terms
