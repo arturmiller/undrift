@@ -29,7 +29,7 @@ def test_average_is_an_imu_at_the_weighted_centre():
     ]
     virtual = VirtualIMU(imus)
     clean = [truth.imu(imu.at, imu.R_mount) for imu in imus]
-    expected = truth.imu(virtual.setup.center, np.eye(3))
+    expected = truth.imu(virtual.setup.at, np.eye(3))
     checked = 0
     for i in range(100, len(truth.t) - 100, 10):
         for imu, z in zip(imus, clean, strict=True):

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .motion import GRAVITY
-from .parts import CORE, brought_by, layout_of, values_of
+from .parts import CORE, brought_by, declared_in, layout_of, values_of
 from .robot import Message, Start
 from .state import State, move_origin, rotation_from_rpy, so3_log
 
@@ -75,11 +75,16 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
         rng = np.random.default_rng([seed, 2, number])
         rate = rates.get(topic, IMU_RATE)
         k = np.arange(round(delays.get(topic, 0) * RATE), len(truth.t), round(RATE / rate))
-        noise, biases = np.repeat(imu.noise, 3), brought_by(imu)
-        start, drift = (np.concatenate([getattr(b, n) for b in biases]) for n in ("start", "drift"))
-        bias = rng.normal(size=6) * start
-        bias = bias + np.cumsum(rng.normal(size=(len(k), 6)) * drift / np.sqrt(rate), axis=0)
-        z = truth.imu(imu.at, imu.R_mount)[k] + bias
+        noise = np.repeat(imu.noise, 3)
+        errors = [part for part in brought_by(imu) if part.on]
+        start, drift = (
+            np.concatenate([np.zeros(0), *(getattr(p, what) for p in errors)])
+            for what in ("start", "drift")
+        )
+        values = rng.normal(size=len(start)) * start
+        steps = rng.normal(size=(len(k), len(start))) * drift / np.sqrt(rate)
+        values = values + np.cumsum(steps, axis=0)
+        z = with_errors(imu, truth.imu(imu.at, imu.R_mount)[k], errors, values)
         z += rng.normal(size=z.shape) * noise * np.sqrt(rate)
         works = available.get(topic, lambda t, x: True)
         messages += [
@@ -108,6 +113,27 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
                 messages.append(Message(truth.t[i], topic, sensor.message_value(z)))
     latency = latency or {}
     return sorted(messages, key=lambda m: m.t + latency.get(m.topic, 0))  # stable: IMUs first
+
+
+def with_errors(imu, true, errors, values) -> np.ndarray:
+    """What an IMU shows, for each row of true readings and of the values of its errors.
+
+    Its function says how to correct a reading. This is the way back, step by step.
+    """
+    if not errors:
+        return true
+    found = true.copy()
+    ends = np.cumsum([p.size for p in errors])[:-1]
+    names = [p.key.rpartition(" ")[2] for p in errors]
+    none = {name: np.zeros(p.size) for name, p in declared_in(type(imu)).items()}
+    for i, row in enumerate(values):
+        now = {**none, **dict(zip(names, np.split(row, ends), strict=True))}
+        for _ in range(20):
+            missing = true[i] - np.concatenate(imu.correct(found[i, :3], found[i, 3:], now))
+            found[i] += missing
+            if np.abs(missing).max() < 1e-12:
+                break
+    return found
 
 
 def with_fault(messages, topic, change, seed=0) -> list[Message]:

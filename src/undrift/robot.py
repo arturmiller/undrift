@@ -10,7 +10,7 @@ import numpy as np
 from .estimator import CoastingEstimator, Estimate, Estimator
 from .explain import Explanation, explain
 from .motion import Coasting
-from .sensors import IMU, MissingMountError, Sensor
+from .sensors import InertialUnit, MissingMountError, Sensor
 from .smoother import Recording, smooth
 from .watch import diagnosis
 
@@ -88,11 +88,11 @@ class Robot:
         for s in sensors:
             self.add(s)
 
-    def add(self, sensor: Sensor | IMU) -> Robot:
+    def add(self, sensor: Sensor | InertialUnit) -> Robot:
         sensor.check()
         if sensor.topic in self.sensors or sensor.topic in self.imus:
             raise ValueError(f"Topic '{sensor.topic}' is used twice.")
-        group = self.imus if isinstance(sensor, IMU) else self.sensors
+        group = self.imus if isinstance(sensor, InertialUnit) else self.sensors
         group[sensor.topic] = sensor
         return self
 

@@ -98,7 +98,7 @@ In code, one column for each direction in which the state can change:
 
 ```py
 # sensors/base.py
-class Sensor(Mounted):
+class Mounted:
     ...
     def numeric_jacobian(self, x) -> np.ndarray:
         step = 1e-6
@@ -427,43 +427,76 @@ between them, so the noise stays what it was. $`b`$ is a constant error, for exa
 ## IMU
 
 The exception. An IMU measures the turn rate $`\boldsymbol{\omega}_m`$ and the acceleration $`\mathbf{a}_m`$ a hundred
-times per second or more, and undrift does not correct the state with them but moves it forward. So there is no $`h`$
-but a function $`f`$ from one state to the next:
+times per second or more, and undrift does not correct the state with them but moves it forward. So its function goes
+the other way: it gets what was measured, and takes the errors out.
 
 ```py
 # sensors/imu.py
-class IMU(Mounted):
-    gyro_bias = Vector(3)
-    accel_bias = Vector(3)
+@imu(
+    gyro_noise=2e-4,
+    accel_noise=1.5e-3,
+    gyro_bias=Vector(3, start=2e-3, drift=1e-5),
+    accel_bias=Vector(3, start=5e-2, drift=1e-4),
+    gyro_scale=Vector(3, drift=1e-6),
+    accel_scale=Vector(3, drift=1e-6),
+    gyro_tilt=Vector(3, drift=1e-7),
+)
+def IMU(gyro, accel, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
+    turn_rate = so3_exp(gyro_tilt).T @ ((gyro - gyro_bias) / (1 + gyro_scale))
+    return turn_rate, (accel - accel_bias) / (1 + accel_scale)
 ```
+
+```math
+\boldsymbol{\omega} = \exp\left(\left[\boldsymbol{\theta}_\omega\right]_\times\right)^\top \frac{\boldsymbol{\omega}_m - \mathbf{b}_\omega}{1 + \mathbf{s}_\omega}
+\qquad
+\mathbf{a}_{\mathrm{true}} = \frac{\mathbf{a}_m - \mathbf{b}_a}{1 + \mathbf{s}_a}
+```
+
+The errors are declared as for every other sensor. The two biases have a `start` in the decorator, so they are
+switched on, because every IMU has them. The others are off, until you give them a size:
+
+- `gyro_scale=0.01` and `accel_scale=0.01`: each axis may show about 1 percent too much or too little.
+- `gyro_tilt=0.02`: the axes of the gyro may be turned by about 0.02 radians, 1 degree, against those of the
+  accelerometer.
+
+How the whole IMU is mounted is not among them. Its axes are what tells the filter how the robot is turned, so if they
+were unknown as well, there would be nothing left to compare them with. A wrong `rpy_deg` shows up in the other
+sensors: a DVL, for example, finds its own `tilt` relative to the IMU.
+
+All these errors only show when the robot turns and accelerates in many ways, and when precise sensors such as RTK GPS
+tell the truth. Otherwise leave them off.
+
+What moves the state is a function $`f`$ from one state to the next:
 
 ```py
 # motion.py
 class StrapdownMotion(_Motion):
     ...
     def __call__(self, x):
+        return self._move(x, *x.layout.imu.corrected(x, self.gyro, self.accel))
+
+    def _move(self, x, turn_rate, accel):
         dt = self.dt
-        acc = rotate(x.rotation, self.accel - x[IMU.accel_bias]) + GRAVITY
+        acc = rotate(x.rotation, accel) + GRAVITY
         vector = x.vector.copy()
         vector[..., 0:3] += acc * dt
         vector[..., 3:6] += x["velocity"] * dt + 0.5 * acc * dt**2
-        R = x.rotation @ so3_exp((self.gyro - x[IMU.gyro_bias]) * dt)
+        R = x.rotation @ so3_exp(turn_rate * dt)
         return State(R, self._faded(vector), x.layout, self.gyro, x.origin)
 ```
 
 ```math
-f(\mathbf{x}) = \begin{pmatrix} \mathbf{C} \exp\left(\left[\left(\boldsymbol{\omega}_m - \mathbf{b}_\omega\right) \Delta t\right]_\times\right) \\ \mathbf{v} + \mathbf{a} \, \Delta t \\ \mathbf{p} + \mathbf{v} \, \Delta t + \tfrac{1}{2} \, \mathbf{a} \, \Delta t^2 \\ \mathbf{b} \end{pmatrix}
+f(\mathbf{x}) = \begin{pmatrix} \mathbf{C} \exp\left(\left[\boldsymbol{\omega} \, \Delta t\right]_\times\right) \\ \mathbf{v} + \mathbf{a} \, \Delta t \\ \mathbf{p} + \mathbf{v} \, \Delta t + \tfrac{1}{2} \, \mathbf{a} \, \Delta t^2 \\ \mathbf{b} \end{pmatrix}
 \qquad
-\mathbf{a} = \mathbf{C} \left(\mathbf{a}_m - \mathbf{b}_a\right) + \mathbf{g}
+\mathbf{a} = \mathbf{C} \, \mathbf{a}_{\mathrm{true}} + \mathbf{g}
 ```
 
-- `acc`: the measured acceleration without its bias, turned into the world, plus gravity. At rest $`\mathbf{a}_m`$ shows
-  9.81 upwards, and the sum is zero.
+- `corrected` calls the function of the IMU with the reading and the errors in the state.
+- `acc`: the acceleration without its errors, turned into the world, plus gravity. At rest an accelerometer shows 9.81
+  upwards, and the sum is zero.
 - The velocity grows by $`\mathbf{a} \Delta t`$, the position by the way that belongs to it.
 - `R`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}`$, because the
   gyro measures in the axes of the robot.
-- $`\mathbf{b}_\omega`$ and $`\mathbf{b}_a`$ are brought by the IMU, in the same way as the DVL brings its bias. The
-  only difference is that they are switched on from the start, because every IMU has them.
 - `_faded` lets errors such as the `offset` of a GPS slowly go to zero. The biases stay.
 
 Again a matrix is needed, and again it follows from the function, now with both operators:
@@ -476,7 +509,22 @@ This one is written by hand in [motion.py](../src/undrift/motion.py), and a test
 What a filter does with $`\mathbf{F}`$ and $`\mathbf{H}`$ is the topic of the [next tutorial](3-filter.md).
 
 **Message:** turn rate around x, y and z in rad/s, then acceleration in m/s². Several IMUs are averaged into one,
-with one common pair of biases.
+with one common set of errors in the axes of the robot. They have to be of the same type.
+
+Your own IMU is a function, too, with `@imu` instead of `@sensor`. One whose temperature changes the bias of the gyro
+quickly, and whose accelerometer is known to be good:
+
+```python
+from undrift import Vector, imu
+
+
+@imu(gyro_noise=2e-4, accel_noise=1e-3, gyro_bias=Vector(3, start=5e-3, drift=1e-3))
+def warm_imu(gyro, accel, gyro_bias):
+    return gyro - gyro_bias, accel
+
+
+robot = Robot(warm_imu("/imu", at=(0, 0, 0)), GPS("/fix", at=(0.6, 0.0, 0.8)))
+```
 
 ## Make your own
 

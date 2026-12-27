@@ -5,7 +5,6 @@ from __future__ import annotations
 import numpy as np
 
 from .parts import Vector
-from .sensors.imu import IMU
 from .state import State, eyes, rotate, skew, so3_exp
 
 GRAVITY = np.array([0.0, 0.0, -9.81])
@@ -49,30 +48,33 @@ class StrapdownMotion(_Motion):
         self._fade(fades)
 
     def __call__(self, x):
+        return self._move(x, *x.layout.imu.corrected(x, self.gyro, self.accel))
+
+    def _move(self, x, turn_rate, accel):
         dt = self.dt
-        acc = rotate(x.rotation, self.accel - x[IMU.accel_bias]) + GRAVITY
+        acc = rotate(x.rotation, accel) + GRAVITY
         vector = x.vector.copy()
         vector[..., 0:3] += acc * dt
         vector[..., 3:6] += x["velocity"] * dt + 0.5 * acc * dt**2
-        R = x.rotation @ so3_exp((self.gyro - x[IMU.gyro_bias]) * dt)
+        R = x.rotation @ so3_exp(turn_rate * dt)
         return State(R, self._faded(vector), x.layout, self.gyro, x.origin)
 
     def jacobian(self, x):
         dt, L, eye = self.dt, x.layout, np.eye(3)
         rot, vel, pos = L["rotation"], L["velocity"], L["position"]
-        acc = rotate(x.rotation, self.accel - x[IMU.accel_bias])
-        turn = (self.gyro - x[IMU.gyro_bias]) * dt
-        after = self(x)
+        turn_rate, accel = x.layout.imu.corrected(x, self.gyro, self.accel)
+        slope = x.layout.imu.derivative(x, self.gyro, self.accel)  # by the errors of the IMU
+        acc, turn = rotate(x.rotation, accel), turn_rate * dt
+        after = self._move(x, turn_rate, accel)
+        turned = after.rotation @ (eye - 0.5 * skew(turn)) * dt @ slope[..., :3, :]
+        faster = x.rotation @ slope[..., 3:, :]
         F = eyes(x)
         F[..., vel, rot] = skew(GRAVITY) * dt
         F[..., pos, rot] = -skew(x["velocity"]) * dt - 0.5 * skew(acc) * dt**2
         F[..., pos, vel] = eye * dt
-        if (bias := L.get(IMU.gyro_bias.key)) is not None:
-            F[..., rot, bias] = -after.rotation @ (eye - 0.5 * skew(turn)) * dt
-            F[..., vel, bias] = skew(after["velocity"]) @ F[..., rot, bias]
-        if (bias := L.get(IMU.accel_bias.key)) is not None:
-            F[..., vel, bias] = -x.rotation * dt
-            F[..., pos, bias] = -0.5 * x.rotation * dt**2
+        F[..., rot, :] += turned
+        F[..., vel, :] += skew(after["velocity"]) @ turned + faster * dt
+        F[..., pos, :] += 0.5 * faster * dt**2
         return self._with_fading(F)
 
 

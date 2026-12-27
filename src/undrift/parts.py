@@ -69,19 +69,38 @@ class Vector:
         vars(owner)[self.key] = value
 
 
+def declared_in(kind) -> dict:
+    """What a type of sensor or motion can add to the state: name -> Vector."""
+    found = {n: v for k in reversed(kind.__mro__) for n, v in vars(k).items()}
+    return {n: v for n, v in found.items() if isinstance(v, Vector)}
+
+
 def brought_by(owner) -> list[Vector]:
-    """All that a sensor or a motion adds to the state, also what is switched off."""
-    kinds = reversed(type(owner).__mro__)
-    names = dict.fromkeys(n for k in kinds for n, v in vars(k).items() if isinstance(v, Vector))
+    """All that one sensor or motion can add to the state, also what is switched off."""
+    names = declared_in(type(owner))
     for name, value in vars(owner).items():
         if isinstance(value, Vector) and name not in names:
             raise TypeError(f"Declare '{name}' in the class too: {name} = Vector({value.size})")
-    return [p for p in (getattr(owner, name) for name in names) if isinstance(p, Vector)]
+    return [getattr(owner, name) for name in names]
 
 
-def layout_of(owners) -> dict:
+class Layout(dict):
+    """The name of each part of the state, and the slice of the error vector where it is.
+
+    ``imu`` is the one that knows how to get the true turn rate from the reading of the gyro.
+    """
+
+    imu = None
+
+    def __eq__(self, other):
+        return super().__eq__(other) and self.imu is getattr(other, "imu", None)
+
+
+def layout_of(owners) -> Layout:
     """Where each part is in the error vector: the core first, then what the owners bring."""
-    layout, n = dict(CORE), 9
+    owners = list(owners)
+    layout, n = Layout(CORE), 9
+    layout.imu = next((o for o in owners if hasattr(o, "turn_rate")), None)
     for part in (p for owner in owners for p in brought_by(owner) if p.on):
         layout[part.key] = slice(n, n + part.size)
         n += part.size
