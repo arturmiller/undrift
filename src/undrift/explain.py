@@ -38,6 +38,8 @@ NAMES = {  # LaTeX, plain text
     "R_mount": (r"\mathbf{M}", "M"),
     "field": (r"\mathbf{m}", "m"),
 }
+COMPARISONS = {"<": ("<", "<"), "<=": (r"\le", "≤"), ">": (">", ">"), ">=": (r"\ge", "≥"),
+               "==": ("=", "="), "!=": (r"\ne", "≠")}  # fmt: skip
 GRAVITY_NAME = (r"\mathbf{g}", "g")
 MEANING = {
     "rotation": "rotation from the robot to the world",
@@ -272,10 +274,22 @@ class _Writer:
         top, bottom = self(a, self.POWER), self._norm(e, 0)
         return f"{top}ᵀ/{bottom}" if self.plain else rf"\frac{{{top}^\top}}{{{bottom}}}"
 
+    def condition(self, e) -> str:
+        """A comparison as it stands between brackets, or after an "if"."""
+        sign = COMPARISONS[e.data][self.plain]
+        return f"{self(e.args[0])} {sign} {self(e.args[1])}"
+
+    def _compare(self, e, wanted):
+        inner = self.condition(e)
+        return f"[{inner}]" if self.plain else rf"\left[{inner}\right]"
+
     def _call(self, e, wanted):
-        name = {"arctan2": "atan2"}.get(e.data, e.data)
+        name = {"arctan2": "atan2", "maximum": "max", "minimum": "min"}.get(e.data, e.data)
         inner = ", ".join(self(a) for a in e.args)
-        known = name in ("sin", "cos", "tan", "arcsin", "arccos", "arctan", "exp", "log")
+        if name == "abs":
+            return f"|{inner}|" if self.plain else rf"\left\lvert {inner} \right\rvert"
+        known = name in ("sin", "cos", "tan", "arcsin", "arccos", "arctan", "exp", "log", "tanh",
+                         "max", "min")  # fmt: skip
         head = name if self.plain else "\\" + name if known else rf"\operatorname{{{name}}}"
         return f"{head}({inner})" if self.plain else rf"{head}\left({inner}\right)"
 
@@ -437,7 +451,7 @@ class Explanation:
 def _aligned(lines) -> str:
     lines = [line for line in lines if line[0]]  # some are for the terminal only
     if len(lines) == 1:
-        return lines[0][0].replace("&", "") if "matrix" not in lines[0][0] else lines[0][0]
+        return lines[0][0].replace("&", "") if r"\begin" not in lines[0][0] else lines[0][0]
     return "\\begin{aligned}\n" + " \\\\\n".join(tex for tex, _ in lines) + "\n\\end{aligned}"
 
 
@@ -749,6 +763,8 @@ def _contains(e, op) -> bool:
 
 
 def _say_what_J_is(out, matrices):
+    if any(_contains(M, "compare") for M in matrices):
+        out.text("A comparison in brackets is 1 where it is true, and 0 otherwise.")
     if any(_contains(M, "turn_jacobian") for M in matrices):
         out.text(r"$\mathbf{J}(\boldsymbol{\theta})$ is the left Jacobian of the turn "
                  r"$\boldsymbol{\theta}$. For small turns it is about $\mathbf{I}$.")  # fmt: skip
@@ -763,6 +779,28 @@ def _parameters(e, found=None) -> dict:
     return found
 
 
+def _blocks(h) -> dict:
+    """The parts of H. TooLong if nobody wants to read them."""
+    blocks = {k: expand(M) for k, M in symbolic.derivative(h).items()}
+    if max(symbolic.length(e) for e in (h, *blocks.values())) > 1000:
+        raise symbolic.TooLong("it is very long")
+    return blocks
+
+
+def _formulas(h, blocks, layout) -> list:
+    aliases = _aliases(h)
+    lines = [(f"{tex} &= {LATEX(e)}", f"{plain} = {PLAIN(e)}") for e, (tex, plain) in aliases]
+    aliases = {e.key: names for e, names in aliases}
+    latex, text = _Writer(aliases=aliases), _Writer(True, aliases)
+    lines.append((rf"h(\mathbf{{x}}) &= {latex(h)}", f"h(x) = {text(h)}"))
+    for name in sorted(blocks, key=lambda n: layout[n].start):
+        size = layout[name].stop - layout[name].start
+        M = blocks[name]
+        lines.append((rf"\mathbf{{H}}_{{{symbol(name, size=size)}}} &= {latex(M)}",
+                      f"H[{symbol(name, True)}] = {text(M)}"))  # fmt: skip
+    return lines if blocks else [*lines, (r"\mathbf{H} &= \mathbf{0}", "H = 0")]
+
+
 def _correction(out, sensor, layout, topic):
     kind = type(sensor).__name__
     every = getattr(sensor, "every", None)
@@ -774,30 +812,40 @@ def _correction(out, sensor, layout, topic):
         out.text(f"This is knowledge without a message, applied every {every:g} s.")
     placed, from_tf = _placed(sensor)
     try:
-        h = symbolic.record(placed, layout, origin=np.zeros(3))
-        blocks = {k: expand(M) for k, M in symbolic.derivative(h).items()}
-    except symbolic.TraceError as e:
-        out.text(f"The formula cannot be shown: {_prose(e)}.")
-        out.text("The sensor works, with a numeric derivative.")
+        cases = symbolic.cases(placed, layout, origin=np.zeros(3))
+        cases = [(decisions, h, _blocks(h)) for decisions, h in cases]
+    except symbolic.TooLong as e:
+        out.text(f"The formula is not shown, because {e}. The sensor works all the same.")
         out.math([_measurement_noise(sensor)])
         return
-    aliases = _aliases(h)
-    lines = [(f"{tex} &= {LATEX(e)}", f"{plain} = {PLAIN(e)}") for e, (tex, plain) in aliases]
-    aliases = {e.key: names for e, names in aliases}
-    latex, text = _Writer(aliases=aliases), _Writer(True, aliases)
-    lines.append((rf"h(\mathbf{{x}}) &= {latex(h)}", f"h(x) = {text(h)}"))
-    for name in sorted(blocks, key=lambda n: layout[n].start):
-        size = layout[name].stop - layout[name].start
-        M = blocks[name]
-        lines.append((rf"\mathbf{{H}}_{{{symbol(name, size=size)}}} &= {latex(M)}",
-                      f"H[{symbol(name, True)}] = {text(M)}"))  # fmt: skip
-    out.math([*lines, _measurement_noise(sensor)])
-    _say_what_J_is(out, blocks.values())
-    unseen = [f"${symbol(n)}$" for n, M in blocks.items() if is_zero(M)]
+    except symbolic.TraceError as e:
+        out.text(f"The formula cannot be shown: {_prose(e)}.")
+        out.text("The sensor works, with a numeric derivative where this happens.")
+        out.math([_measurement_noise(sensor)])
+        return
+    if len(cases) > 1:
+        out.text("The function decides from the state, so there is a formula for each case.")
+    for decisions, h, blocks in cases:
+        lines = _formulas(h, blocks, layout)
+        if decisions:
+            true = [c if so else symbolic.opposite(c) for c, so in decisions]
+            tex = r" \text{ and } ".join(map(LATEX.condition, true))
+            plain = " and ".join(map(PLAIN.condition, true))
+            lines.insert(0, (rf"&\text{{If }} {tex}\text{{:}}", f"If {plain}:"))
+        out.math(lines if decisions else [*lines, _measurement_noise(sensor)])
+    if len(cases) > 1:
+        out.math([_measurement_noise(sensor)])
+    _say_what_J_is(out, [M for *_, blocks in cases for M in blocks.values()])
+    unseen = [n for n in layout if any(n in blocks for *_, blocks in cases)
+              and all(is_zero(blocks[n]) for *_, blocks in cases if n in blocks)]  # fmt: skip
     if unseen:
-        out.text(f"It says nothing about {' and '.join(unseen)}: that block is exactly zero.")
-    rows = []
-    for (op, name), value in _parameters(h).items():
+        names = " and ".join(f"${symbol(n)}$" for n in unseen)
+        out.text(f"It says nothing about {names}: that block is exactly zero.")
+    rows, parameters = [], {}
+    for decisions, h, _ in cases:
+        for e in (h, *(c for c, _ in decisions)):
+            _parameters(e, parameters)
+    for (op, name), value in parameters.items():
         if op == "const":
             rows.append([f"${_word(name)}$", "constant", _numbers(value)])
         elif name == "at":

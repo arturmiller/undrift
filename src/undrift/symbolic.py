@@ -4,11 +4,16 @@ A sensor is a function that says what it should measure in a state. Called with
 symbols instead of numbers, that function leaves behind what it computes. From
 this record come the formulas in :mod:`undrift.explain` and the exact Jacobian.
 
-Not everything can be recorded: a decision that depends on the state, a loop
-over measured values or a call to another library cannot. Such a sensor still
-works, with a numeric derivative. And since a record could be wrong without
-anyone noticing, for example if the function reads something that changes, every
-result is compared with the function itself before it is used.
+Where the function decides something from the state, with ``if`` or ``while``, only
+one way through it is recorded: the one that the current state takes. The others
+follow when a state takes them for the first time. So a loop has one way for each
+number of rounds. If there are too many, the rest is left to the numeric derivative.
+
+Not everything can be recorded, for example a call to another library or a number of
+rounds that is computed with ``int``. Such a sensor still works, with a numeric
+derivative. And since a record could be wrong without anyone noticing, for example if
+the function reads something that changes, every result is compared with the function
+itself before it is used.
 
 The derivatives refer to ``State.plus``: a small turn in the world frame, which
 takes the velocity along.
@@ -17,6 +22,7 @@ takes the velocity along.
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import weakref
 
@@ -31,22 +37,29 @@ class TraceError(Exception):
     """The function does something that cannot be recorded."""
 
 
+class TooLong(TraceError):
+    """It can be recorded, but not be written down as a few formulas."""
+
+
 class Expr:
     """A value that is not known yet: how it was computed, and its shape."""
 
-    __slots__ = ("op", "args", "data", "shape", "_key")
+    __slots__ = ("op", "args", "data", "shape", "_key", "_varies", "_derivative", "_expanded")
 
     def __init__(self, op, args=(), data=None, shape=()):
         self.op, self.args, self.data, self.shape = op, tuple(args), data, tuple(shape)
-        self._key = None
+        # Kept, because a loop uses the result of one round several times in the next one
+        self._key = self._varies = self._derivative = self._expanded = None
 
     @property
-    def key(self):
+    def key(self) -> bytes:
+        """The same for all that are computed in the same way."""
         if self._key is None:
             data = self.data
             if isinstance(data, np.ndarray):
                 data = (data.shape, data.tobytes())
-            self._key = (self.op, repr(data), tuple(a.key for a in self.args))
+            own = repr((self.op, data, len(self.args))).encode()
+            self._key = hashlib.blake2b(own + b"".join(a.key for a in self.args)).digest()
         return self._key
 
     @property
@@ -121,11 +134,53 @@ class Expr:
     def __iter__(self):
         return (self[i] for i in range(len(self)))
 
+    def __abs__(self):
+        return function("abs", self)
+
+    def __lt__(self, other):
+        return compare(self, "<", wrap(other))
+
+    def __le__(self, other):
+        return compare(self, "<=", wrap(other))
+
+    def __gt__(self, other):
+        return compare(self, ">", wrap(other))
+
+    def __ge__(self, other):
+        return compare(self, ">=", wrap(other))
+
+    def __eq__(self, other):
+        return compare(self, "==", wrap(other))
+
+    def __ne__(self, other):
+        return compare(self, "!=", wrap(other))
+
+    __hash__ = object.__hash__
+
+    # Comparisons are 1 or 0, so they are combined by computing with them
+    def __and__(self, other):
+        return mul(self, wrap(other))
+
+    def __or__(self, other):
+        return function("maximum", self, wrap(other))
+
+    def __invert__(self):
+        return opposite(self) if self.op == "compare" else compare(self, "==", constant(0.0))
+
+    __rand__, __ror__ = __and__, __or__
+
+    def __bool__(self):
+        """Python asks for this at each ``if`` and before each round of a ``while``."""
+        if self.size != 1:
+            _refuse("a decision by several values at once")
+        condition = self if self.op == "compare" else compare(self, "!=", constant(0.0))
+        known = value_of(condition)
+        return bool(known) if known is not None else _decide(condition)
+
     def _unknown(self, *_):
         raise TraceError("it depends on a value that is known only at run time")
 
-    __bool__ = __float__ = __int__ = __index__ = __complex__ = _unknown
-    __lt__ = __le__ = __gt__ = __ge__ = _unknown
+    __float__ = __int__ = __index__ = __complex__ = _unknown
 
 
 # ---------------------------------------------------------------- building
@@ -144,6 +199,7 @@ def value_of(e):
 
 
 _names: dict = {}  # id of an array: its name in the traced function
+_decide = Expr._unknown  # takes a condition and says which way to go while recording
 
 
 def wrap(value) -> Expr:
@@ -170,9 +226,13 @@ def is_identity(e) -> bool:
 
 
 def depends_on_state(e) -> bool:
-    if e.op == "sym":
-        return e.data[0] not in ("origin", "gyro", "accel")
-    return any(depends_on_state(a) for a in e.args)
+    """Whether it changes with the state. A comparison does not, except where it jumps."""
+    if e._varies is None:
+        if e.op == "sym":
+            e._varies = e.data[0] not in ("origin", "gyro", "accel")
+        else:
+            e._varies = e.op != "compare" and any([depends_on_state(a) for a in e.args])
+    return e._varies
 
 
 def _terms(e, sign=1):
@@ -360,12 +420,49 @@ def function(name, *args) -> Expr:
     return Expr("call", args, name, np.broadcast_shapes(*(a.shape for a in args)))
 
 
+OPPOSITE = {"<": ">=", ">=": "<", ">": "<=", "<=": ">", "==": "!=", "!=": "=="}
+
+
+def compare(a, sign, b) -> Expr:
+    """1 where it is true and 0 where it is not."""
+    if len(a.shape) > 1 or len(b.shape) > 1:
+        _refuse("comparing matrices")
+    if value_of(a) is not None and value_of(b) is not None:
+        return constant(_COMPARISONS[sign](value_of(a), value_of(b)))
+    return Expr("compare", (a, b), sign, np.broadcast_shapes(a.shape, b.shape))
+
+
+def opposite(condition) -> Expr:
+    return Expr("compare", condition.args, OPPOSITE[condition.data], condition.shape)
+
+
+def where(condition, *values) -> Expr:
+    if len(values) != 2:
+        _refuse("numpy.where without two values to choose from")
+    return function("where", *map(wrap, (condition, *values)))
+
+
+def clip(a, low, high) -> Expr:
+    a = wrap(a) if low is None else function("maximum", wrap(a), wrap(low))
+    return a if high is None else function("minimum", a, wrap(high))
+
+
+def _total(a) -> Expr:
+    a = wrap(a)
+    if len(a.shape) > 1:
+        _refuse("the sum of a matrix")
+    return mat(constant(np.ones(a.shape)), a) if a.shape else a
+
+
 def norm(a, *rest) -> Expr:
     a = wrap(a)
     return Expr("norm", (a,)) if len(a.shape) == 1 and not rest else _refuse("this norm")
 
 
-_CALLS = ("sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "exp", "log")
+_CALLS = ("sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "exp", "log", "tanh",
+          "maximum", "minimum")  # fmt: skip
+_COMPARISONS = {"<": np.less, "<=": np.less_equal, ">": np.greater, ">=": np.greater_equal,
+                "==": np.equal, "!=": np.not_equal}  # fmt: skip
 _UFUNCS = {
     np.add: add,
     np.subtract: lambda a, b: add(a, neg(b)),
@@ -378,13 +475,21 @@ _UFUNCS = {
     np.sqrt: lambda a: power(a, 0.5),
     np.hypot: lambda a, b: power(add(power(a, 2), power(b, 2)), 0.5),
     np.power: lambda a, b: power(a, value_of(b)) if value_of(b) is not None else _refuse("power"),
+    np.bitwise_and: lambda a, b: a & b,
+    np.bitwise_or: lambda a, b: a | b,
+    np.absolute: abs,
+    np.fabs: abs,
     **{getattr(np, n): (lambda *a, n=n: function(n, *a)) for n in _CALLS},
+    **{f: (lambda a, b, sign=sign: compare(a, sign, b)) for sign, f in _COMPARISONS.items()},
 }
 _FUNCTIONS = {
     np.linalg.norm: norm,
     np.dot: lambda a, b: mat(wrap(a), wrap(b)),
     np.cross: lambda a, b: mat(wrap(a).skew(), wrap(b)),
-    np.sum: lambda a: mat(constant(np.ones(wrap(a).shape)), wrap(a)),
+    np.sum: _total,
+    np.mean: lambda a: mul(_total(a), constant(1.0 / wrap(a).size)),
+    np.where: where,
+    np.clip: clip,
     np.atleast_1d: lambda a: a,
     np.append: lambda a, b: stack([a, b]),
     np.concatenate: stack,
@@ -438,9 +543,17 @@ def _map(f, block) -> dict:
 
 def derivative(e) -> dict:
     """The derivative by each part of the state it uses, as matrices of (rows of e, part)."""
-    if not depends_on_state(e):
-        return {}
+    if e._derivative is None:
+        e._derivative = _derivative(e) if depends_on_state(e) else {}
+    return e._derivative
+
+
+def _derivative(e) -> dict:
     a = e.args
+
+    def fit(M):  # a single value counts for every row
+        return M if M.shape[0] == max(e.size, 1) else _scale(constant(np.ones(e.size)), M)
+
     if e.op == "sym":
         name = e.data[0]
         if name == "velocity":  # it turns along with the rotation
@@ -451,11 +564,6 @@ def derivative(e) -> dict:
             _refuse("a whole matrix as a result")
         return {name: constant(np.eye(e.shape[0]))}
     if e.op == "add":
-        rows = constant(np.ones(e.size))  # a single value counts for every row
-
-        def fit(M):
-            return M if M.shape[0] == max(e.size, 1) else _scale(rows, M)
-
         return _merge(*(_map(fit, derivative(q)) for q in a))
     if e.op == "neg":
         return _map(neg, derivative(a[0]))
@@ -479,7 +587,7 @@ def derivative(e) -> dict:
         )
     if e.op == "call":
         return _merge(
-            *(_map(lambda M, o=o: _scale(o, M), derivative(q))
+            *(_map(lambda M, o=o: fit(_scale(o, M)), derivative(q))
               for o, q in zip(_outer(e.data, *a), a, strict=True))
         )  # fmt: skip
     if e.op == "stack":
@@ -512,9 +620,17 @@ def derivative(e) -> dict:
     _refuse("this product of matrices")
 
 
-def _outer(name, u, v=None):
-    """The derivatives of the functions in _CALLS."""
-    one = constant(1.0)
+def _outer(name, u, v=None, w=None):
+    """The derivatives of the functions by each of their arguments."""
+    one, zero = constant(1.0), constant(0.0)
+    if name == "where" and u.op == "compare":
+        return zero, u, opposite(u)
+    if name == "where":
+        return zero, compare(u, "!=", zero), compare(u, "==", zero)
+    if name == "maximum":
+        return compare(u, ">=", v), compare(u, "<", v)
+    if name == "minimum":
+        return compare(u, "<=", v), compare(u, ">", v)
     if name == "arctan2":
         square = power(add(power(u, 2), power(v, 2)), -1)
         return mul(v, square), neg(mul(u, square))
@@ -528,12 +644,27 @@ def _outer(name, u, v=None):
             "arctan": lambda: power(add(one, power(u, 2)), -1),
             "exp": lambda: function("exp", u),
             "log": lambda: power(u, -1),
+            "tanh": lambda: add(one, neg(power(function("tanh", u), 2))),
+            "abs": lambda: function("sign", u),
         }[name](),
     )
 
 
+MANY_TERMS = 60
+
+
 def expand(M) -> Expr:
-    """Multiply sums out, so that opposite terms meet and cancel."""
+    """Multiply sums out, so that opposite terms meet and cancel.
+
+    A sum that would become very long stays as it is. In a loop they grow with each round.
+    """
+    if M._expanded is None:
+        e = _expand(M)
+        M._expanded = M if e.op == "add" and len(e.args) > MANY_TERMS else e
+    return M._expanded
+
+
+def _expand(M) -> Expr:
     if M.op in ("add", "neg"):
         parts = [(sign, t) for sign, e in _terms(M) for sign, t in _signed(expand(e), sign)]
         return _sum(parts, M.shape)
@@ -606,8 +737,12 @@ def _inputs(sensor) -> dict:
     return {**{f"self.{k}": v for k, v in vars(sensor).items()}, **outer}
 
 
-def record(sensor, layout, origin=None) -> Expr:
-    """What the sensor computes, as one expression. Raises TraceError if that is not possible."""
+def record(sensor, layout, origin=None, decide=_decide) -> Expr:
+    """What the sensor computes, as one expression. Raises TraceError if that is not possible.
+
+    ``decide`` gets each condition that depends on the state and says whether it is true.
+    """
+    global _decide
     twin = copy.copy(sensor)
     for name, value in vars(sensor).items():
         if isinstance(value, np.ndarray) and value.dtype == float and name not in ("R", "value"):
@@ -615,6 +750,7 @@ def record(sensor, layout, origin=None) -> Expr:
             setattr(twin, name, Expr("param", data=(name, sensor.topic, known), shape=value.shape))
     _names.clear()
     _names.update({id(v): n for n, v in _inputs(sensor).items() if isinstance(v, np.ndarray)})
+    before, _decide = _decide, decide
     try:
         return wrap(twin.expected(SymbolicState(layout, origin)))
     except TraceError:
@@ -623,6 +759,57 @@ def record(sensor, layout, origin=None) -> Expr:
         raise TraceError(f"{type(e).__name__}: {e}") from e
     finally:
         _names.clear()
+        _decide = before
+
+
+class Decisions:
+    """The conditions on one way through a function, and whether each of them was true.
+
+    ``ask`` answers a condition that has not come up before.
+    """
+
+    def __init__(self, ask):
+        self.ask = ask
+        self.taken = []  # (condition, outcome)
+        self.known = {}
+
+    def __call__(self, condition) -> bool:
+        if condition.key not in self.known:
+            outcome = self.ask(condition)
+            self.taken.append((condition, outcome))
+            self.known[condition.key] = outcome
+            self.known[opposite(condition).key] = not outcome
+        return self.known[condition.key]
+
+
+def length(e, known=None) -> int:
+    """How many operations it has when it is written down."""
+    known = {} if known is None else known
+    if e.key not in known:
+        known[e.key] = 1 + sum([length(a, known) for a in e.args])
+    return known[e.key]
+
+
+def cases(sensor, layout, origin=None, limit=6) -> list:
+    """All ways through the function, as (decisions, expression). TooLong if there are many."""
+    found, todo = [], [[]]
+    while todo:
+        plan = todo.pop()
+        rest = iter(list(plan))
+
+        def ask(condition, plan=plan, rest=rest):
+            outcome = next(rest, None)
+            if outcome is None:  # go on where it is true, and come back for the other way
+                todo.append([*plan, False])
+                plan.append(True)
+                if len(found) + len(todo) >= limit:
+                    raise TooLong("it can take too many ways, depending on the state")
+            return outcome is not False
+
+        decisions = Decisions(ask)
+        h = record(sensor, layout, origin, decisions)
+        found.append((decisions.taken, h))
+    return found
 
 
 # ---------------------------------------------------------------- running
@@ -643,37 +830,13 @@ _SCOPE = {"np": np, "so3_exp": so3_exp, "turn_jacobian": turn_jacobian}
 _SCOPE_OF_ONE = {**_SCOPE, "skew": skew, "yaw_row": _yaw_row, "unit": _unit}
 
 
-class _Program:
-    """Python code for the measurement and its Jacobian, made from the record."""
+class _Code:
+    """Lines of Python that compute expressions. Each value gets a variable of its own."""
 
-    def __init__(self, sensor, layout):
-        self.layout, self.inputs = layout, _inputs(sensor)
+    def __init__(self):
         self.scope = dict(_SCOPE_OF_ONE)
         self.lines, self.known = [], {}
-        h = record(sensor, layout)
-        blocks = {k: expand(M) for k, M in derivative(h).items()}
-        if max(h.size, 1) != sensor.dim:
-            raise TraceError(f"it returns {max(h.size, 1)} values instead of {sensor.dim}")
-        result = self.emit(h)
-        dim = max(s.stop for s in layout.values())
-        self.lines.append(f"H = np.zeros(({sensor.dim}, {dim}))")
-        for name, M in blocks.items():
-            if not is_zero(M):
-                s = layout[name]
-                self.lines.append(f"H[:, {s.start}:{s.stop}] = {self.emit(M)}")
-        body = "\n    ".join(self.lines)
-        self.source = f"def program(sensor, x):\n    {body}\n    return {result}, H\n"
-        exec(compile(self.source, f"<undrift {sensor.topic}>", "exec"), self.scope)  # noqa: S102
-        self.run = self.scope["program"]
-
-    def fits(self, sensor, x) -> bool:
-        """Whether everything is still as it was when this was recorded."""
-        now = _inputs(sensor)
-        return (
-            (self.layout is x.layout or self.layout == x.layout)
-            and now.keys() == self.inputs.keys()
-            and all(now[k] is v for k, v in self.inputs.items())
-        )
+        self.compares = False
 
     def emit(self, e) -> str:
         """The name of a variable that holds the value."""
@@ -706,17 +869,161 @@ class _Program:
             "call": lambda: f"np.{e.data}({', '.join(a)})",
             "index": lambda: f"{a[0]}[{e.data if isinstance(e.data, int) else list(e.data)}]",
             "stack": lambda: f"np.hstack([{', '.join(a)}])",
-            "scale": lambda: f"np.reshape({a[0]}, (-1, 1)) * {a[1]}",
+            "compare": lambda: f"1.0 * ({a[0]} {e.data} {a[1]})",
+            "scale": lambda: (
+                f"np.where(np.reshape({a[0]}, (-1, 1)), {a[1]}, 0.0)"
+                if e.args[0].op == "compare"  # then what is not chosen may be infinite
+                else f"np.reshape({a[0]}, (-1, 1)) * {a[1]}"
+            ),
             "rows": lambda: f"{a[0]}[{list(e.data)}]",
             "row": lambda: f"{a[0]}[None, :]",
             "unit": lambda: f"unit({a[0]})",
             "blocks": lambda: f"np.vstack([{', '.join(a)}])",
             "yaw_row": lambda: "yaw_row(x.rotation)",
         }[e.op]()
+        self.compares |= e.op == "compare"
         name = f"v{len(self.known)}"
         self.lines.append(f"{name} = {code}")
         self.known[e.key] = name
         return name
+
+
+MANY_DECISIONS = 50
+
+
+class _Program(_Code):
+    """Python code for the measurement and its Jacobian, made from the record.
+
+    It is that of the way through the function that state ``x`` takes. For a state that takes
+    another way, it returns the number of the first decision that is different.
+    """
+
+    def __init__(self, sensor, x):
+        super().__init__()
+        values = {"sensor": sensor, "x": x}
+
+        def ask(condition):
+            i, done = len(decisions.taken), len(self.lines)
+            if i == MANY_DECISIONS:
+                raise TraceError("it takes too many decisions")
+            name = self.emit(condition)
+            exec("\n".join(self.lines[done:]), self.scope, values)  # noqa: S102
+            outcome = bool(values[name])
+            self.lines.append(f"if {'not ' * outcome}{name}: return {i}")
+            return outcome
+
+        decisions = Decisions(ask)
+        self.many, self.error, result = None, None, None
+        try:
+            self.h = record(sensor, x.layout, decide=decisions)
+            self.blocks = {k: expand(M) for k, M in derivative(self.h).items()}
+            if max(self.h.size, 1) != sensor.dim:
+                raise TraceError(f"it returns {max(self.h.size, 1)} values, not {sensor.dim}")
+            result = f"{self.emit(self.h)}, H"
+            self.lines.append(f"H = np.zeros(({sensor.dim}, {x.dim}))")
+            for name, M in self.blocks.items():
+                if not is_zero(M):
+                    s = x.layout[name]
+                    self.lines.append(f"H[:, {s.start}:{s.stop}] = {self.emit(M)}")
+        except (TraceError, RecursionError) as e:
+            log.debug("%s: numeric derivative, because %s", sensor.topic, e)
+            self.error = e
+        self.decisions = decisions.taken
+        self.outcomes = [outcome for _, outcome in self.decisions]
+        # Steps can hide a derivative: where a loop halves an interval until it is small, each
+        # way through it returns a constant. So the first result is compared with a numeric one.
+        self.trusted = not self.decisions and not self.compares
+        self.doubts = 0
+        body = "\n    ".join(self.lines)
+        self.source = f"def program(sensor, x):\n    {body}\n    return {result}\n"
+        exec(compile(self.source, f"<undrift {sensor.topic}>", "exec"), self.scope)  # noqa: S102
+        self.run = self.scope["program"]
+
+    def agrees(self, H, numeric, h) -> bool:
+        """Whether the exact derivative can be right. If not again and again, it is given up."""
+        far = 1e-4 * np.max(np.abs(numeric)) + 1e-9 * (1.0 + np.max(np.abs(h)))
+        self.trusted = bool(np.all(np.abs(H - numeric) <= far))
+        self.doubts += not self.trusted
+        return self.trusted
+
+
+class _Record:
+    """What is known about a sensor so far: a program for each way through its function."""
+
+    limit = 16
+
+    def __init__(self, sensor, layout):
+        self.layout, self.inputs = layout, _inputs(sensor)
+        self.programs = []  # the last one that was right comes first
+
+    def fits(self, sensor, x) -> bool:
+        """Whether everything is still as it was when this was recorded."""
+        now = _inputs(sensor)
+        return (
+            (self.layout is x.layout or self.layout == x.layout)
+            and now.keys() == self.inputs.keys()
+            and all(now[k] is v for k, v in self.inputs.items())
+        )
+
+    def run(self, sensor, x):
+        """The program for this state and its result. Without a program there are too many."""
+        candidates = self.programs
+        while candidates:
+            program = candidates[0]
+            result = program.run(sensor, x)
+            if not isinstance(result, int):
+                if program is not self.programs[0]:
+                    self.programs.remove(program)
+                    self.programs.insert(0, program)
+                return program, result
+            way = [*program.outcomes[:result], not program.outcomes[result]]
+            candidates = [p for p in candidates if p.outcomes[: len(way)] == way]
+        if len(self.programs) == self.limit:
+            return None, None
+        program = _Program(sensor, x)
+        self.programs.insert(0, program)
+        if len(self.programs) == self.limit:
+            log.debug("%s: %d ways, numeric derivative for others", sensor.topic, self.limit)
+        result = program.run(sensor, x)
+        return program, None if isinstance(result, int) else result
+
+
+_records = weakref.WeakKeyDictionary()  # sensor: _Record
+
+
+def _record_of(sensor, x) -> _Record:
+    found = _records.get(sensor)
+    if found is None or not found.fits(sensor, x):
+        found = _records[sensor] = _Record(sensor, x.layout)
+    return found
+
+
+def jacobian(sensor, x):
+    """The exact derivative, or None if there is none for this sensor in this state."""
+    with np.errstate(all="ignore"):
+        program, result = _record_of(sensor, x).run(sensor, x)
+    if result is None or program.doubts > 10:
+        return None
+    h, H = result
+    truth = np.atleast_1d(sensor.expected(x))
+    close = np.abs(np.ravel(h) - truth) <= 1e-9 * (1.0 + np.abs(truth))
+    if not (np.all(close) and np.all(np.isfinite(H))):
+        return None
+    if program.trusted or program.agrees(H, sensor.numeric_jacobian(x), truth):
+        return H
+    return None
+
+
+def evaluate(e, x, sensor=None):
+    """The numbers behind an expression in state ``x``."""
+    code = _Code()
+    result = code.emit(e)
+    scope = {**code.scope, "x": x, "sensor": sensor}
+    exec("\n".join(code.lines), scope)  # noqa: S102
+    return scope[result]
+
+
+# ---------------------------------------------------------------- many states at once
 
 
 def _dot(a, b):
@@ -746,26 +1053,29 @@ class _ManyProgram:
     so that it fits to vectors. What is the same for all states has no first axis.
     """
 
-    def __init__(self, sensor, layout):
-        self.single = _Program(sensor, layout)
+    def __init__(self, single, sensor, layout):
         self.scope = {**_SCOPE, "skew": _skew_many, "times": times, "dot": _dot}
         self.scope |= {"flip": flip, "stack": _stack_many, "one": np.atleast_1d}
         self.scope |= {"blocks": _blocks_many, "yaw_row": _yaw_row_many}
         self.lines, self.known = [], {}
-        h = record(sensor, layout)
-        result = self.emit(h)
-        self.expected = self.compile(sensor, result)
+        self.expected = self.jacobian = self.same = None
+        if single.decisions:
+            conditions = [f"({self.emit(c)} != {int(not true)})" for c, true in single.decisions]
+            self.same = self.compile(sensor, f"np.ravel({' & '.join(conditions)})")
+        if single.error:
+            return
+        self.expected = self.compile(sensor, self.emit(single.h))
         dim = max(s.stop for s in layout.values())
         self.lines.append(f"H = np.zeros((len(x.vector), {sensor.dim}, {dim}))")
-        for name, M in derivative(h).items():
-            if not is_zero(M := expand(M)):
+        for name, M in single.blocks.items():
+            if not is_zero(M):
                 s = layout[name]
                 self.lines.append(f"H[..., {s.start}:{s.stop}] = {self.emit(M)}")
         self.jacobian = self.compile(sensor, "H")
 
     def compile(self, sensor, result):
-        body = "\n    ".join(self.lines)
-        source = f"def program(sensor, x):\n    {body}\n    return {result}\n"
+        body = "\n    ".join([*self.lines, f"return {result}"])
+        source = f"def program(sensor, x):\n    {body}\n"
         scope = dict(self.scope)
         exec(compile(source, f"<undrift {sensor.topic}, many>", "exec"), scope)  # noqa: S102
         return scope["program"]
@@ -803,7 +1113,12 @@ class _ManyProgram:
             "call": lambda: f"np.{e.data}({', '.join(a)})",
             "index": lambda: f"{a[0]}[..., {rows}]",
             "stack": lambda: f"stack({', '.join(a)})",
-            "scale": lambda: f"{a[0]}[..., None] * {a[1]}",
+            "compare": lambda: f"1.0 * ({a[0]} {e.data} {a[1]})",
+            "scale": lambda: (
+                f"np.where({a[0]}[..., None], {a[1]}, 0.0)"
+                if e.args[0].op == "compare"
+                else f"{a[0]}[..., None] * {a[1]}"
+            ),
             "rows": lambda: f"{a[0]}[..., {list(e.data)}, :]",
             "row": lambda: f"{a[0]}[..., None, :]",
             "unit": lambda: f"({a[0]} / np.sqrt(dot({a[0]}, {a[0]})))[..., None, :]",
@@ -814,81 +1129,63 @@ class _ManyProgram:
         return name
 
 
-_many = weakref.WeakKeyDictionary()  # sensor: program for many states, or None
+def _in_groups(sensor, x, what, alone, close) -> np.ndarray:
+    """The results for many states, computed together for those that take the same way.
 
-
-def _many_program(sensor, x):
-    program = _many.get(sensor)
-    if sensor not in _many or (program and not program.single.fits(sensor, x)):
-        try:
-            program = _ManyProgram(sensor, x.layout)
-        except TraceError as e:
-            log.debug("%s: one state at a time, because %s", sensor.topic, e)
-            program = None
-        _many[sensor] = program
-    return program
+    ``alone`` is what counts: it computes the result for one state. The first one of each group
+    has to agree with it. Otherwise, and where nothing is recorded, it is one by one.
+    """
+    n, record = len(x.vector), _record_of(sensor, x)
+    known, rest, out = iter(list(record.programs)), np.arange(n), None
+    while len(rest):
+        some = x if len(rest) == n else x.pick(rest)
+        program = next(known, None)
+        new = program is None
+        with np.errstate(all="ignore"):
+            if new:
+                program, _ = record.run(sensor, some.pick(0))
+            if program and not program.many:
+                program.many = _ManyProgram(program, sensor, x.layout)
+            many = program and program.many
+            same = np.ones(len(rest), dtype=bool)
+            if many and many.same:
+                same &= many.same(sensor, some)
+            if new and not same[0]:  # it is so close that rounding decides
+                many, same[:] = None, True
+            if not np.any(same):
+                continue
+            compute = getattr(many, what, None)
+            some = some if np.all(same) else some.pick(same)
+            values = compute(sensor, some) if compute else None
+        size = len(some.vector)
+        first = alone(some.pick(0))
+        if values is not None:
+            values = np.broadcast_to(values, (size, *first.shape))
+        if values is None or not close(values[0], first):
+            values = np.array([first, *(alone(some.pick(i)) for i in range(1, size))])
+        if size == n:
+            return values
+        out = np.empty((n, *first.shape)) if out is None else out
+        out[rest[same]], rest = values, rest[~same]
+    return out
 
 
 def jacobian_many(sensor, x) -> np.ndarray:
     """The derivatives of the sensor in each of many states."""
-    program, first = _many_program(sensor, x), sensor.jacobian(x.pick(0))
-    if program:
-        with np.errstate(all="ignore"):
-            H = program.jacobian(sensor, x)
-        if np.allclose(H[0], first, rtol=1e-6, atol=1e-9):
-            return H
-    return np.array([sensor.jacobian(x.pick(i)) for i in range(len(x.vector))])
+
+    def close(H, first):
+        return np.allclose(H, first, rtol=1e-6, atol=1e-9)
+
+    return _in_groups(sensor, x, "jacobian", sensor.jacobian, close)
 
 
 def expected_many(sensor, x) -> np.ndarray:
-    """What the sensor should measure in each of many states, one row for each.
+    """What the sensor should measure in each of many states, one row for each."""
 
-    One by one if the function cannot be recorded, or if the first row turns out wrong.
-    """
-    n, program = len(x.vector), _many_program(sensor, x)
-    if program:
-        with np.errstate(all="ignore"):
-            Z = np.broadcast_to(program.expected(sensor, x), (n, sensor.dim))
-        truth = np.atleast_1d(sensor.expected(x.pick(0)))
-        if np.all(np.abs(Z[0] - truth) <= 1e-9 * (1.0 + np.abs(truth))):
-            return Z
-    return np.array([np.atleast_1d(sensor.expected(x.pick(i))) for i in range(n)])
+    def alone(x):
+        return np.atleast_1d(sensor.expected(x))
 
+    def close(z, truth):
+        return np.all(np.abs(z - truth) <= 1e-9 * (1.0 + np.abs(truth)))
 
-def evaluate(e, x, sensor=None):
-    """The numbers behind an expression in state ``x``."""
-    program = object.__new__(_Program)
-    program.scope = dict(_SCOPE_OF_ONE)
-    program.lines, program.known = [], {}
-    result = program.emit(e)
-    scope = {**program.scope, "x": x, "sensor": sensor}
-    exec("\n".join(program.lines), scope)  # noqa: S102
-    return scope[result]
-
-
-_programs = weakref.WeakKeyDictionary()  # sensor: program, or None if it cannot be recorded
-
-
-def _record_program(sensor, layout):
-    try:
-        program = _Program(sensor, layout)
-    except TraceError as e:
-        log.debug("%s: numeric derivative, because %s", sensor.topic, e)
-        program = None
-    _programs[sensor] = program
-    return program
-
-
-def jacobian(sensor, x):
-    """The exact derivative, or None if there is none for this sensor."""
-    known = sensor in _programs
-    program = _programs[sensor] if known else _record_program(sensor, x.layout)
-    if program is not None and not program.fits(sensor, x):
-        program = _record_program(sensor, x.layout)
-    if program is None:
-        return None
-    with np.errstate(all="ignore"):
-        h, H = program.run(sensor, x)
-    truth = np.atleast_1d(sensor.expected(x))
-    close = np.abs(np.ravel(h) - truth) <= 1e-9 * (1.0 + np.abs(truth))
-    return H if np.all(close) and np.all(np.isfinite(H)) else None
+    return _in_groups(sensor, x, "expected", alone, close)
