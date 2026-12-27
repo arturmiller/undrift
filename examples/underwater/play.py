@@ -12,7 +12,7 @@ import numpy as np
 from cockpit import Cockpit, pose
 
 from undrift import DVL, GPS, IMU, Depth, Magnetometer, Message, Robot, Start
-from undrift.motion import GRAVITY
+from undrift.motion import GRAVITY_W
 from undrift.parts import layout_of, values_of
 from undrift.state import State, rotation_from_rpy, so3_log
 
@@ -50,7 +50,7 @@ class Vehicle:
         self.robot, self.random = robot, np.random.default_rng(seed)
         self.k = 0
         self.speed = np.zeros(4)  # forward, left, up, turn
-        self.yaw, self.position = 0.0, np.array([0.0, 0.0, -0.1])
+        self.yaw, self.position_w = 0.0, np.array([0.0, 0.0, -0.1])
         self.path = deque(maxlen=3)  # the last poses, to differentiate them
         imu = robot.imus["/imu"]
         imu_bias = np.concatenate([imu.gyro_bias.start, imu.accel_bias.start])
@@ -64,35 +64,37 @@ class Vehicle:
         """Move on by one step. Returns what the sensors measure, except those in ``off``."""
         target = np.array([wanted[name] * fastest for name, fastest in FASTEST.items()])
         # Slow down in time before the surface and the seabed
-        target[2] = np.clip(target[2], SEABED + 1 - self.position[2], -0.1 - self.position[2])
+        target[2] = np.clip(target[2], SEABED + 1 - self.position_w[2], -0.1 - self.position_w[2])
         self.speed += (target - self.speed) * STEP / 1.0
         self.yaw += self.speed[3] * STEP
         t = self.k * STEP
-        waves = np.exp(self.position[2])  # they rock the vehicle at the surface
+        waves = np.exp(self.position_w[2])  # they rock the vehicle at the surface
         roll = 0.04 * waves * np.sin(1.3 * t) - 0.1 * self.speed[1]
         pitch = 0.03 * waves * np.sin(0.9 * t) - 0.15 * self.speed[2]
-        R = rotation_from_rpy(roll, pitch, self.yaw)
+        C_wb = rotation_from_rpy(roll, pitch, self.yaw)
         level = rotation_from_rpy(0, 0, self.yaw)
-        self.position = self.position + level @ self.speed[:3] * STEP
-        self.path.append((R, self.position))
+        self.position_w = self.position_w + level @ self.speed[:3] * STEP
+        self.path.append((C_wb, self.position_w))
         self.k += 1
         return self._measure(t - STEP, off) if len(self.path) == 3 else []
 
     def _measure(self, t, off):
-        (R0, p0), (R, p), (R2, p2) = self.path
-        gyro = so3_log(R0.T @ R2) / (2 * STEP)
+        (C0_wb, p0_w), (C_wb, p_w), (C2_wb, p2_w) = self.path
+        gyro_b = so3_log(C0_wb.T @ C2_wb) / (2 * STEP)
         imu = self.robot.imus["/imu"]
-        at = [q + Q @ imu.at for Q, q in self.path]
-        accel = R.T @ ((at[0] - 2 * at[1] + at[2]) / STEP**2 - GRAVITY)
+        q_w = [p + C @ imu.at for C, p in self.path]
+        accel_b = C_wb.T @ ((q_w[0] - 2 * q_w[1] + q_w[2]) / STEP**2 - GRAVITY_W)
         noise = np.repeat(imu.noise, 3) / np.sqrt(STEP) * self.random.normal(size=6)
-        messages = [Message(t, imu.topic, np.concatenate([gyro, accel]) + self.imu_bias + noise)]
+        value = np.concatenate([gyro_b, accel_b]) + self.imu_bias + noise
+        messages = [Message(t, imu.topic, value)]
 
-        velocity = (p2 - p0) / (2 * STEP)
-        self.true = State(R, np.concatenate([velocity, p, self.errors]), self.layout, gyro)
+        velocity_w = (p2_w - p0_w) / (2 * STEP)
+        vector = np.concatenate([velocity_w, p_w, self.errors])
+        self.true = State(C_wb, vector, self.layout, gyro_b)
         for topic, sensor in self.robot.sensors.items():
             if topic in off or self.k % EVERY[topic]:
                 continue
-            if topic == "/fix" and self.position[2] + ANTENNA < 0:
+            if topic == "/fix" and self.position_w[2] + ANTENNA < 0:
                 continue  # radio waves do not get into the water
             z = sensor.expected(self.true)
             z = z + np.sqrt(np.diag(sensor.R)) * self.random.normal(size=len(z))
@@ -118,12 +120,12 @@ def main(filter="ekf"):
             x, true = estimator.x, vehicle.true
             cockpit.show(
                 t=estimator.t,
-                true=pose(true.position, true.rotation),
-                estimate=pose(x.position, x.rotation),
+                true=pose(true.position_w(), true.C_wb),
+                estimate=pose(x.position_w(), x.C_wb),
                 sensors=list(SENSORS),
                 unsure=np.sqrt(np.trace(estimator.P[6:9, 6:9])),
-                speed=np.linalg.norm(true.velocity),
-                gps=vehicle.position[2] + ANTENNA >= 0,
+                speed=np.linalg.norm(true.velocity_w()),
+                gps=vehicle.position_w[2] + ANTENNA >= 0,
                 seabed=SEABED,
                 events=[f"{t:.0f} s: {text}" for t, text in estimator.events[-3:]],
             )

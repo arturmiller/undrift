@@ -21,7 +21,7 @@ def dive_result(request):
 
 def error(track, truth, begin, end):
     k = (track.t > begin) & (track.t < end)
-    return track.position[k] - truth.position[truth.index(track.t[k])]
+    return track.position_w[k] - truth.position_w[truth.index(track.t[k])]
 
 
 def test_with_gps(dive_result):
@@ -41,7 +41,7 @@ def test_uncertainty_is_honest(dive_result):
     track, truth, _ = dive_result
     for t in range(30, 250, 10):
         e = track.estimates[np.searchsorted(track.t, t)]
-        d = e.x.position - truth.position[truth.index(e.t)]
+        d = e.x.position_w() - truth.position_w[truth.index(e.t)]
         P = sim.move_origin(e.x, e.P, np.zeros(3))[1][6:8, 6:8]
         assert d[:2] @ np.linalg.solve(P, d[:2]) < 16  # beyond that once in 3000 cases
 

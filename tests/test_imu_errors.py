@@ -100,7 +100,7 @@ def test_errors_of_the_imu_are_found(filter):
     start, off_by = sim.uncertain_start(truth), []
     for robot in (precise(), precise(**ALL)):
         last = robot.run(messages, start, filter).estimates[-1]
-        off_by.append(np.linalg.norm(last.x.position - truth.state(-1).position))
+        off_by.append(np.linalg.norm(last.x.position_w() - truth.state(-1).position_w()))
     assert off_by[1] < 4.0 < 12.0 < off_by[0]
 
     s = slice(last.x.layout["gyro_scale"].start, None)

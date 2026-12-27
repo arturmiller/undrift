@@ -14,7 +14,7 @@ from .base import sensor
     scale=Vector(1, drift=2e-5),
     bias=Vector(3, drift=1e-4),
 )
-def DVL(x, at, mount, tilt, scale, bias):
+def DVL(x, at, C_bs, tilt, scale, bias):
     """Velocity over the sea floor in the sensor frame, from a Doppler velocity log.
 
     The filter can estimate three errors of it. Each is given as how large it may be:
@@ -22,5 +22,5 @@ def DVL(x, at, mount, tilt, scale, bias):
     example for a wrong speed of sound, 0.02 for 2 percent, and ``bias`` in m/s. For all of
     them it needs another sensor that tells the way, such as GPS.
     """
-    velocity = mount.T @ x.velocity_at(at)
-    return (1 + scale) * (so3_exp(tilt) @ velocity) + bias
+    v_s = C_bs.T @ x.velocity_b(at)
+    return (1 + scale) * (so3_exp(tilt) @ v_s) + bias

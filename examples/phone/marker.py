@@ -18,7 +18,7 @@ DELAY = 0.08  # seconds from the light to the page, about
 LENS = (0.055, -0.02, 0.0)  # at the top of the phone, to the right
 
 # The camera looks out of the back. Columns: right, down and ahead in the picture, as
-# forward (top edge), left and up (out of the screen) of the phone
+# forward (top edge), left and up (out of the screen) of the phone. This is C_bs of the camera
 BACK = np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
 # The browser may turn the picture when the phone is turned
 TURNS = [
@@ -42,25 +42,26 @@ class Marker(Sensor):
     def __init__(self, topic):
         super().__init__(topic, at=LENS)
         self.mount(LENS, BACK)
-        self.position, self.rotation = None, None
+        self.position_w, self.C_wm = None, None
 
-    def put(self, position, rotation):
-        """``rotation``: columns to the right, up, and out of the screen."""
-        self.position, self.rotation = position, rotation
+    def put(self, position_w, C_wm):
+        """``C_wm``: from the marker to the world. Columns: right, up, and out of the screen."""
+        self.position_w, self.C_wm = position_w, C_wm
 
     def pose(self, x):
         """Where the square is, with what was learned."""
         turn = x[self.turn]
-        rotation = self.rotation + np.cross(turn, self.rotation.T).T
-        return self.position + x[self.place], rotation
+        C_wm = self.C_wm + np.cross(turn, self.C_wm.T).T
+        return self.position_w + x[self.place], C_wm
 
     def expected(self, x):
-        position, rotation = self.pose(x)
+        position_w, C_wm = self.pose(x)
         delay = x[self.delay]
-        R = x.rotation @ self.R_mount
-        seen = [position - x.position_at(self.at) + x.velocity * delay, *rotation.T[:2]]
-        w = self.R_mount.T @ x.angular_velocity
-        middle, right, up = (v + delay * np.cross(w, v) for v in (R.T @ v for v in seen))
+        C_ws = x.C_wb @ self.C_bs
+        seen_w = [position_w - x.position_w(self.at) + x.velocity_w() * delay, *C_wm.T[:2]]
+        w_s = self.C_bs.T @ x.angular_velocity_b
+        seen_s = (C_ws.T @ v_w for v_w in seen_w)
+        middle, right, up = (v_s + delay * np.cross(w_s, v_s) for v_s in seen_s)
         size, lens = x[self.size][0], x[self.lens][0]
         middle = middle * (1 - size) * np.array([1.0, 1.0, 1 - lens])
         return np.concatenate([middle, right, up])

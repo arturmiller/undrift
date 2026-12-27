@@ -24,18 +24,18 @@ BEACON = np.array([20.0, 5.0, 1.0])
 
 @sensor(dim=1, noise=0.1)
 def distance(x):
-    return np.linalg.norm(x.position - BEACON)
+    return np.linalg.norm(x.position_w() - BEACON)
 
 
 @sensor(dim=2, noise=0.1)
 def bearing(x):
-    d = x.rotation.T @ (BEACON - x.position)
-    return np.array([np.arctan2(d[1], d[0]), 3 * d[2] * x.velocity[0] + 1])
+    d = x.C_wb.T @ (BEACON - x.position_w())
+    return np.array([np.arctan2(d[1], d[0]), 3 * d[2] * x.velocity_w()[0] + 1])
 
 
 @sensor(dim=1, noise=0.1)
 def cannot_be_recorded(x):
-    return x.position[2] if x.position[0] > 0 else 0.0
+    return x.position_w()[2] if x.position_w()[0] > 0 else 0.0
 
 
 ROBOT = Robot(

@@ -99,7 +99,7 @@ def test_gap_without_gps(imus, filter):
         truth, messages, start = drive(robot, seed)
         track, smoothed = (f(messages, start, filter) for f in (robot.run, robot.smooth))
         np.testing.assert_array_equal(track.t, smoothed.t)
-        np.testing.assert_allclose(track.position[-1], smoothed.position[-1], atol=1e-9)
+        np.testing.assert_allclose(track.position_w[-1], smoothed.position_w[-1], atol=1e-9)
         before.append(sim.rms(track, truth, after=0))
         after.append(sim.rms(smoothed, truth, after=0))
         honest.append(sim.consistency(smoothed, truth, np.arange(5, 70, 5)))
@@ -116,7 +116,7 @@ def test_late_messages_change_nothing():
     end = messages[-1].t - 1
     expected, track = robot.smooth(messages, start), robot.smooth(late, start)
     same = track.t < end
-    np.testing.assert_allclose(track.position[same], expected.position[same], atol=0.02)
+    np.testing.assert_allclose(track.position_w[same], expected.position_w[same], atol=0.02)
 
 
 def test_an_imu_fails():

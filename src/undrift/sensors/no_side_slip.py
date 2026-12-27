@@ -11,4 +11,4 @@ def NoSideSlip(x, at):
 
     This is knowledge rather than a device, so it is applied every ``every`` seconds.
     """
-    return x.velocity_at(at)[1:]
+    return x.velocity_b(at)[1:]

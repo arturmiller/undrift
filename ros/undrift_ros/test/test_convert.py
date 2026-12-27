@@ -98,7 +98,7 @@ def test_magnetic_field():
     msg.magnetic_field.y, msg.magnetic_field.z = field[1:]
     s = Magnetometer("/m", at=(0, 0, 0), field=field)
     m = to_message("/m", "sensor_msgs/msg/MagneticField", msg, s)
-    np.testing.assert_allclose(s.read(m.value, m.covariance)[0], s.field)
+    np.testing.assert_allclose(s.read(m.value, m.covariance)[0], s.field_w)
 
 
 def test_heading_from_an_imu_with_its_own_filter():

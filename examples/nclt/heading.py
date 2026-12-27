@@ -26,7 +26,7 @@ def one_run(job):
     turn = np.degrees(np.abs((track.yaw - truth + np.pi) % (2 * np.pi) - np.pi))
     return (
         (random_heading - drive.start.yaw_deg + 180) % 360 - 180,
-        nclt.rms(drive.error(track.t, track.position)[late]),
+        nclt.rms(drive.error(track.t, track.position_w)[late]),
         np.median(turn[late]),
     )
 

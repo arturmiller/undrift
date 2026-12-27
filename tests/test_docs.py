@@ -38,7 +38,7 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
         assert "yaw: 20 degrees\ndifference: 30 degrees\nTrue\n" in printed
         errors = [float(e) for e in re.findall(r": +([\d.]+) m\n", printed)]
         np.testing.assert_allclose(errors, [15.1, 3.7, 0.7], atol=0.11)
-        assert "H[p] = dᵀ/‖d‖" in printed
+        assert "H[p_w] = dᵀ/‖d‖" in printed
         assert names["direction"]("/x").dim == 2
     if page.name == "3-filter.md":
         errors = [float(e) for e in re.findall(r"([\d.]+) m\n", printed)]
@@ -62,7 +62,10 @@ def test_tutorial_covers_all(kind, page):
     assert built_in and not missing
 
 
-@pytest.mark.parametrize("page", [*PAGES, ROOT / "docs/rexrov_equations.md"], ids=name)
+FORMULAS = [*PAGES, ROOT / "docs/glossary.md", ROOT / "docs/rexrov_equations.md"]
+
+
+@pytest.mark.parametrize("page", FORMULAS, ids=name)
 def test_github_can_show_the_formulas(page):
     """It reads the inside of plain dollars as Markdown, but not that of ```math and $`...`$."""
     text = page.read_text(encoding="utf-8")

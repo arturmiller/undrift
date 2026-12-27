@@ -47,7 +47,7 @@ def test_only_an_imu_brings_a_bias_unasked():
 def test_without_an_imu_the_motion_brings_the_turn_rate():
     robot = Robot(GPS("/fix", at=ORIGIN), FlatGround(), coasting=Coasting(turn_std=0.2))
     estimate = robot.estimator(Start())
-    assert list(estimate.x.layout) == [*CORE, "angular_velocity"]
+    assert list(estimate.x.layout) == [*CORE, "angular_velocity_b"]
     np.testing.assert_allclose(np.diag(estimate.P)[9:], 0.2**2)
 
 
@@ -130,7 +130,7 @@ def test_a_class_with_its_own_state():
             self.level = Vector(1, start=level, lasts=3600)
 
         def expected(self, x):
-            return x.position_at(self.at)[2:] + x[self.level]
+            return x.position_w(self.at)[2:] + x[self.level]
 
     tide = Tide("/tide", ORIGIN, 2.0)
     robot = Robot(IMU(FRONT, at=ORIGIN), tide)

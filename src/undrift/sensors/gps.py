@@ -10,7 +10,7 @@ from .base import sensor
 
 @sensor(dim=3, noise=(0.5, 0.5, 1.0), offset=Vector(3, lasts=60))
 def antenna_position(x, at, offset):
-    return x.position_at(at) + offset
+    return x.position_w(at) + offset
 
 
 class GPS(antenna_position):

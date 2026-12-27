@@ -7,7 +7,7 @@ import numpy as np
 from .parts import Vector
 from .state import State, eyes, flip, skew, so3_exp, times
 
-GRAVITY = np.array([0.0, 0.0, -9.81])
+GRAVITY_W = np.array([0.0, 0.0, -9.81])
 
 
 class Coasting:
@@ -20,12 +20,12 @@ class Coasting:
     """
 
     topic = ""
-    angular_velocity = Vector(3)
+    angular_velocity_b = Vector(3)
 
     def __init__(self, accel_noise=0.5, turn_noise=0.1, turn_std=0.5):
         self.accel_noise = accel_noise  # m/s^2
         self.turn_noise = turn_noise  # rad/s^2
-        self.angular_velocity = Vector(3, start=turn_std, drift=turn_noise)  # rad/s
+        self.angular_velocity_b = Vector(3, start=turn_std, drift=turn_noise)  # rad/s
 
 
 class _Motion:
@@ -44,36 +44,36 @@ class StrapdownMotion(_Motion):
     """Strapdown motion of the state's origin with constant IMU readings over ``dt``."""
 
     def __init__(self, reading, dt, fades=None):
-        self.gyro, self.accel, self.dt = reading[:3], reading[3:], dt
+        self.gyro_b, self.accel_b, self.dt = reading[:3], reading[3:], dt
         self._fade(fades)
 
     def __call__(self, x):
-        return self._move(x, *x.layout.imu.corrected(x, self.gyro, self.accel))
+        return self._move(x, *x.layout.imu.corrected(x, self.gyro_b, self.accel_b))
 
-    def _move(self, x, turn_rate, accel):
+    def _move(self, x, turn_rate_b, accel_b):
         dt = self.dt
-        a = times(x.rotation, accel) + GRAVITY
+        a_w = times(x.C_wb, accel_b) + GRAVITY_W
         vector = x.vector.copy()
-        vector[..., 0:3] += a * dt
-        vector[..., 3:6] += x["velocity"] * dt + 0.5 * a * dt**2
-        C = x.rotation @ so3_exp(turn_rate * dt)
-        return State(C, self._faded(vector), x.layout, self.gyro, x.origin)
+        vector[..., 0:3] += a_w * dt
+        vector[..., 3:6] += x["velocity_w"] * dt + 0.5 * a_w * dt**2
+        C_wb = x.C_wb @ so3_exp(turn_rate_b * dt)
+        return State(C_wb, self._faded(vector), x.layout, self.gyro_b, x.origin_b)
 
     def jacobian(self, x):
         dt, L, eye = self.dt, x.layout, np.eye(3)
-        rot, vel, pos = L["rotation"], L["velocity"], L["position"]
-        turn_rate, accel = x.layout.imu.corrected(x, self.gyro, self.accel)
-        slope = x.layout.imu.derivative(x, self.gyro, self.accel)  # by the errors of the IMU
-        acc, turn = times(x.rotation, accel), turn_rate * dt
-        after = self._move(x, turn_rate, accel)
-        turned = after.rotation @ (eye - 0.5 * skew(turn)) * dt @ slope[..., :3, :]
-        faster = x.rotation @ slope[..., 3:, :]
+        rot, vel, pos = L["C_wb"], L["velocity_w"], L["position_w"]
+        turn_rate_b, accel_b = x.layout.imu.corrected(x, self.gyro_b, self.accel_b)
+        slope = x.layout.imu.derivative(x, self.gyro_b, self.accel_b)  # by the errors of the IMU
+        acc_w, turn_b = times(x.C_wb, accel_b), turn_rate_b * dt
+        after = self._move(x, turn_rate_b, accel_b)
+        turned = after.C_wb @ (eye - 0.5 * skew(turn_b)) * dt @ slope[..., :3, :]
+        faster = x.C_wb @ slope[..., 3:, :]
         F = eyes(x)
-        F[..., vel, rot] = skew(GRAVITY) * dt
-        F[..., pos, rot] = -skew(x["velocity"]) * dt - 0.5 * skew(acc) * dt**2
+        F[..., vel, rot] = skew(GRAVITY_W) * dt
+        F[..., pos, rot] = -skew(x["velocity_w"]) * dt - 0.5 * skew(acc_w) * dt**2
         F[..., pos, vel] = eye * dt
         F[..., rot, :] += turned
-        F[..., vel, :] += skew(after["velocity"]) @ turned + faster * dt
+        F[..., vel, :] += skew(after["velocity_w"]) @ turned + faster * dt
         F[..., pos, :] += 0.5 * faster * dt**2
         return self._with_fading(F)
 
@@ -86,24 +86,24 @@ class CoastingMotion(_Motion):
         self._fade(fades)
 
     def __call__(self, x):
-        C = x.rotation @ so3_exp(x[Coasting.angular_velocity] * self.dt)
+        C_wb = x.C_wb @ so3_exp(x[Coasting.angular_velocity_b] * self.dt)
         vector = x.vector.copy()
-        E = C @ flip(x.rotation)
-        vector[..., 0:3] = times(E, x["velocity"])
-        vector[..., 3:6] += 0.5 * (x["velocity"] + vector[..., 0:3]) * self.dt
-        return State(C, self._faded(vector), x.layout, x.gyro, x.origin)
+        E = C_wb @ flip(x.C_wb)
+        vector[..., 0:3] = times(E, x["velocity_w"])
+        vector[..., 3:6] += 0.5 * (x["velocity_w"] + vector[..., 0:3]) * self.dt
+        return State(C_wb, self._faded(vector), x.layout, x.gyro_b, x.origin_b)
 
     def jacobian(self, x):
         dt, L, eye = self.dt, x.layout, np.eye(3)
-        rot, vel, pos = L["rotation"], L["velocity"], L["position"]
-        omega = L[Coasting.angular_velocity.key]
-        angle = x[Coasting.angular_velocity] * dt
+        rot, vel, pos = L["C_wb"], L["velocity_w"], L["position_w"]
+        omega = L[Coasting.angular_velocity_b.key]
+        turn_b = x[Coasting.angular_velocity_b] * dt
         after = self(x)
-        E = after.rotation @ flip(x.rotation)
+        E = after.C_wb @ flip(x.C_wb)
         F = eyes(x)
-        F[..., rot, omega] = after.rotation @ (eye - 0.5 * skew(angle)) * dt
+        F[..., rot, omega] = after.C_wb @ (eye - 0.5 * skew(turn_b)) * dt
         F[..., vel, vel] = E
-        F[..., pos, rot] = -0.5 * dt * skew(x["velocity"] + after["velocity"])
+        F[..., pos, rot] = -0.5 * dt * skew(x["velocity_w"] + after["velocity_w"])
         F[..., pos, vel] = 0.5 * dt * (eye + E)
-        F[..., pos, omega] = -0.5 * dt * skew(after["velocity"]) @ F[..., rot, omega]
+        F[..., pos, omega] = -0.5 * dt * skew(after["velocity_w"]) @ F[..., rot, omega]
         return self._with_fading(F)

@@ -31,7 +31,7 @@ def auv(*imus):
 
 ROVER_RATES = {"/fix": 1, "/odom": 20}
 AUV_RATES = {"/fix": 1, "/dvl": 5, "/depth": 10}
-SURFACE_ONLY = {"/fix": lambda t, x: x.position[2] > -0.5}
+SURFACE_ONLY = {"/fix": lambda t, x: x.position_w()[2] > -0.5}
 
 
 def drive(robot, truth, rates, seed, filter="ekf", **options):
@@ -65,8 +65,8 @@ def test_rover_uncertainty_is_honest():
 def test_auv_under_water():
     truth = sim.auv_dive(200)
     track = drive(auv(), truth, AUV_RATES, seed=0, available=SURFACE_ONLY)
-    error = track.position - truth.position[truth.index(track.t)]
-    assert truth.position[:, 2].min() < -8
+    error = track.position_w - truth.position_w[truth.index(track.t)]
+    assert truth.position_w[:, 2].min() < -8
     assert np.abs(error[4000:, 2]).max() < 0.2  # depth is measured
     assert np.linalg.norm(error[4000:, :2], axis=1).max() < 3.0  # this can only drift
 
@@ -87,7 +87,7 @@ def test_correction_may_arrive_before_its_imu_reading():
     shuffled = sorted(messages, key=lambda m: m.t - 0.02 * (m.topic != FRONT))
     a, b = rover().run(messages, start), rover().run(shuffled, start)
     assert b.late_messages == 0
-    np.testing.assert_allclose(a.position[-1], b.position[-1], atol=1e-9)
+    np.testing.assert_allclose(a.position_w[-1], b.position_w[-1], atol=1e-9)
 
 
 def test_all_imus_silent_is_reported():

@@ -31,7 +31,7 @@ def test_magnetometer_points_north():
     facing_north = State(sim.rotation_from_rpy(0, 0, np.pi / 2), np.zeros(6), CORE)
     x, y, z = s.expected(facing_north)
     assert x > 0.3 and abs(y) < 0.01 and z < -0.9  # ahead, not to the side, and down
-    np.testing.assert_allclose(s.read(FIELD)[0], s.field)
+    np.testing.assert_allclose(s.read(FIELD)[0], s.field_w)
 
 
 def test_compass_does_not_jump_at_180_degrees():
@@ -75,14 +75,14 @@ def test_compass_on_a_robot_without_imu():
 def test_own_sensor_brings_an_offset():
     @sensor(dim=1, noise=0.05, offset=Vector(1, start=1.0))
     def depth(x, offset):
-        return -x.position[2] + offset[0]
+        return -x.position_w()[2] + offset[0]
 
     truth = sim.auv_dive(60)
     robot = auv().add(depth("/second_depth"))
     messages = sim.record(robot, truth, AUV_RATES, available=SURFACE_ONLY)
     for i in range(0, 600):
         t = i / 10
-        z = truth.state(t).position[2]
+        z = truth.state(t).position_w()[2]
         messages.append(type(messages[0])(t, "/second_depth", [-z + 0.7]))
     messages.sort(key=lambda m: m.t)
     x = robot.run(messages, sim.uncertain_start(truth)).estimates[-1].x

@@ -29,13 +29,13 @@ ORIGIN = (0, 0, 0)
 @sensor(dim=1, noise=0.1, offset=Vector(1, drift=1e-3), wind=Vector(1, lasts=60))
 def distance(x, at, offset, wind, place=ORIGIN, sound=1.0):
     """Distance to a beacon."""
-    return sound * np.linalg.norm(x.position_at(at) - place) + offset + wind
+    return sound * np.linalg.norm(x.position_w(at) - place) + offset + wind
 
 
 def test_position_orientation_and_settings():
     @sensor(dim=3, noise=0.1)
-    def ahead(x, mount, at, gain=2.0):
-        return gain * (mount.T @ x.rotation.T @ (x.position_at(at) - 1.0))
+    def ahead(x, C_bs, at, gain=2.0):
+        return gain * (C_bs.T @ x.C_wb.T @ (x.position_w(at) - 1.0))
 
     s = ahead("/ahead", at=(1, 2, 3), rpy_deg=(0, 0, 90), gain=3.0)
     x = state(IMU(FRONT, at=ORIGIN))
@@ -95,7 +95,7 @@ def test_the_tilt_of_a_dvl_is_found():
 def test_knowledge_needs_no_topic():
     @sensor(dim=1, noise=0.1, every=0.2)
     def StaysLow(x):
-        return x.position[2:]
+        return x.position_w()[2:]
 
     s = StaysLow()
     assert (s.topic, s.every, list(s.value)) == ("stays_low", 0.2, [0])
@@ -127,27 +127,27 @@ def test_mistakes_when_a_sensor_is_made():
 
 
 def bad_name(x, offst):
-    return x.position[:1] + offst
+    return x.position_w()[:1] + offst
 
 
 def no_vector(x, offset):
-    return x.position[:1] + offset
+    return x.position_w()[:1] + offset
 
 
 def in_the_header(x, offset=Vector(1, start=1.0)):  # noqa: B008
-    return x.position[:1] + offset
+    return x.position_w()[:1] + offset
 
 
 def twice(x, offset=1.0):
-    return x.position[:1] + offset
+    return x.position_w()[:1] + offset
 
 
 def taken(x, noise=1.0):
-    return x.position[:1] + noise
+    return x.position_w()[:1] + noise
 
 
 def any_name(x, **offset):
-    return x.position[:1]
+    return x.position_w()[:1]
 
 
 OFFSET = {"offset": Vector(1, start=1.0)}

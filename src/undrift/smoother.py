@@ -30,7 +30,7 @@ class Predicted(NamedTuple):
     t: float  # before the motion
     motion: Any
     noise: Callable  # state -> Q
-    gyro: np.ndarray | None  # afterwards
+    gyro_b: np.ndarray | None  # afterwards
 
 
 class Corrected(NamedTuple):
@@ -85,8 +85,8 @@ class Recording:
                 if isinstance(record, Predicted):
                     how = record.motion
                     after, P_after = filter.predict(x, P, how, record.noise(x))
-                    if record.gyro is not None:
-                        after = after.with_gyro(record.gyro)
+                    if record.gyro_b is not None:
+                        after = after.with_gyro(record.gyro_b)
                 else:
                     how, after, P_after = record.cross, record.x, record.P
                 steps.append(Step(record.t, x, P, how, after, P_after))

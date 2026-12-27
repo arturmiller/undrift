@@ -25,7 +25,7 @@ from undrift import (
     Wheels,
     sensor,
 )
-from undrift.motion import GRAVITY, CoastingMotion, StrapdownMotion
+from undrift.motion import GRAVITY_W, CoastingMotion, StrapdownMotion
 from undrift.parts import layout_of
 from undrift.sensors.virtual_imu import VirtualIMU
 from undrift.state import State, skew, so3_exp, turn_jacobian
@@ -37,30 +37,30 @@ SCALE = np.array([1.0, 2.0, 3.0])
 @sensor(dim=1, noise=0.2, offset=Vector(1, start=1.0))
 def beacon_range(x, offset):
     """Distance to a buoy at a known position."""
-    return np.linalg.norm(x.position_at((0, 0, 0.3)) - BEACON) + offset[0]
+    return np.linalg.norm(x.position_w((0, 0, 0.3)) - BEACON) + offset[0]
 
 
 @sensor(dim=2, noise=(0.1, 0.2))
 def odd(x):
     """Everything that needs brackets: a - (b - c), (a + b) / c, -(a + b), a product squared."""
-    p, v = x["position"], x["velocity"]
+    p, v = x["position_w"], x["velocity_w"]
     a = p[0] - (v[1] - p[2]) - (v[0] + p[1]) / (2.0 + p[2] ** 2)
-    b = -(p[0] + v[0]) * (v[2] - 3.0) + (SCALE @ (x.rotation.T @ v)) ** 2 / 7.0
+    b = -(p[0] + v[0]) * (v[2] - 3.0) + (SCALE @ (x.C_wb.T @ v)) ** 2 / 7.0
     return np.stack([a, b])
 
 
 @sensor(dim=3, noise=0.1, scale_error=Vector(3, start=0.1))
 def value_by_value(x, scale_error):
     """Products and squares of each value, a turned vector and its length."""
-    v = (1 + scale_error) * (x.rotation.T @ x["velocity"]) / SCALE
-    far = np.linalg.norm(x["position"] - BEACON) + np.linalg.norm(x["velocity"] + BEACON)
-    return v + 0.1 * x["position"] ** 2 - far * x.rotation[2] + scale_error[1]
+    v = (1 + scale_error) * (x.C_wb.T @ x["velocity_w"]) / SCALE
+    far = np.linalg.norm(x["position_w"] - BEACON) + np.linalg.norm(x["velocity_w"] + BEACON)
+    return v + 0.1 * x["position_w"] ** 2 - far * x.C_wb[2] + scale_error[1]
 
 
 @sensor(dim=1, noise=0.1)
 def branching(x):
     """A formula for each case."""
-    p, v = x["position"], x["velocity"]
+    p, v = x["position_w"], x["velocity_w"]
     if p[2] > 0:
         return p[2:]  # $5
     elif v[0] <= 0.2 * p[1]:
@@ -71,13 +71,13 @@ def branching(x):
 @sensor(dim=1, noise=0.1)
 def rounding(x):
     """Not a formula."""
-    return float(x["position"][2])  # $5
+    return float(x["position_w"][2])  # $5
 
 
 @sensor(dim=1, noise=0.1)
 def loop(x):
     """Too many formulas."""
-    root = square = 1 + x["position"] @ x["position"]
+    root = square = 1 + x["position_w"] @ x["position_w"]
     while abs(root**2 - square) > 1e-9:
         root = (root + square / root) / 2
     return root
@@ -86,7 +86,7 @@ def loop(x):
 @sensor(dim=5, noise=0.1)
 def bent(x):
     """Not straight, but without cases."""
-    p, v = x["position"], x["velocity"]
+    p, v = x["position_w"], x["velocity_w"]
     either = np.where((p[2] > v[0]) & (p[1] < 1), p[0] ** 2, 3.0)
     larger = np.maximum(v[0], p[2] * p[1])
     return np.stack([np.tanh(p[0] - v[1]), np.abs(p[1]) * 2, np.mean(v), either, larger])
@@ -95,7 +95,7 @@ def bent(x):
 @sensor(dim=3, noise=0.1)
 def limited(x):
     """The same for each value."""
-    return np.clip(x["position"], -0.5, 0.5) - abs(x["velocity"])
+    return np.clip(x["position_w"], -0.5, 0.5) - abs(x["velocity_w"])
 
 
 COMPARE = {"<": np.less, "≤": np.less_equal, ">": np.greater, "≥": np.greater_equal,
@@ -111,7 +111,7 @@ class Calculator:
     def __call__(self, text):
         names = "|".join(map(re.escape, sorted(self.names, key=len, reverse=True)))
         pattern = (
-            rf"\s*(∂ψ/∂θ|(?:{names})(?![A-Za-z0-9])|\d+\.?\d*(?:e-?\d+)?|"
+            rf"\s*(∂ψ/∂θ_w|(?:{names})(?![A-Za-z0-9])|\d+\.?\d*(?:e-?\d+)?|"
             r"sqrt|sin|cos|tanh|sign|diag|exp|max|min|where|J|.)"
         )
         self.tokens = [*re.findall(pattern, text.strip()), "end"]
@@ -258,7 +258,7 @@ def some_state(robot, rng):
     size = max(s.stop for s in layout.values()) - 3
     x = State(so3_exp(rng.normal(size=3)), rng.normal(size=size), layout, rng.normal(size=3))
     if not robot.imus:
-        x.gyro = x["angular_velocity"]
+        x.gyro_b = x["angular_velocity_b"]
     return x
 
 
@@ -269,19 +269,20 @@ def shown_as(name):
 
 def symbols(x):
     c, s = np.cos(x.yaw), np.sin(x.yaw)
-    h = np.hypot(x.rotation[0, 0], x.rotation[1, 0])
-    e_x = x.rotation[:, 0]
-    names = {"C": x.rotation, "v": x["velocity"], "p": x["position"], "I": np.eye(3), "ψ": x.yaw,
-             "ω_m": x.gyro, "e_x": np.eye(3)[0], "e_y": np.eye(3)[1], "e_z": np.eye(3)[2],
-             "BEACON": BEACON, "SCALE": SCALE, "g": GRAVITY,
-             "∂ψ/∂θ": np.array([-c, -s, 0]) * e_x[2] / h + np.eye(3)[2:]}  # fmt: skip
+    h = np.hypot(x.C_wb[0, 0], x.C_wb[1, 0])
+    e_x = x.C_wb[:, 0]
+    names = {"C_wb": x.C_wb, "v_w": x["velocity_w"], "p_w": x["position_w"], "I": np.eye(3),
+             "ψ": x.yaw, "ω_m_b": x.gyro_b,
+             "e_x": np.eye(3)[0], "e_y": np.eye(3)[1], "e_z": np.eye(3)[2],
+             "BEACON": BEACON, "SCALE": SCALE, "g_w": GRAVITY_W,
+             "∂ψ/∂θ_w": np.array([-c, -s, 0]) * e_x[2] / h + np.eye(3)[2:]}  # fmt: skip
     for part, symbol in (
         ("gyro_bias", "b_ω"),
         ("accel_bias", "b_a"),
         ("gyro_scale", "s_ω"),
         ("accel_scale", "s_a"),
         ("gyro_tilt", "θ_ω"),
-        ("angular_velocity", "ω"),
+        ("angular_velocity_b", "ω_b"),
     ):
         if part in x.layout:
             names[symbol] = x[part]
@@ -321,17 +322,17 @@ def test_the_shown_measurement_equations_are_those_of_the_code(make, with_imu):
         x = some_state(robot, np.random.default_rng(seed))
         calculate = Calculator(symbols(x))
         if hasattr(s, "at"):
-            calculate.names["r"] = np.asarray(s.at, dtype=float)
-        if hasattr(s, "R_mount"):
-            calculate.names["M"] = s.R_mount
-        if hasattr(s, "field"):
-            calculate.names["m"] = s.field
+            calculate.names["r_b"] = np.asarray(s.at, dtype=float)
+        if hasattr(s, "C_bs"):
+            calculate.names["C_bs"] = s.C_bs
+        if hasattr(s, "field_w"):
+            calculate.names["m_w"] = s.field_w
         for left in [n for n in shown if n[0] == "d"]:
             calculate.names[left] = calculate(shown[left])
         np.testing.assert_allclose(calculate(shown["h(x)"]), np.squeeze(s.expected(x)), atol=2e-3)
         H, seen = s.numeric_jacobian(x), np.zeros(x.dim, dtype=bool)
-        plain = {"C": "rotation", "v": "velocity", "p": "position", "b_ω": "gyro_bias",
-                 "b_a": "accel_bias", "ω": "angular_velocity"}  # fmt: skip
+        plain = {"C_wb": "C_wb", "v_w": "velocity_w", "p_w": "position_w", "b_ω": "gyro_bias",
+                 "b_a": "accel_bias", "ω_b": "angular_velocity_b"}  # fmt: skip
         for left in [n for n in shown if n.startswith("H[")]:
             name = plain.get(left[2:-1]) or next(n for n in x.layout if shown_as(n) == left[2:-1])
             part = x.layout[name]
@@ -353,7 +354,7 @@ def test_each_case_has_its_formulas():
     text = str(robot.explain()).split("branching: ")[1].split("    R = ")[0]
     cases = [c.splitlines() for c in text.split("    If ")[1:]]
     assert len(cases) == 3
-    seen, names = set(), {"H[C]": "rotation", "H[v]": "velocity", "H[p]": "position"}
+    seen, names = set(), {"H[C_wb]": "C_wb", "H[v_w]": "velocity_w", "H[p_w]": "position_w"}
     for seed in range(20):
         x = some_state(robot, np.random.default_rng(seed))
         calculate = Calculator(symbols(x))
@@ -383,15 +384,15 @@ def test_the_shown_equations_of_motion_are_those_of_the_code(errors):
         robot.add(IMU("/imu", at=(0, 0, 0), **errors))
     shown = next(v for k, v in sections(robot).items() if k.startswith("Motion"))
     x, dt = some_state(robot, np.random.default_rng(1)), 1e-6
-    accel = np.array([0.3, -0.4, 9.0])
-    motion = StrapdownMotion(np.r_[x.gyro, accel], dt) if robot.imus else CoastingMotion(dt)
-    calculate, after = Calculator({**symbols(x), "a_m": accel}), motion(x)
-    names = {"C": "rotation", "v": "velocity", "p": "position", "b_ω": "gyro_bias",
-             "b_a": "accel_bias", "ω": "angular_velocity", "s_ω": "gyro_scale",
+    accel_b = np.array([0.3, -0.4, 9.0])
+    motion = StrapdownMotion(np.r_[x.gyro_b, accel_b], dt) if robot.imus else CoastingMotion(dt)
+    calculate, after = Calculator({**symbols(x), "a_m_b": accel_b}), motion(x)
+    names = {"C_wb": "C_wb", "v_w": "velocity_w", "p_w": "position_w", "b_ω": "gyro_bias",
+             "b_a": "accel_bias", "ω_b": "angular_velocity_b", "s_ω": "gyro_scale",
              "s_a": "accel_scale", "θ_ω": "gyro_tilt"}  # fmt: skip
     for left, right in shown.items():
         if left.startswith("d"):
-            before, now = ((s.rotation if left == "dC/dt" else s[names[left[1:-3]]])
+            before, now = ((s.C_wb if left == "dC_wb/dt" else s[names[left[1:-3]]])
                            for s in (x, after))  # fmt: skip
             np.testing.assert_allclose((now - before) / dt, calculate(right), atol=1e-4)
     A = np.zeros((x.dim, x.dim))

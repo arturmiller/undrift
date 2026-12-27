@@ -229,7 +229,7 @@ def depends_on_state(e) -> bool:
     """Whether it changes with the state. A comparison does not, except where it jumps."""
     if e._varies is None:
         if e.op == "sym":
-            e._varies = e.data[0] not in ("origin", "gyro", "accel")
+            e._varies = e.data[0] not in ("origin_b", "gyro_b", "accel_b")
         else:
             e._varies = e.op != "compare" and any([depends_on_state(a) for a in e.args])
     return e._varies
@@ -330,7 +330,7 @@ def transpose(a) -> Expr:
 def _is_rotation(e) -> bool:
     if e.op == "T":
         return _is_rotation(e.args[0])
-    named = e.op in ("sym", "param") and e.data[0] in ("rotation", "R_mount")
+    named = e.op in ("sym", "param") and e.data[0] in ("C_wb", "C_bs")
     return named or e.op == "turn"
 
 
@@ -556,11 +556,11 @@ def _derivative(e) -> dict:
 
     if e.op == "sym":
         name = e.data[0]
-        if name == "velocity":  # it turns along with the rotation
-            return {"rotation": neg(e.skew()), "velocity": constant(np.eye(3))}
+        if name == "velocity_w":  # it turns along with the rotation
+            return {"C_wb": neg(e.skew()), "velocity_w": constant(np.eye(3))}
         if name == "yaw":
-            return {"rotation": Expr("yaw_row", shape=(1, 3))}
-        if name == "rotation":
+            return {"C_wb": Expr("yaw_row", shape=(1, 3))}
+        if name == "C_wb":
             _refuse("a whole matrix as a result")
         return {name: constant(np.eye(e.shape[0]))}
     if e.op == "add":
@@ -607,9 +607,9 @@ def _derivative(e) -> dict:
         if not depends_on_state(A):
             return inner
         if A.op == "sym":  # C b, with a turn in the world frame
-            return _merge(inner, {"rotation": neg(mat(A, b).skew())})
+            return _merge(inner, {"C_wb": neg(mat(A, b).skew())})
         if A.op == "T" and A.args[0].op == "sym":
-            return _merge(inner, {"rotation": mat(A, b.skew())})
+            return _merge(inner, {"C_wb": mat(A, b.skew())})
         if A.op == "turn":
             J = Expr("turn_jacobian", A.args, shape=(3, 3))
             lever = mat(A, b).skew()
@@ -698,16 +698,16 @@ class SymbolicState(State):
 
     __slots__ = ()
 
-    def __init__(self, layout, origin=None):
+    def __init__(self, layout, origin_b=None):
         def symbol(name, shape=(3,)):
             return Expr("sym", data=(name,), shape=shape)
 
         super().__init__(
-            symbol("rotation", (3, 3)),
+            symbol("C_wb", (3, 3)),
             None,
             layout,
-            symbol("gyro"),
-            symbol("origin") if origin is None else constant(origin),
+            symbol("gyro_b"),
+            symbol("origin_b") if origin_b is None else constant(origin_b),
         )
 
     @property
@@ -737,7 +737,7 @@ def _inputs(sensor) -> dict:
     return {**{f"self.{k}": v for k, v in vars(sensor).items()}, **outer}
 
 
-def record(sensor, layout, origin=None, decide=_decide) -> Expr:
+def record(sensor, layout, origin_b=None, decide=_decide) -> Expr:
     """What the sensor computes, as one expression. Raises TraceError if that is not possible.
 
     ``decide`` gets each condition that depends on the state and says whether it is true.
@@ -752,7 +752,7 @@ def record(sensor, layout, origin=None, decide=_decide) -> Expr:
     _names.update({id(v): n for n, v in _inputs(sensor).items() if isinstance(v, np.ndarray)})
     before, _decide = _decide, decide
     try:
-        return wrap(twin.expected(SymbolicState(layout, origin)))
+        return wrap(twin.expected(SymbolicState(layout, origin_b)))
     except TraceError:
         raise
     except Exception as e:  # whatever the function does with symbols, it is not to fail for it
@@ -790,7 +790,7 @@ def length(e, known=None) -> int:
     return known[e.key]
 
 
-def cases(sensor, layout, origin=None, limit=6) -> list:
+def cases(sensor, layout, origin_b=None, limit=6) -> list:
     """All ways through the function, as (decisions, expression). TooLong if there are many."""
     found, todo = [], [[]]
     while todo:
@@ -807,7 +807,7 @@ def cases(sensor, layout, origin=None, limit=6) -> list:
             return outcome is not False
 
         decisions = Decisions(ask)
-        h = record(sensor, layout, origin, decisions)
+        h = record(sensor, layout, origin_b, decisions)
         found.append((decisions.taken, h))
     return found
 
@@ -852,7 +852,7 @@ class _Code:
             "param": lambda: f"sensor.{e.data[0]}",
             "sym": lambda: (
                 f"x.{e.data[0]}"
-                if e.data[0] in ("rotation", "origin", "gyro", "yaw")
+                if e.data[0] in ("C_wb", "origin_b", "gyro_b", "yaw")
                 else f"x[{e.data[0]!r}]"
             ),
             "add": lambda: " + ".join(a),
@@ -879,7 +879,7 @@ class _Code:
             "row": lambda: f"{a[0]}[None, :]",
             "unit": lambda: f"unit({a[0]})",
             "blocks": lambda: f"np.vstack([{', '.join(a)}])",
-            "yaw_row": lambda: "yaw_row(x.rotation)",
+            "yaw_row": lambda: "yaw_row(x.C_wb)",
         }[e.op]()
         self.compares |= e.op == "compare"
         name = f"v{len(self.known)}"
@@ -1093,10 +1093,10 @@ class _ManyProgram:
         code = {
             "param": lambda: f"one(sensor.{e.data[0]})",
             "sym": lambda: (
-                "np.arctan2(x.rotation[:, 1, 0], x.rotation[:, 0, 0])[:, None]"
+                "np.arctan2(x.C_wb[:, 1, 0], x.C_wb[:, 0, 0])[:, None]"
                 if e.data[0] == "yaw"
                 else f"x.{e.data[0]}"
-                if e.data[0] in ("rotation", "origin", "gyro")
+                if e.data[0] in ("C_wb", "origin_b", "gyro_b")
                 else f"x[{e.data[0]!r}]"
             ),
             "add": lambda: " + ".join(a),
@@ -1123,7 +1123,7 @@ class _ManyProgram:
             "row": lambda: f"{a[0]}[..., None, :]",
             "unit": lambda: f"({a[0]} / np.sqrt(dot({a[0]}, {a[0]})))[..., None, :]",
             "blocks": lambda: f"blocks({', '.join(a)})",
-            "yaw_row": lambda: "yaw_row(x.rotation)",
+            "yaw_row": lambda: "yaw_row(x.C_wb)",
         }[e.op]()
         self.lines.append(f"{name} = {code}")
         return name

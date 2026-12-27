@@ -30,7 +30,10 @@ class Message(NamedTuple):
 
 @dataclass
 class Start:
-    """Where ``base_link`` starts and how sure we are about it (standard deviations)."""
+    """Where ``base_link`` starts and how sure we are about it (standard deviations).
+
+    ``position`` and ``velocity`` are given in the world frame: east, north, up.
+    """
 
     position: tuple = (0.0, 0.0, 0.0)
     yaw_deg: float = 0.0
@@ -57,8 +60,9 @@ class Track:
         return np.array([e.t for e in self.estimates])
 
     @property
-    def position(self) -> np.ndarray:
-        return np.array([e.x.position for e in self.estimates])
+    def position_w(self) -> np.ndarray:
+        """Of ``base_link`` in the world frame, one row for each time."""
+        return np.array([e.x.position_w() for e in self.estimates])
 
     def diagnosis(self) -> str:
         """Do the assumptions about the sensors hold? Needs no true position."""

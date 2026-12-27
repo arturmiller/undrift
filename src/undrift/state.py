@@ -5,8 +5,16 @@ near singularities. The filters therefore only use ``plus`` (state + small
 vector) and ``minus`` (difference of two states as a small vector). See
 Hertzberg et al., https://arxiv.org/abs/1107.1119.
 
-World frame: x east, y north, z up. Body frame: x forward, y left, z up, with
-its zero point at ``base_link``.
+The end of a name says in which axes a vector is given:
+
+- ``_w``, world: x east, y north, z up.
+- ``_b``, body, which is the robot: x forward, y left, z up, zero point at ``base_link``.
+- ``_s``, sensor: the axes of the device itself.
+
+A rotation has two of them. ``C_wb`` turns a vector from b to w, so equal letters meet:
+``v_w = C_wb @ v_b``. Its transpose goes the other way: ``v_b = C_wb.T @ v_w``. The same holds for
+``C_bs``, how a sensor is mounted. Positions such as ``at`` are those of a point on the robot, in b.
+
 Units: metres, seconds, radians.
 """
 
@@ -119,11 +127,11 @@ class State:
     """Orientation, velocity and position, plus whatever sensors and motion bring along.
 
     From the outside, position and velocity are those of ``base_link``. Inside,
-    ``vector`` holds them for ``origin``, a point fixed to the body that suits
+    ``vector`` holds them for ``origin_b``, a point fixed to the body that suits
     the filter better (with IMUs: their weighted centre).
 
-    The error vector used by ``plus`` and ``minus`` is ordered: rotation (world
-    frame), velocity, position, then what else there is, see :mod:`undrift.parts`.
+    The error vector used by ``plus`` and ``minus`` is ordered: rotation, velocity,
+    position, all three in the world frame, then what else there is, see :mod:`undrift.parts`.
     ``layout`` maps names to slices of that vector.
 
     Turning the state also turns its velocity. A velocity sensor on the robot
@@ -136,28 +144,28 @@ class State:
     that work with samples need this, because one by one would be slow.
     """
 
-    __slots__ = ("rotation", "vector", "layout", "gyro", "origin", "cloud")
+    __slots__ = ("C_wb", "vector", "layout", "gyro_b", "origin_b", "cloud")
 
-    def __init__(self, rotation, vector, layout, gyro=None, origin=None):
-        self.rotation = rotation  # from the body to the world frame
+    def __init__(self, C_wb, vector, layout, gyro_b=None, origin_b=None):
+        self.C_wb = C_wb  # from the body to the world frame
         self.vector = vector  # everything except the rotation
         self.layout = layout
-        self.gyro = np.zeros(3) if gyro is None else gyro  # last raw gyro reading
-        self.origin = np.zeros(3) if origin is None else origin
+        self.gyro_b = np.zeros(3) if gyro_b is None else gyro_b  # last raw gyro reading
+        self.origin_b = np.zeros(3) if origin_b is None else origin_b
         self.cloud = None  # what a filter wants to keep besides x and P
 
     @property
     def dim(self) -> int:
         return 3 + self.vector.shape[-1]
 
-    def with_gyro(self, gyro) -> State:
-        x = State(self.rotation, self.vector, self.layout, gyro, self.origin)
+    def with_gyro(self, gyro_b) -> State:
+        x = State(self.C_wb, self.vector, self.layout, gyro_b, self.origin_b)
         x.cloud = self.cloud
         return x
 
     def pick(self, i) -> State:
         """One of many states, or several of them."""
-        return State(self.rotation[i], self.vector[i], self.layout, self.gyro, self.origin)
+        return State(self.C_wb[i], self.vector[i], self.layout, self.gyro_b, self.origin_b)
 
     def __getitem__(self, part) -> np.ndarray:
         """A part of the state, by its name or as the ``Vector`` that a sensor brings.
@@ -171,56 +179,52 @@ class State:
         return self.vector[..., s.start - 3 : s.stop - 3]
 
     @property
-    def velocity(self) -> np.ndarray:
-        """Velocity of ``base_link`` in the world frame."""
-        return self.rotation @ self.velocity_at(np.zeros(3))
-
-    @property
-    def position(self) -> np.ndarray:
-        """Position of ``base_link`` in the world frame."""
-        return self.position_at(np.zeros(3))
-
-    @property
     def yaw(self) -> float:
-        return float(np.arctan2(self.rotation[1, 0], self.rotation[0, 0]))
+        return float(np.arctan2(self.C_wb[1, 0], self.C_wb[0, 0]))
 
     @property
-    def angular_velocity(self) -> np.ndarray:
+    def angular_velocity_b(self) -> np.ndarray:
         """Angular velocity in the body frame, estimated or from the gyro without its errors."""
-        if "angular_velocity" in self.layout:
-            return self["angular_velocity"]
+        if "angular_velocity_b" in self.layout:
+            return self["angular_velocity_b"]
         imu = getattr(self.layout, "imu", None)
-        return self.gyro if imu is None else imu.turn_rate(self)
+        return self.gyro_b if imu is None else imu.turn_rate_b(self)
 
-    def angular_velocity_jacobian(self) -> np.ndarray:
+    def angular_velocity_b_jacobian(self) -> np.ndarray:
         J = np.zeros((3, self.dim))
         imu = getattr(self.layout, "imu", None)
-        if "angular_velocity" in self.layout:
-            J[:, self.layout["angular_velocity"]] = np.eye(3)
+        if "angular_velocity_b" in self.layout:
+            J[:, self.layout["angular_velocity_b"]] = np.eye(3)
         elif imu is not None:
-            J = imu.derivative(self, self.gyro, np.zeros(3))[:3]
+            J = imu.derivative(self, self.gyro_b, np.zeros(3))[:3]
         return J
 
-    def position_at(self, point) -> np.ndarray:
-        """World position of a point fixed to the body, given relative to ``base_link``."""
-        return self["position"] + self.rotation @ (point - self.origin)
+    def position_w(self, at=(0.0, 0.0, 0.0)) -> np.ndarray:
+        """Position in the world frame of a point fixed to the body, or of ``base_link``.
 
-    def velocity_at(self, point) -> np.ndarray:
-        """Body-frame velocity of a point fixed to the body."""
-        return self.rotation.T @ self["velocity"] + skew(self.angular_velocity) @ (
-            point - self.origin
-        )
+        ``at`` is the point in the body frame, relative to ``base_link``.
+        """
+        return self["position_w"] + self.C_wb @ (at - self.origin_b)
+
+    def velocity_w(self, at=(0.0, 0.0, 0.0)) -> np.ndarray:
+        """Velocity in the world frame of a point fixed to the body, or of ``base_link``."""
+        return self.C_wb @ self.velocity_b(at)
+
+    def velocity_b(self, at=(0.0, 0.0, 0.0)) -> np.ndarray:
+        """Velocity in the body frame of a point fixed to the body, or of ``base_link``."""
+        lever_b = at - self.origin_b
+        return self.C_wb.T @ self["velocity_w"] + skew(self.angular_velocity_b) @ lever_b
 
     def plus(self, d) -> State:
         E = so3_exp(d[..., :3])
         vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = times(E, self["velocity"]) + d[..., 3:6]
-        return State(E @ self.rotation, vector, self.layout, self.gyro, self.origin)
+        vector[..., 0:3] = times(E, self["velocity_w"]) + d[..., 3:6]
+        return State(E @ self.C_wb, vector, self.layout, self.gyro_b, self.origin_b)
 
     def minus(self, other) -> np.ndarray:
-        E = self.rotation @ flip(other.rotation)
+        E = self.C_wb @ flip(other.C_wb)
         d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self["velocity"] - times(E, other["velocity"])
+        d[..., 3:6] = self["velocity_w"] - times(E, other["velocity_w"])
         return d
 
 
@@ -231,14 +235,14 @@ def eyes(x) -> np.ndarray:
     return np.tile(np.eye(x.dim), (len(x.vector), 1, 1))
 
 
-def move_origin(x, P, origin):
+def move_origin(x, P, origin_b):
     """The same estimate for another point of the body, and the Jacobian of this change."""
-    origin = np.asarray(origin, dtype=float)
-    offset = origin - x.origin
+    origin_b = np.asarray(origin_b, dtype=float)
+    offset_b = origin_b - x.origin_b
     vector = x.vector.copy()
-    vector[0:3] = x.rotation @ x.velocity_at(origin)
-    vector[3:6] = x.position_at(origin)
+    vector[0:3] = x.C_wb @ x.velocity_b(origin_b)
+    vector[3:6] = x.position_w(origin_b)
     T = np.eye(x.dim)
-    T[3:6] -= x.rotation @ skew(offset) @ x.angular_velocity_jacobian()
-    T[6:9, 0:3] = -skew(x.rotation @ offset)
-    return State(x.rotation, vector, x.layout, x.gyro, origin), T @ P @ T.T, T
+    T[3:6] -= x.C_wb @ skew(offset_b) @ x.angular_velocity_b_jacobian()
+    T[6:9, 0:3] = -skew(x.C_wb @ offset_b)
+    return State(x.C_wb, vector, x.layout, x.gyro_b, origin_b), T @ P @ T.T, T

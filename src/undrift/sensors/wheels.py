@@ -9,11 +9,11 @@ from .base import sensor
 
 
 @sensor(dim=1, noise=0.03, scale=Vector(1, drift=1e-4))
-def wheel_speed(x, at, mount, scale, yaw_rate=False):
-    speed = (1 + scale) * (mount.T @ x.velocity_at(at))[:1]
+def wheel_speed(x, at, C_bs, scale, yaw_rate=False):
+    speed = (1 + scale) * (C_bs.T @ x.velocity_b(at))[:1]
     if not yaw_rate:
         return speed
-    return np.append(speed, mount[:, 2] @ x.angular_velocity)
+    return np.append(speed, C_bs[:, 2] @ x.angular_velocity_b)
 
 
 class Wheels(wheel_speed):

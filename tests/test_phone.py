@@ -27,9 +27,9 @@ def follow(pretended, phone, seconds):
         state = phone.state()
         if "estimate" in state:
             i = np.searchsorted(pretended.t, state["t"])
-            change = state["estimate"]["rotation"].T @ pretended.rotation[i]
+            change = state["estimate"]["rotation"].T @ pretended.C_wb[i]
             angle = np.arccos(np.clip((np.trace(change) - 1) / 2, -1, 1))
-            position = state["estimate"]["position"] - pretended.position[i]
+            position = state["estimate"]["position"] - pretended.position_w[i]
             errors.append([np.linalg.norm(position), np.degrees(angle)])
     return np.array(errors).T
 
@@ -51,7 +51,7 @@ def test_a_walk_with_gps():
     pretended = pretend.Pretended(pretend.walk, 80.0, gps=True, seed=1)
     position, angle = follow(pretended, phone, 80.0)
     # Not better than GPS, but it does not run away
-    assert np.linalg.norm(pretended.position[-1]) > 40
+    assert np.linalg.norm(pretended.position_w[-1]) > 40
     assert position.max() < 12
     assert np.median(angle) < 10
 
@@ -70,10 +70,10 @@ def on_stage(change=lambda picture: picture, off=(), size=0.15, seconds=26):
             continue
         i = np.searchsorted(pretended.t, state["t"])
         if turn is None:
-            D = state["estimate"]["rotation"] @ pretended.rotation[i].T
+            D = state["estimate"]["rotation"] @ pretended.C_wb[i].T
             a = np.arctan2(D[1, 0], D[0, 0])
             turn = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
-        error = state["estimate"]["position"] - turn @ pretended.position[i]
+        error = state["estimate"]["position"] - turn @ pretended.position_w[i]
         times.append(state["t"])
         errors.append(np.linalg.norm(error))
     return np.array(times), np.array(errors), state
@@ -160,6 +160,6 @@ def test_the_pages():
 def test_a_start_that_is_not_level():
     start = Start(roll_deg=20, pitch_deg=-30, yaw_deg=40)
     x = Robot(IMU("/imu", at=(0, 0, 0))).estimator(start).x
-    pitch = np.degrees(-np.arcsin(x.rotation[2, 0]))
-    roll = np.degrees(np.arctan2(x.rotation[2, 1], x.rotation[2, 2]))
+    pitch = np.degrees(-np.arcsin(x.C_wb[2, 0]))
+    roll = np.degrees(np.arctan2(x.C_wb[2, 1], x.C_wb[2, 2]))
     np.testing.assert_allclose([roll, pitch, np.degrees(x.yaw)], [20, -30, 40])
