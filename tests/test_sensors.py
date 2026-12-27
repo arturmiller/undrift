@@ -19,6 +19,7 @@ from undrift import (
 AT, RPY = (0.3, -0.2, 0.5), (10, -20, 35)
 SENSORS = [GPS("/a", at=AT), Wheels("/b", at=AT, rpy_deg=RPY), NoSideSlip(at=AT)]
 SENSORS += [DVL("/c", at=AT, rpy_deg=RPY), Depth("/d", at=AT), FlatGround()]
+SENSORS += [DVL("/f", at=AT, rpy_deg=RPY, tilt=0.1, scale=0.1, bias=0.1)]
 SENSORS += [Wheels("/e", at=AT, rpy_deg=RPY, yaw_rate=True)]
 
 

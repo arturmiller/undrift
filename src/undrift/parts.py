@@ -15,27 +15,27 @@ CORE = {"rotation": slice(0, 3), "velocity": slice(3, 6), "position": slice(6, 9
 class Vector:
     """Values that a sensor adds to the state, so that the filter estimates them along the way.
 
-    Declare it in the class of the sensor and use it in ``expected``::
+    Declare it in the decorator, and the function gets it as an argument::
 
-        class DVL(Sensor):
-            dim = 3
-            bias = Vector(3, start=0.05, drift=1e-4)
+        @sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
+        def dvl(x, at, bias):
+            return x.velocity_at(at) + bias
 
-            def expected(self, x):
-                return x.velocity_at(self.at) + x[self.bias]
+        dvl("/dvl", at=(0, 0, -0.2), bias=0.05)
 
     ``start`` is how large the values may be at the start, as a standard deviation. With 0
-    they are switched off: they are zero and not part of the state. ``drift`` is their random
-    walk per square root of second. With ``lasts`` they are always about as large as ``start``,
-    but different ones after that many seconds. ``start`` and ``drift`` are one number, or
-    one for each value.
+    they are switched off: they are zero and not part of the state. It can be given when a
+    sensor is made, as above. ``drift`` is their random walk per square root of second. With
+    ``lasts`` they are always about as large as ``start``, but different ones after that many
+    seconds. ``start`` and ``drift`` are one number, or one for each value.
 
-    A sensor can set its own in ``__init__``, such as ``self.bias = Vector(3, start=bias)``.
+    In a sensor that is a class, it is an attribute of the class, and ``x[self.bias]`` reads it.
     """
 
     def __init__(self, size, start=0.0, drift=None, lasts=np.inf):
         self.size, self.lasts = size, float(lasts)
         self.start = np.broadcast_to(np.asarray(start, dtype=float), size)
+        self.walk = drift  # as it was given
         if drift is None:
             drift = self.start * np.sqrt(2 / self.lasts)  # keeps the size as it is
         self.drift = np.broadcast_to(np.asarray(drift, dtype=float), size) * self.on
@@ -44,6 +44,10 @@ class Vector:
     @property
     def on(self) -> bool:
         return bool(np.any(self.start))
+
+    def starting_with(self, start) -> Vector:
+        """The same with another size at the start."""
+        return Vector(self.size, start, self.walk, self.lasts)
 
     def __set_name__(self, owner, name):
         self.key = name
@@ -60,6 +64,8 @@ class Vector:
     def __set__(self, owner, value):
         if not isinstance(value, Vector):
             raise TypeError(f"'{self.key}' is part of the state. Set it to a Vector(...).")
+        if value.size != self.size:
+            raise ValueError(f"'{self.key}' has {self.size} values, not {value.size}.")
         vars(owner)[self.key] = value
 
 

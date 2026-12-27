@@ -1,6 +1,7 @@
 # 2. Sensors
 
-In undrift a sensor is one function: what should it measure if the robot is in state $`\mathbf{x}`$? No Jacobian, no
+In undrift a sensor is one function: what should it measure if the robot is in state $`\mathbf{x}`$? It is the
+measurement equation from the textbook, $`\mathbf{z} = h(\mathbf{x}, \mathbf{b}) + \mathbf{n}`$. No Jacobian, no
 angles that jump from 180 to -180 degrees, no index into a matrix. This tutorial shows why that is enough. It walks
 through the code of all ten sensors that undrift has, with the formulas behind it. At the end you
 [make your own](#make-your-own).
@@ -114,8 +115,17 @@ This works for every sensor, because it uses nothing but `expected`, which is $`
 better: it reads the formula from your code and differentiates that, with the same $`\boxplus`$. The result is exact and
 faster, and you can [look at it](#look-at-the-equations).
 
-So a sensor has to say three things: how many values it has (`dim`), how much they scatter (`noise`), and `expected`.
-Now the ten that exist.
+Here `expected` is what comes out of your function. The physics is in the function, the statistics are in the decorator
+above it:
+
+| In a paper | In undrift |
+|---|---|
+| $`\mathbf{z} = h(\mathbf{x}, \mathbf{b}) + \mathbf{n}`$ | the function, with $`\mathbf{x}`$ and the errors $`\mathbf{b}`$ as arguments |
+| $`\mathbf{n} \sim N(\mathbf{0}, \mathbf{R})`$ | `noise` in the decorator, as standard deviation, and `dim`, the number of values |
+| $`\mathbf{b}_0 \sim N(\mathbf{0}, \mathbf{P}_0)`$ | `Vector(..., start=...)` in the decorator, or when the sensor is made |
+| $`\dot{\mathbf{b}} = \mathbf{n}_b`$ | `Vector(..., drift=...)` in the decorator |
+
+Now the ten sensors that exist.
 
 ## GPS
 
@@ -123,17 +133,9 @@ Measures where its antenna is.
 
 ```py
 # sensors/gps.py
-class GPS(Sensor):
-    dim = 3
-    noise = (0.5, 0.5, 1.0)
-    offset = Vector(3)
-
-    def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
-        ...
-        self.offset = Vector(3, start=size, lasts=offset_lasts)
-    ...
-    def expected(self, x):
-        return x.position_at(self.at) + x[self.offset]
+@sensor(dim=3, noise=(0.5, 0.5, 1.0), offset=Vector(3, lasts=60))
+def antenna_position(x, at, offset):
+    return x.position_at(at) + offset
 ```
 
 ```math
@@ -150,26 +152,27 @@ h(\mathbf{x}) = \mathbf{p} + \mathbf{C} \, \mathbf{r} + \mathbf{o}
   $`\mathbf{E} \approx \mathbf{I} + \left[\boldsymbol{\theta}\right]_\times`$, so the antenna moves by
   $`\left[\boldsymbol{\theta}\right]_\times \mathbf{C} \mathbf{r} = -\left[\mathbf{C} \mathbf{r}\right]_\times \boldsymbol{\theta}`$.
   That is $`\mathbf{H}_{\mathbf{C}}`$: an antenna beside the centre also says something about the orientation.
-- $`\mathbf{o}`$ is an error that stays for a while. A `Vector` in the class is something that the sensor *brings into
-  the state*: three more values, and `x[self.offset]` reads them. $`\boxplus`$, $`\mathbf{H}`$ and the filter handle
-  them from there. Without the sensor they are gone.
-- It is switched off until you ask for it, for example with `offset=5.0`. Then it is zero and not in the state.
+- $`\mathbf{o}`$ is an error that stays for a while. A `Vector` in the decorator is something that the sensor *brings
+  into the state*: three more values, which the function gets as an argument of the same name. $`\boxplus`$,
+  $`\mathbf{H}`$ and the filter handle them from there. Without the sensor they are gone.
+- It is switched off until you ask for it, for example with `GPS("/fix", at=..., offset=5.0)`. Until then it is zero and
+  not in the state.
+- `@sensor` makes a class. `GPS` is derived from it and only adds that latitude and longitude are turned into metres.
 
-Without the extras, this sensor is two lines. Here it is once more, made with `@sensor`, next to the built-in one:
+Without the offset there is not much left. Here it is once more, next to the built-in one:
 
 ```python
 from undrift import sensor
 
-ANTENNA = np.array([0.6, 0.0, 0.8])
-
 
 @sensor(dim=3, noise=(0.5, 0.5, 1.0))
-def my_gps(x):
-    return x.position_at(ANTENNA)
+def my_gps(x, at):
+    return x.position_at(at)
 
 
-built_in = GPS("/fix", at=ANTENNA)
-print(np.allclose(my_gps("/my_fix").jacobian(x), built_in.jacobian(x)))  # True
+mine = my_gps("/my_fix", at=(0.6, 0.0, 0.8))
+built_in = GPS("/fix", at=(0.6, 0.0, 0.8))
+print(np.allclose(mine.jacobian(x), built_in.jacobian(x)))  # True
 ```
 
 **Message:** east, north and up in metres, or latitude, longitude and height with `frame=LocalFrame()`.
@@ -180,19 +183,16 @@ Measures how far it is below the surface.
 
 ```py
 # sensors/depth.py
-class Depth(Sensor):
-    dim = 1
-    noise = 0.05
-
-    def expected(self, x):
-        return -x.position_at(self.at)[2:]
+@sensor(dim=1, noise=0.05)
+def Depth(x, at):
+    return -x.position_at(at)[2:]
 ```
 
 ```math
 h(\mathbf{x}) = -\left(\mathbf{p} + \mathbf{C} \, \mathbf{r}\right)_z
 ```
 
-This is the third row of the GPS, with a minus, because depth counts down and $`z`$ counts up. This is the whole class.
+This is the third row of the GPS, with a minus, because depth counts down and $`z`$ counts up. This is the whole sensor.
 
 **Message:** metres, positive under water.
 
@@ -222,7 +222,7 @@ z = \frac{P - P_0}{\rho \, g}
 \sigma_z = \frac{\sigma_P}{\rho \, g}
 ```
 
-There is no `expected`, because $`h`$ is that of `Depth`. Only the *message* is converted, in `read`: the pressure $`P_0`$
+There is no function of its own, because $`h`$ is that of `Depth`. Only the *message* is converted, in `read`: the pressure $`P_0`$
 at the surface is taken off, and the rest is divided by the pressure of one metre of water, `per_metre`. The noise is
 divided by the same factor, and as `R` is a variance, by its square.
 
@@ -230,31 +230,23 @@ divided by the same factor, and as `R` is a variance, by its square.
 
 ## DVL
 
-Sends sound to the sea floor and measures how fast the vehicle moves over it. It shares its function with
-[wheels](#wheels) and [NoSideSlip](#nosideslip):
-
-```py
-# sensors/body_velocity.py
-class _BodyVelocity(Sensor):
-    axes = (0, 1, 2)
-    scale = Vector(1)
-
-    def expected(self, x):
-        velocity = (self.R_mount.T @ x.velocity_at(self.at))[list(self.axes)]
-        return velocity * (1 + x[self.scale])
-```
+Sends sound to the sea floor and measures how fast the vehicle moves over it.
 
 ```py
 # sensors/dvl.py
-class DVL(_BodyVelocity):
-    dim = 3
-    axes = (0, 1, 2)
-    noise = 0.02
-    bias = Vector(3)
-    ...
-    def expected(self, x):
-        return super().expected(x) + x[self.bias]
+@sensor(
+    dim=3,
+    noise=0.02,
+    tilt=Vector(3, drift=1e-6),
+    scale=Vector(1, drift=2e-5),
+    bias=Vector(3, drift=1e-4),
+)
+def DVL(x, at, mount, tilt, scale, bias):
+    velocity = mount.T @ x.velocity_at(at)
+    return (1 + scale) * (so3_exp(tilt) @ velocity) + bias
 ```
+
+Without the errors in the last line, which are zero until you switch them on, this is
 
 ```math
 h(\mathbf{x}) = \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \boldsymbol{\omega} \times \mathbf{r}\right)
@@ -267,7 +259,7 @@ Read it from the inside:
 1. $`\mathbf{C}^\top \mathbf{v}`$ is the velocity as seen from the robot.
 2. $`\boldsymbol{\omega} \times \mathbf{r}`$ is added because a sensor away from the centre also moves when the robot
    turns. The turn rate $`\boldsymbol{\omega}`$ is that of the gyro without its bias. Both steps are `x.velocity_at`.
-3. $`\mathbf{M}^\top`$, in code `R_mount.T`, turns the result into the axes of the sensor, which usually hangs upside
+3. $`\mathbf{M}^\top`$, in code `mount.T`, turns the result into the axes of the sensor, which usually hangs upside
    down (`rpy_deg=(180, 0, 0)`).
 
 And here the choice of $`\boxplus`$ pays off. What happens to $`h`$ if the robot is turned by $`\boldsymbol{\theta}`$?
@@ -282,9 +274,20 @@ Nothing, because the velocity turns along. That is right: a DVL cannot know whic
 for orientation and velocity, $`\mathbf{H}_{\mathbf{C}}`$ would not be zero, and an EKF would slowly become sure of a
 heading that nobody has measured.
 
-The formula leaves out two errors that a DVL can bring, both switched off at first. `scale=0.02` adds a factor
-$`1 + s`$, for example because the speed of sound is not exactly known, and `bias=0.05` adds the same 5 cm/s or so to
-every reading. The DVL cannot find them alone: another sensor has to tell the way, such as GPS.
+The last line has the errors that a DVL can bring, in the order in which they arise:
+
+```math
+h(\mathbf{x}, \mathbf{b}) = \left(1 + s\right) \exp\left(\left[\boldsymbol{\theta}\right]_\times\right) h(\mathbf{x}) + \mathbf{b}
+```
+
+- `tilt=0.05` switches on $`\boldsymbol{\theta}`$: the device may be mounted wrong by about 0.05 radians, 3 degrees, around
+  each axis. It is a small turn, so it uses the same $`\exp`$ as $`\boxplus`$.
+- `scale=0.02` switches on $`s`$, for example because the speed of sound is not exactly known.
+- `bias=0.05` switches on $`\mathbf{b}`$, about 5 cm/s that are added to every reading.
+
+The DVL cannot find them alone: another sensor has to tell the way, such as GPS, and the vehicle has to move in a way
+that shows them. A vehicle that only goes straight ahead cannot tell a tilt around its long axis. So switch on what you
+expect, not everything.
 
 **Message:** velocity in m/s along x, y and z of the sensor.
 
@@ -294,24 +297,21 @@ A DVL that only sees forward. With `yaw_rate=True` it also measures the turn rat
 
 ```py
 # sensors/wheels.py
-class Wheels(_BodyVelocity):
-    dim = 1
-    axes = (0,)
-    noise = 0.03
-    ...
-    def expected(self, x):
-        speed = super().expected(x)
-        if not self.yaw_rate:
-            return speed
-        return np.append(speed, self.R_mount[:, 2] @ x.angular_velocity)
+@sensor(dim=1, noise=0.03, scale=Vector(1, drift=1e-4))
+def wheel_speed(x, at, mount, scale, yaw_rate=False):
+    speed = (1 + scale) * (mount.T @ x.velocity_at(at))[:1]
+    if not yaw_rate:
+        return speed
+    return np.append(speed, mount[:, 2] @ x.angular_velocity)
 ```
 
 ```math
 h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_x^\top \, \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{v} + \boldsymbol{\omega} \times \mathbf{r}\right) \\ \mathbf{e}_z^\top \, \mathbf{M}^\top \boldsymbol{\omega} \end{pmatrix}
 ```
 
-`axes = (0,)` picks the first value, in the formula $`\mathbf{e}_x^\top`$. The second row is the turn rate around the
-vertical axis of the sensor.
+`[:1]` picks the first value, in the formula $`\mathbf{e}_x^\top`$. The second row is the turn rate around the
+vertical axis of the sensor. `yaw_rate` is a *setting*: an argument with a default, which stays the same while the robot
+drives. The factor $`1 + s`$ of `scale` is left out in the formula.
 
 **Message:** speed in m/s, then the turn rate in rad/s, positive to the left.
 
@@ -321,15 +321,9 @@ A sensor without a device: wheels roll forward, but not sideways and not up.
 
 ```py
 # sensors/no_side_slip.py
-class NoSideSlip(_BodyVelocity):
-    dim = 2
-    axes = (1, 2)
-    noise = 0.03
-
-    def __init__(self, at=None, noise=None, every=0.1):
-        super().__init__("no_side_slip", at=at, noise=noise)
-        self.every = every
-        self.value = np.zeros(self.dim)
+@sensor(dim=2, noise=0.03, every=0.1)
+def NoSideSlip(x, at):
+    return x.velocity_at(at)[1:]
 ```
 
 ```math
@@ -338,8 +332,8 @@ h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_y^\top \\ \mathbf{e}_z^\top \end{pmat
 \mathbf{z} = \begin{pmatrix} 0 \\ 0 \end{pmatrix}
 ```
 
-These are the two values that the wheels leave out. The trick is the measurement: it is always zero (`self.value`),
-and is applied every 0.1 seconds. To the filter, knowledge is a sensor like any other. `at` has to be a point that
+These are the two values that the wheels leave out. The trick is `every`: there is no message. The measurement is always
+zero, and is applied every 0.1 seconds. To the filter, knowledge is a sensor like any other. `at` has to be a point that
 really does not slip, usually the middle of the rear axle.
 
 **Message:** none.
@@ -351,14 +345,9 @@ is up.
 
 ```py
 # sensors/flat_ground.py
-class FlatGround(Sensor):
-    dim = 2
-    noise = 0.04
-    needs_mount = False
-    gives_level = True
-    ...
-    def expected(self, x):
-        return x.rotation[2, :2]  # the forward and left axes point neither up nor down
+@sensor(dim=2, noise=0.04, every=0.5, gives_level=True)
+def FlatGround(x):
+    return x.rotation[2, :2]  # the forward and left axes point neither up nor down
 ```
 
 ```math
@@ -379,20 +368,9 @@ Measures the magnetic field of the earth, and so tells where north is.
 
 ```py
 # sensors/magnetometer.py
-class Magnetometer(Sensor):
-    dim = 3
-    noise = 0.02
-    bias = Vector(3)
-
-    def __init__(
-        ...
-        super().__init__(topic, at, rpy_deg, noise)
-        self.strength = float(np.linalg.norm(field))
-        self.field = np.asarray(field, dtype=float) / self.strength
-        self.bias = Vector(3, start=bias, drift=bias_walk)
-    ...
-    def expected(self, x):
-        return self.R_mount.T @ (x.rotation.T @ self.field + x[self.bias])
+@sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
+def magnetic_field(x, mount, bias, field=(0.0, 1.0, 0.0)):
+    return mount.T @ (x.rotation.T @ field + bias)
 ```
 
 ```math
@@ -416,21 +394,19 @@ A device that has already computed a heading.
 
 ```py
 # sensors/compass.py
-class Compass(Sensor):
-    dim = 2  # cosine and sine, so there is no jump at 180 degrees
-    noise = 0.02
-    needs_mount = False
-    bias = Vector(1)
+@sensor(dim=2, noise=0.02, bias=Vector(1, drift=1e-5))
+def heading(x, bias):
+    angle = x.yaw + bias[0]
+    return np.array([np.cos(angle), np.sin(angle)])  # so there is no jump at 180 degrees
+
+
+class Compass(heading):
     ...
     def read(self, value, covariance=None):
         if covariance is not None:
             covariance = np.eye(2) * float(np.ravel(covariance)[0])
-        heading = float(np.ravel(value)[0])
-        return super().read([np.cos(heading), np.sin(heading)], covariance)
-    ...
-    def expected(self, x):
-        heading = x.yaw + x[self.bias][0]
-        return np.array([np.cos(heading), np.sin(heading)])
+        angle = float(np.ravel(value)[0])
+        return super().read([np.cos(angle), np.sin(angle)], covariance)
 ```
 
 ```math
@@ -441,7 +417,7 @@ h(\mathbf{x}) = \begin{pmatrix} \cos\left(\psi + b\right) \\ \sin\left(\psi + b\
 
 The state has $`\boxminus`$ for its angles, but a measurement is a plain vector, and the filter computes
 $`\mathbf{z} - h(\mathbf{x})`$ with an ordinary minus. So the measured heading $`z_\psi`$ becomes a point on the unit
-circle, where 179 and -179 degrees are neighbours. For small errors the distance of two such points is the angle
+circle in `read`, where 179 and -179 degrees are neighbours. For small errors the distance of two such points is the angle
 between them, so the noise stays what it was. $`b`$ is a constant error, for example of a few degrees with
 `bias_deg=3`.
 
@@ -559,18 +535,16 @@ IMU and GPS:    15.1 m
 with a beacon:  3.7 m
 ```
 
-One distance puts the robot on a circle, but not on a point. A second beacon helps:
+One distance puts the robot on a circle, but not on a point. A second beacon helps. An argument with a default is a
+setting, so one function is enough for any number of beacons:
 
 ```python
-OTHER = np.array([-30.0, 60.0, 2.0])
-
-
 @sensor(dim=1, noise=0.1)
-def other_distance(x):
-    return np.linalg.norm(x.position - OTHER)
+def distance_to(x, place=BEACON):
+    return np.linalg.norm(x.position - place)
 
 
-with_two = with_beacon.add(other_distance("/other_beacon"))
+with_two = with_beacon.add(distance_to("/other_beacon", place=(-30.0, 60.0, 2.0)))
 print(f"with two:       {largest_error(with_two):.1f} m")
 ```
 
@@ -611,49 +585,50 @@ have found a mistake before the robot has.
 | `x.position_at(point)` | position of a point on the robot, given as (forward, left, up) |
 | `x.velocity_at(point)` | velocity of that point, in the robot |
 
+And these are the arguments that the function can ask for, besides `x`:
+
+| Argument | Meaning |
+|---|---|
+| `at` | mounting position. Comes from `at=` when the sensor is made, or from TF |
+| `mount` | matrix from the sensor to the robot. Comes from `rpy_deg=`, or from TF. `mount.T @ v` turns a vector of the robot into the sensor |
+| the name of a `Vector` in the decorator | an error that the filter estimates, or zero if it is switched off |
+| any other name, with a default | a setting |
+
+If names do not fit together, undrift says so as soon as the function is defined.
+
 ### Three things that real sensors do
 
-**They are not in the middle of the robot.** Use the point where the sensor is:
+**They are not in the middle of the robot.** Ask for the point where the sensor is:
 
 ```python
-ANTENNA = np.array([0.5, 0.0, 1.2])
-
-
 @sensor(dim=1, noise=0.1)
-def distance_of_antenna(x):
-    return np.linalg.norm(x.position_at(ANTENNA) - BEACON)
+def distance_of_antenna(x, at):
+    return np.linalg.norm(x.position_at(at) - BEACON)
+
+
+distance_of_antenna("/beacon", at=(0.5, 0.0, 1.2))
 ```
 
-**They have errors that stay.** Say how large the error may be, and undrift finds it along the way. Here the distance
-may always be too long or too short by about half a metre:
+**They have errors that stay.** Name the error in the decorator, and use it in the function. Here the distance may always
+be too long or too short:
 
 ```python
 from undrift import Vector
 
 
-@sensor(dim=1, noise=0.1, offset=Vector(1, start=0.5))
+@sensor(dim=1, noise=0.1, offset=Vector(1, drift=0.001))
 def distance_with_offset(x, offset):
-    return np.linalg.norm(x.position - BEACON) + offset[0]
+    return np.linalg.norm(x.position - BEACON) + offset
+
+
+distance_with_offset("/beacon")  # without an offset
+distance_with_offset("/beacon", offset=0.5)  # about half a metre, and undrift finds it along the way
 ```
 
-The offset is now part of the state, and `x["/beacon offset"]` is its value if the topic is `/beacon`. There are two
-ways to let it change: `drift=0.01` is a random walk per square root of second, and `lasts=60` is for errors that come
-and go, here about half a metre, and a different one after a minute.
-
-As a class, for a sensor with a mounting position and settings of its own, the same looks like this:
-
-```python
-from undrift import Sensor
-
-
-class Beacon(Sensor):
-    dim = 1
-    noise = 0.1
-    offset = Vector(1, start=0.5)
-
-    def expected(self, x):
-        return np.linalg.norm(x.position_at(self.at) - BEACON) + x[self.offset]
-```
+When it is switched on, the offset is part of the state, and `x["/beacon offset"]` is its value. `drift` is how much it
+wanders: a random walk per square root of second. For errors that come and go use `Vector(1, lasts=60)` instead: always
+about equally large, but a different one after a minute. If an error is always there, give it its size in the decorator,
+with `start=0.5`.
 
 **They measure angles.** 179 and -179 degrees are nearly the same, but their difference is not. So use cosine and
 sine, in the function and in the message. This is a camera that sees the beacon to its side:

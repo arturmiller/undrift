@@ -31,6 +31,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | $\mathbf{b}_{\mathrm{mag}}$ | `b_mag` | bias of a magnetometer | fraction of the earth's field | `x["/mag bias"]` |
 | $b_{\mathrm{heading}}$ | `b_heading` | bias of a compass | rad | `x["/heading bias"]` |
 | $\mathbf{b}_{\mathrm{dvl}}$ | `b_dvl` | bias of a DVL | m/s | `x["/dvl bias"]` |
+| $\mathrm{tilt}_{\mathrm{dvl}}$ | `tilt_dvl` | how far a DVL is turned from its `rpy_deg`, as a small turn in its own axes | rad | `x["/dvl tilt"]` |
 | $\mathrm{offset}_{\mathrm{fix}}$ | `offset_fix` | offset of a GPS: east, north, up | m | `x["/fix offset"]` |
 | $\mathrm{scale}_{\mathrm{odom}}$ | `scale_odom` | scale error of wheels or a DVL. 0.05 means that it shows 5 percent too much | | `x["/odom scale"]` |
 
@@ -170,7 +171,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **State** | All that the filter estimates: orientation, velocity and position, and what sensors and motion bring along, such as biases or the turn rate. |
 | **Strapdown** | The IMU is fixed to the robot and turns with it, so its readings are turned into the world by computation. |
 | **TF** | The part of ROS that knows how the frames of a robot lie to each other. `at="tf"` takes mounting positions from it. |
-| **Tilt** | Roll and pitch together: how far the robot is from level. |
+| **Tilt** | Roll and pitch together: how far the robot is from level. As an option of a DVL: how far the device is turned from where `rpy_deg` says. |
 | **Topic** | Name under which a sensor sends its messages, such as `/imu`. |
 | **Track** | The estimates of a whole run. |
 | **Turn rate** | How fast the robot turns, in rad/s. Also *angular velocity*. |

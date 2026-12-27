@@ -5,10 +5,15 @@ from __future__ import annotations
 import numpy as np
 
 from ..parts import Vector
-from .base import Sensor
+from .base import sensor
 
 
-class Magnetometer(Sensor):
+@sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
+def magnetic_field(x, mount, bias, field=(0.0, 1.0, 0.0)):
+    return mount.T @ (x.rotation.T @ field + bias)
+
+
+class Magnetometer(magnetic_field):
     """The magnetic field, from which the filter gets the heading.
 
     ``field`` is the earth's field at this place as east, north and up, in the
@@ -17,10 +22,6 @@ class Magnetometer(Sensor):
     the robot itself while it turns. 0.05 is a good start, unless the device is calibrated on
     the robot. ``noise``, ``bias`` and ``bias_walk`` are fractions of the earth's field.
     """
-
-    dim = 3
-    noise = 0.02
-    bias = Vector(3)
 
     def __init__(
         self,
@@ -33,10 +34,10 @@ class Magnetometer(Sensor):
         bias=0.0,
         bias_walk=1e-4,
     ):
-        super().__init__(topic, at, rpy_deg, noise)
         self.strength = float(np.linalg.norm(field))
-        self.field = np.asarray(field, dtype=float) / self.strength
-        self.bias = Vector(3, start=bias, drift=bias_walk)
+        field = np.asarray(field, dtype=float) / self.strength
+        bias = Vector(3, start=bias, drift=bias_walk)
+        super().__init__(topic, at, rpy_deg, noise, bias=bias, field=field)
 
     def read(self, value, covariance=None):
         if covariance is not None:
@@ -45,6 +46,3 @@ class Magnetometer(Sensor):
 
     def message_value(self, z):
         return z * self.strength
-
-    def expected(self, x):
-        return self.R_mount.T @ (x.rotation.T @ self.field + x[self.bias])

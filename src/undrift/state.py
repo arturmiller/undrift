@@ -57,7 +57,9 @@ def _log_many(R) -> np.ndarray:
 
 
 def so3_exp(w) -> np.ndarray:
-    """Rotation matrix for a rotation vector."""
+    """Rotation matrix for a rotation vector, a turn around it by its length in radians."""
+    if hasattr(w, "turn"):  # a symbol instead of numbers, see symbolic.py
+        return w.turn()
     if w.ndim > 1:
         return _exp_many(w)
     angle = sqrt(float(w @ w))
@@ -65,6 +67,15 @@ def so3_exp(w) -> np.ndarray:
     if angle < 1e-6:
         return np.eye(3) + K + 0.5 * K @ K
     return np.eye(3) + sin(angle) / angle * K + (1.0 - cos(angle)) / angle**2 * (K @ K)
+
+
+def turn_jacobian(w) -> np.ndarray:
+    """J such that ``so3_exp(w + d)`` is about ``so3_exp(J @ d) @ so3_exp(w)``."""
+    angle = np.sqrt(np.sum(w * w, axis=-1))[..., None, None]
+    K, small = skew(w), angle < 1e-3
+    second = (1 - np.sinc(angle / np.pi)) / np.where(small, 1.0, angle) ** 2
+    second = np.where(small, 1 / 6, second)
+    return np.eye(3) + 0.5 * np.sinc(angle / 2 / np.pi) ** 2 * K + second * K @ K
 
 
 def so3_log(R) -> np.ndarray:

@@ -157,5 +157,5 @@ def test_mistakes_are_explained():
         layout_of([Undeclared("/x")])
     with pytest.raises(TypeError, match="part of the state"):
         DVL("/dvl", at=ORIGIN).bias = 0.1
-    with pytest.raises(TypeError, match="neither an option nor a Vector"):
+    with pytest.raises(TypeError, match="neither an option of @sensor nor a Vector"):
         sensor(dim=1, noise=1.0, learns={"offset": (1.0, 0.0)})

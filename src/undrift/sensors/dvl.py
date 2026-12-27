@@ -3,36 +3,24 @@
 from __future__ import annotations
 
 from ..parts import Vector
-from .body_velocity import _BodyVelocity
+from ..state import so3_exp
+from .base import sensor
 
 
-class DVL(_BodyVelocity):
+@sensor(
+    dim=3,
+    noise=0.02,
+    tilt=Vector(3, drift=1e-6),
+    scale=Vector(1, drift=2e-5),
+    bias=Vector(3, drift=1e-4),
+)
+def DVL(x, at, mount, tilt, scale, bias):
     """Velocity over the sea floor in the sensor frame, from a Doppler velocity log.
 
-    With ``scale`` the filter estimates a wrong scale, for example from a wrong speed
-    of sound. 0.02 means that it may be off by 2 percent. With ``bias``, in m/s, it
-    estimates an error that is added to every reading. For both it needs another sensor
-    that tells the way, such as GPS.
+    The filter can estimate three errors of it. Each is given as how large it may be:
+    ``tilt`` if it is not mounted exactly as ``rpy_deg`` says, in radians, ``scale`` for
+    example for a wrong speed of sound, 0.02 for 2 percent, and ``bias`` in m/s. For all of
+    them it needs another sensor that tells the way, such as GPS.
     """
-
-    dim = 3
-    axes = (0, 1, 2)
-    noise = 0.02
-    bias = Vector(3)
-
-    def __init__(
-        self,
-        topic,
-        at=None,
-        rpy_deg=(0.0, 0.0, 0.0),
-        noise=None,
-        scale=0.0,
-        bias=0.0,
-        bias_walk=1e-4,
-    ):
-        super().__init__(topic, at, rpy_deg, noise)
-        self.scale = Vector(1, start=scale, drift=scale / 1000)
-        self.bias = Vector(3, start=bias, drift=bias_walk)
-
-    def expected(self, x):
-        return super().expected(x) + x[self.bias]
+    velocity = mount.T @ x.velocity_at(at)
+    return (1 + scale) * (so3_exp(tilt) @ velocity) + bias
