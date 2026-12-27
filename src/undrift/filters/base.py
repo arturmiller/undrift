@@ -6,20 +6,15 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ..state import rotate
+from ..state import flip, times
 
 
 class Expected(NamedTuple):
     """What a sensor should measure in the current state, and how sure that is."""
 
     z: np.ndarray
-    spread: np.ndarray  # covariance of z, without the noise of the sensor
-    cross: np.ndarray  # covariance between the state and z
-
-
-def flip(M):
-    """The transpose of a matrix, or of each of many."""
-    return M.T if M.ndim == 2 else np.swapaxes(M, -1, -2)
+    P_zz: np.ndarray  # covariance of z, without the noise of the sensor
+    P_xz: np.ndarray  # covariance between the state and z
 
 
 def mean(states, weights, guess):
@@ -46,10 +41,10 @@ class Filter:
     smooths = True  # gives the same result if repeated, which the smoother needs
 
     def correct(self, x, P, expected, z, R):
-        S = expected.spread + R
-        K = flip(np.linalg.solve(S, flip(expected.cross)))
+        S = expected.P_zz + R
+        K = flip(np.linalg.solve(S, flip(expected.P_xz)))
         P_new = P - K @ S @ flip(K)
-        return x.plus(rotate(K, z - expected.z)), 0.5 * (P_new + flip(P_new))
+        return x.plus(times(K, z - expected.z)), 0.5 * (P_new + flip(P_new))
 
     def cross(self, x, P, motion, after):
         """Covariance between the state before and after ``motion``, only for smoothing."""

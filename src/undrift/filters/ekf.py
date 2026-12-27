@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from .base import Expected, Filter, flip
+from ..state import flip
+from .base import Expected, Filter
 
 
 class EKF(Filter):
@@ -14,5 +15,5 @@ class EKF(Filter):
 
     def expect(self, x, P, sensor):
         H = sensor.jacobian(x)
-        cross = P @ flip(H)
-        return Expected(sensor(x), H @ cross, cross)
+        P_xz = P @ flip(H)
+        return Expected(sensor(x), H @ P_xz, P_xz)

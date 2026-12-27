@@ -368,7 +368,7 @@ class CoastingEstimator(_Estimator):
         motion = CoastingMotion(dt, self._fades)
         self._predict(motion, lambda x: self._noise(motion(x).rotation, dt), t)
 
-    def _noise(self, R, dt):
+    def _noise(self, C, dt):
         """Random changes of speed and turn rate, and what they do to position and rotation."""
         c, eye = self.robot.coasting, np.eye(3)
         rot, vel, pos, omega = (
@@ -379,6 +379,6 @@ class CoastingEstimator(_Estimator):
         Q[pos, pos] = c.accel_noise**2 * dt**3 / 3 * eye
         Q[pos, vel] = Q[vel, pos] = c.accel_noise**2 * dt**2 / 2 * eye
         Q[rot, rot] = c.turn_noise**2 * dt**3 / 3 * eye
-        Q[rot, omega] = c.turn_noise**2 * dt**2 / 2 * R
+        Q[rot, omega] = c.turn_noise**2 * dt**2 / 2 * C
         Q[omega, rot] = Q[rot, omega].T
         return Q

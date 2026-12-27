@@ -31,15 +31,15 @@ minus** $`\boxminus`$ is the way back: the vector that leads from one state to a
 class State:
     ...
     def plus(self, d) -> State:
-        turn = so3_exp(d[..., :3])
+        E = so3_exp(d[..., :3])
         vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = rotate(turn, self.vector[..., 0:3]) + d[..., 3:6]
-        return State(turn @ self.rotation, vector, self.layout, self.gyro, self.origin)
+        vector[..., 0:3] = times(E, self["velocity"]) + d[..., 3:6]
+        return State(E @ self.rotation, vector, self.layout, self.gyro, self.origin)
 
     def minus(self, other) -> np.ndarray:
-        turn = self.rotation @ np.swapaxes(other.rotation, -1, -2)
-        d = np.concatenate([so3_log(turn), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self.vector[..., 0:3] - rotate(turn, other.vector[..., 0:3])
+        E = self.rotation @ flip(other.rotation)
+        d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
+        d[..., 3:6] = self["velocity"] - times(E, other["velocity"])
         return d
 ```
 
@@ -52,9 +52,13 @@ $`\boldsymbol{\theta}`$ by its length:
 \mathbf{x}_2 \boxminus \mathbf{x}_1 = \begin{pmatrix} \log\left(\mathbf{C}_2 \mathbf{C}_1^\top\right) \\ \mathbf{v}_2 - \mathbf{C}_2 \mathbf{C}_1^\top \mathbf{v}_1 \\ \mathbf{p}_2 - \mathbf{p}_1 \\ \mathbf{b}_2 - \mathbf{b}_1 \end{pmatrix}
 ```
 
-- `turn` is $`\mathbf{E}`$. It is multiplied, not added, so the result is always a rotation again.
-- `vector` holds everything but the orientation. For position and biases, $`\boxplus`$ is an ordinary plus. `layout`
-  says what is where, and `origin` is the point of the robot that position and velocity belong to.
+- `E` is $`\mathbf{E}`$, and `rotation` is $`\mathbf{C}`$. They are multiplied, not added, so the result is always a
+  rotation again.
+- `vector` holds everything but the orientation, with the velocity first. For position and biases, $`\boxplus`$ is an
+  ordinary plus. `layout` says what is where, and `origin` is the point of the robot that position and velocity belong
+  to.
+- `times(E, v)` is $`\mathbf{E} \, \mathbf{v}`$, and `flip` is the transpose. They are there because a `State` can also
+  hold many states at once, for the filters that need that. For one state they are `E @ v` and `C.T`.
 - The velocity is turned along with the robot. That looks like a detail, and [pays off with the DVL](#dvl).
 
 Both fit together as plus and minus do:
@@ -102,13 +106,13 @@ class Mounted:
     ...
     def numeric_jacobian(self, x) -> np.ndarray:
         step = 1e-6
-        J = np.empty((self.dim, x.dim))
+        H = np.empty((self.dim, x.dim))
         d = np.zeros(x.dim)
         for i in range(x.dim):
             d[i] = step
-            J[:, i] = (self.expected(x.plus(d)) - self.expected(x.plus(-d))) / (2 * step)
+            H[:, i] = (self.expected(x.plus(d)) - self.expected(x.plus(-d))) / (2 * step)
             d[i] = 0.0
-        return J
+        return H
 ```
 
 This works for every sensor, because it uses nothing but `expected`, which is $`h`$, and `plus`. undrift usually does
@@ -303,6 +307,13 @@ def wheel_speed(x, at, mount, scale, yaw_rate=False):
     if not yaw_rate:
         return speed
     return np.append(speed, mount[:, 2] @ x.angular_velocity)
+
+
+class Wheels(wheel_speed):
+    def __init__(self, topic, at=None, rpy_deg=None, noise=None, yaw_rate=False, scale=0.0):
+        if yaw_rate:
+            self.dim, self.noise = 2, (0.03, 0.02)
+        super().__init__(topic, at, rpy_deg, noise, yaw_rate=yaw_rate, scale=scale)
 ```
 
 ```math
@@ -311,7 +322,8 @@ h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_x^\top \, \mathbf{M}^\top \left(\math
 
 `[:1]` picks the first value, in the formula $`\mathbf{e}_x^\top`$. The second row is the turn rate around the
 vertical axis of the sensor. `yaw_rate` is a *setting*: an argument with a default, which stays the same while the robot
-drives. The factor $`1 + s`$ of `scale` is left out in the formula.
+drives. With it there are two values instead of one, each with its own noise, and that is all that the class `Wheels`
+adds. The factor $`1 + s`$ of `scale` is left out in the formula.
 
 **Message:** speed in m/s, then the turn rate in rad/s, positive to the left.
 
@@ -380,7 +392,8 @@ h(\mathbf{x}) = \mathbf{M}^\top \left(\mathbf{C}^\top \mathbf{m} + \mathbf{b}\ri
 ```
 
 - $`\mathbf{B}`$ is `field`, the field of the earth at this place as east, north and up. Only its direction $`\mathbf{m}`$
-  matters. $`\mathbf{C}^\top \mathbf{m}`$ is that direction as seen from the robot.
+  matters, so the class `Magnetometer`, which is derived from this function, divides `field` and every message by
+  $`\left\lVert \mathbf{B} \right\rVert`$. $`\mathbf{C}^\top \mathbf{m}`$ is the direction as seen from the robot.
 - $`\mathbf{b}`$ is the field of the robot itself, of its motors and its iron. It turns with the robot, so it is added
   after $`\mathbf{C}^\top`$. That one difference lets the filter tell both apart as soon as the robot turns.
 - With `bias=0.05` it is part of the state, about 5 percent of the earth's field at the start, and may drift slowly.
@@ -477,12 +490,12 @@ class StrapdownMotion(_Motion):
 
     def _move(self, x, turn_rate, accel):
         dt = self.dt
-        acc = rotate(x.rotation, accel) + GRAVITY
+        a = times(x.rotation, accel) + GRAVITY
         vector = x.vector.copy()
-        vector[..., 0:3] += acc * dt
-        vector[..., 3:6] += x["velocity"] * dt + 0.5 * acc * dt**2
-        R = x.rotation @ so3_exp(turn_rate * dt)
-        return State(R, self._faded(vector), x.layout, self.gyro, x.origin)
+        vector[..., 0:3] += a * dt
+        vector[..., 3:6] += x["velocity"] * dt + 0.5 * a * dt**2
+        C = x.rotation @ so3_exp(turn_rate * dt)
+        return State(C, self._faded(vector), x.layout, self.gyro, x.origin)
 ```
 
 ```math
@@ -492,10 +505,10 @@ f(\mathbf{x}) = \begin{pmatrix} \mathbf{C} \exp\left(\left[\boldsymbol{\omega} \
 ```
 
 - `corrected` calls the function of the IMU with the reading and the errors in the state.
-- `acc`: the acceleration without its errors, turned into the world, plus gravity. At rest an accelerometer shows 9.81
+- `a`: the acceleration without its errors, turned into the world, plus gravity. At rest an accelerometer shows 9.81
   upwards, and the sum is zero.
 - The velocity grows by $`\mathbf{a} \Delta t`$, the position by the way that belongs to it.
-- `R`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}`$, because the
+- `C`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}`$, because the
   gyro measures in the axes of the robot.
 - `_faded` lets errors such as the `offset` of a GPS slowly go to zero. The biases stay.
 
