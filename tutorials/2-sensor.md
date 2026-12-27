@@ -31,12 +31,17 @@ $`\mathbf{r}_b`$. Errors such as `bias` are in the axes of what they are added t
 
 ## Box plus and box minus
 
-The state holds an orientation $`\mathbf{C}_{wb}`$, a velocity $`\mathbf{v}_w`$, a position $`\mathbf{p}_w`$, and whatever else is
-estimated, such as the errors $`\mathbf{b}`$ that the sensors bring:
+The state holds an orientation $`\mathbf{C}_{wb}`$, a velocity $`\mathbf{v}_w`$, a position $`\mathbf{p}_w`$, and in
+$`\mathbf{b}`$ whatever else is estimated, such as the errors that the sensors bring:
 
 ```math
 \mathbf{x} = \left(\mathbf{C}_{wb}, \mathbf{v}_w, \mathbf{p}_w, \mathbf{b}\right)
 ```
+
+The first three are a fixed core, the same for every robot. Only $`\mathbf{b}`$ depends on the sensors: an IMU brings
+its two biases, a GPS with `offset=5.0` appends [three more values](#gps), and without an IMU the turn rate is in there
+too. All of these are ordinary vectors that are simply added, however many there are. So the two operators below are
+defined once, and fit every robot.
 
 An orientation is a rotation matrix. It has nine numbers but only three degrees of freedom, and the sum of two
 rotation matrices is not a rotation. So $`\mathbf{x} + \boldsymbol{\delta}`$ makes no sense. Instead, the state has two
