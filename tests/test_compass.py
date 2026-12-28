@@ -5,7 +5,7 @@ import pytest
 from test_no_imu import rover as rover_without_imu
 from test_robots import AUV_RATES, FRONT, SURFACE_ONLY, auv, drive
 
-from undrift import IMU, Compass, Magnetometer, Robot, Start, Vector, sensor, sim
+from undrift import IMU, Compass, Magnetometer, Robot, Sensor, Start, Vector, sim
 from undrift.parts import CORE
 from undrift.state import State
 
@@ -73,12 +73,17 @@ def test_compass_on_a_robot_without_imu():
 
 
 def test_own_sensor_brings_an_offset():
-    @sensor(dim=1, noise=0.05, offset=Vector(1, start=1.0))
-    def depth(x, offset):
-        return -x.position_w()[2] + offset[0]
+    class Depth(Sensor):
+        dim = 1
+        noise = 0.05
+        offset = Vector(1, start=1.0)
+
+        @staticmethod
+        def h(x, offset):
+            return -x.position_w()[2] + offset[0]
 
     truth = sim.auv_dive(60)
-    robot = auv().add(depth("/second_depth"))
+    robot = auv().add(Depth("/second_depth"))
     messages = sim.record(robot, truth, AUV_RATES, available=SURFACE_ONLY)
     for i in range(0, 600):
         t = i / 10

@@ -1,4 +1,4 @@
-"""An IMU that brings more errors than its two biases, and own ones made with ``@imu``."""
+"""An IMU that brings more errors than its two biases, and own ones."""
 
 import numpy as np
 import pytest
@@ -7,11 +7,11 @@ from test_robots import FRONT, REAR
 from undrift import (  # fmt: skip
     GPS,
     IMU,
+    InertialUnit,
     Magnetometer,
     Robot,
     Start,
     Vector,
-    imu,
     sim,
     so3_exp,
 )
@@ -24,10 +24,17 @@ ORIGIN = (0, 0, 0)
 ALL = dict(gyro_scale=0.02, accel_scale=0.02, gyro_tilt=0.03)
 
 
-@imu(gyro_noise=2e-4, accel_noise=1.5e-3, bias=Vector(3, start=2e-3), lever=Vector(1, start=1e-3))
-def bent(gyro, accel, bias, lever):
+class Bent(InertialUnit):
     """A gyro that feels accelerations would not be allowed, but the other way round is."""
-    return gyro - bias, accel + lever * gyro
+
+    gyro_noise = 2e-4
+    accel_noise = 1.5e-3
+    bias = Vector(3, start=2e-3)
+    lever = Vector(1, start=1e-3)
+
+    @staticmethod
+    def without_errors(gyro, accel, bias, lever):
+        return gyro - bias, accel + lever * gyro
 
 
 def state(device, rng):
@@ -38,7 +45,7 @@ def state(device, rng):
     return State(so3_exp(rng.normal(size=3)), vector, layout, rng.normal(size=3))
 
 
-@pytest.mark.parametrize("device", [IMU("", at=ORIGIN, **ALL), bent("", at=ORIGIN)])
+@pytest.mark.parametrize("device", [IMU("", at=ORIGIN, **ALL), Bent("", at=ORIGIN)])
 def test_the_motion_and_its_derivative(device):
     rng, dt, step = np.random.default_rng(0), 1e-3, 1e-6
     x = state(device, rng)
@@ -148,7 +155,7 @@ def test_several_imus_share_their_errors():
 
 
 def test_own_imu():
-    robot = Robot(bent(FRONT, at=ORIGIN, lever=0.1), GPS("/fix", at=ORIGIN))
+    robot = Robot(Bent(FRONT, at=ORIGIN, lever=0.1), GPS("/fix", at=ORIGIN))
     x = robot.estimator(Start()).x
     assert list(x.layout)[3:] == ["bias", "lever"]
     text = str(robot.explain())
@@ -156,7 +163,12 @@ def test_own_imu():
     truth = sim.rover_drive(5)
     track = robot.run(sim.record(robot, truth, {FRONT: 100, "/fix": 1}), Start())
     assert np.all(np.isfinite(track.estimates[-1].P))
-    assert "gyro that feels" in bent.__doc__
+    assert "gyro that feels" in Bent.__doc__
+
+
+def imu_with(function):
+    attributes = dict(gyro_noise=1e-3, accel_noise=1e-3, bias=Vector(3))
+    return type("Own", (InertialUnit,), {**attributes, "without_errors": function})
 
 
 def bias_of_accel(gyro, accel, bias):
@@ -188,12 +200,25 @@ def with_setting(gyro, accel, bias, gain=1.0):
 )
 def test_mistakes_when_an_imu_is_defined(function, message):
     with pytest.raises(TypeError, match=message):
-        imu(gyro_noise=1e-3, accel_noise=1e-3, bias=Vector(3))(function)
+        imu_with(staticmethod(function))
+
+
+def test_an_imu_without_staticmethod():
+    with pytest.raises(TypeError, match="Own: without_errors gets gyro and accel, but not self"):
+
+        class Own(InertialUnit):
+            def without_errors(self, gyro, accel):
+                return gyro, accel
 
 
 def test_mistakes_when_an_imu_is_made():
+    with pytest.raises(TypeError, match="InertialUnit has no formula"):
+        InertialUnit(FRONT, at=ORIGIN)
+    without_noise = type("Own", (Bent,), {"accel_noise": None})
+    with pytest.raises(TypeError, match="Own needs gyro_noise"):
+        without_noise(FRONT, at=ORIGIN)
     with pytest.raises(TypeError, match="no option 'tilt'"):
         IMU(FRONT, at=ORIGIN, tilt=0.1)
-    robot = Robot(IMU(FRONT, at=ORIGIN), bent(REAR, at=ORIGIN), GPS("/fix", at=ORIGIN))
+    robot = Robot(IMU(FRONT, at=ORIGIN), Bent(REAR, at=ORIGIN), GPS("/fix", at=ORIGIN))
     with pytest.raises(TypeError, match="same type"):
         robot.estimator(Start())

@@ -64,9 +64,13 @@ So the [marker sensor](../examples/phone/marker.py) lets undrift learn all three
 The whole robot, from [phone.py](../examples/phone/phone.py):
 
 ```py
-@sensor(dim=6, noise=0.01)
-def standing_still(x):
-    return np.concatenate([x.velocity_w(), x.angular_velocity_b])
+class StandingStill(Sensor):
+    dim = 6
+    noise = 0.01
+
+    @staticmethod
+    def h(x):
+        return np.concatenate([x.velocity_w(), x.angular_velocity_b])
 
 
 Robot(
@@ -81,9 +85,9 @@ Robot(
     ),
     GPS("/fix", at=MIDDLE, offset=1.5),
     Compass("/compass", bias_deg=10.0, bias_walk=0.01),
-    standing_still("/still"),
-    in_a_hand("/hand"),
-    walking_speed("/speed"),
+    StandingStill("/still"),
+    InAHand("/hand"),
+    WalkingSpeed("/speed"),
     Marker("/marker"),
     max_delay=3.0,
 )

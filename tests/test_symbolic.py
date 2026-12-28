@@ -2,9 +2,9 @@
 
 import numpy as np
 import pytest
-from test_sensors import SENSORS, busy_state
+from test_sensors import SENSORS, busy_state, sensor_with
 
-from undrift import DVL, Compass, FlatGround, Magnetometer, Vector, sensor, symbolic
+from undrift import DVL, Compass, FlatGround, Magnetometer, Sensor, Vector, symbolic
 
 BEACON = np.array([20.0, 40.0, -15.0])
 ALL = [
@@ -77,18 +77,24 @@ def test_built_in_sensors(s, without_imu):
 
 @pytest.mark.parametrize("function", FUNCTIONS, ids=lambda f: f.__name__)
 def test_own_functions(function):
-    s = sensor(dim=FUNCTIONS[function], noise=1.0)(function)("/own")
+    s = sensor_with(function, dim=FUNCTIONS[function])("/own")
     x = busy_state()
     H = symbolic.jacobian(s, x)
     np.testing.assert_allclose(H, s.numeric_jacobian(x), atol=1e-7)
 
 
 def test_errors_in_the_state():
-    @sensor(dim=1, noise=1.0, scale=Vector(1, start=0.1), offset=Vector(1, start=1.0))
-    def depth(x, scale, offset):
-        return -x.position_w()[2] * (1 + scale[0]) + offset[0]
+    class Depth(Sensor):
+        dim = 1
+        noise = 1.0
+        scale = Vector(1, start=0.1)
+        offset = Vector(1, start=1.0)
 
-    s = depth("/depth")
+        @staticmethod
+        def h(x, scale, offset):
+            return -x.position_w()[2] * (1 + scale[0]) + offset[0]
+
+    s = Depth("/depth")
     x = busy_state(FlatGround(), s)
     H = symbolic.jacobian(s, x)
     assert np.count_nonzero(H) > 2
@@ -142,7 +148,7 @@ def states(n):
 
 @pytest.mark.parametrize("function", [two_sides, several_conditions, root, stops_early])
 def test_decisions(function):
-    s, many = sensor(dim=1, noise=1.0)(function)("/own"), states(60)
+    s, many = sensor_with(function)("/own"), states(60)
     H = [symbolic.jacobian(s, many.pick(i)) for i in range(60)]  # exact, so none is None
     numeric = [s.numeric_jacobian(many.pick(i)) for i in range(60)]
     np.testing.assert_allclose(H, numeric, atol=1e-6)
@@ -151,13 +157,12 @@ def test_decisions(function):
 
 @pytest.mark.parametrize("function", [two_sides, several_conditions, root, stops_early])
 def test_decisions_in_many_states_at_once(function, monkeypatch):
-    s, many = sensor(dim=1, noise=1.0)(function)("/own"), states(60)
+    s, many = sensor_with(function)("/own"), states(60)
     Z = [s.expected(many.pick(i)) for i in range(60)]
     numeric = [s.numeric_jacobian(many.pick(i)) for i in range(60)]
     s(many)
     calls, expected = [], type(s).expected
     monkeypatch.setattr(type(s), "expected", lambda self, x: calls.append(1) or expected(self, x))
-    type(s).expected.function = expected.function
     np.testing.assert_allclose(s(many), Z, atol=1e-9)
     assert len(calls) <= len(symbolic._records[s].programs)  # one for each group
     np.testing.assert_allclose(s.jacobian(many), numeric, atol=1e-6)
@@ -177,7 +182,7 @@ def halves(x):
 
 
 def test_steps_do_not_hide_the_derivative():
-    s, many = sensor(dim=1, noise=1.0)(halves)("/own"), states(20)
+    s, many = sensor_with(halves)("/own"), states(20)
     for i in range(20):
         x = many.pick(i)
         exact = x.position_w() / np.sqrt(1 + x.position_w() @ x.position_w())
@@ -191,7 +196,7 @@ def test_too_many_ways_are_left_to_the_numeric_derivative():
             total, n = total + x.position_w()[1], n + 1
         return total
 
-    s, x = sensor(dim=1, noise=1.0)(steps)("/own"), busy_state()
+    s, x = sensor_with(steps)("/own"), busy_state()
     seen = []
     for n in range(20):
         x.vector[x.layout["position_w"].start - 3] = n + 0.5
@@ -205,11 +210,15 @@ def test_too_many_ways_are_left_to_the_numeric_derivative():
 def test_only_one_of_the_ways_cannot_be_recorded():
     import math
 
-    @sensor(dim=1, noise=1.0)
-    def half(x):
-        return math.sqrt(x.position_w()[0]) if x.position_w()[0] > 0 else x.position_w()[1]
+    class Half(Sensor):
+        dim = 1
+        noise = 1.0
 
-    s, many = half("/half"), states(60)
+        @staticmethod
+        def h(x):
+            return math.sqrt(x.position_w()[0]) if x.position_w()[0] > 0 else x.position_w()[1]
+
+    s, many = Half("/half"), states(60)
     right = [many.pick(i).position_w()[0] > 0 for i in range(60)]
     assert any(right) and not all(right)
     exact = [symbolic.jacobian(s, many.pick(i)) is not None for i in range(60)]
@@ -221,11 +230,15 @@ def test_only_one_of_the_ways_cannot_be_recorded():
 def test_a_threshold_that_moves_is_noticed():
     level = np.array([0.0])
 
-    @sensor(dim=1, noise=1.0)
-    def above(x):
-        return x.position_w()[2] if x.position_w()[2] > level[0] else 2 * x.position_w()[2]
+    class Above(Sensor):
+        dim = 1
+        noise = 1.0
 
-    s, x = above("/above"), busy_state()
+        @staticmethod
+        def h(x):
+            return x.position_w()[2] if x.position_w()[2] > level[0] else 2 * x.position_w()[2]
+
+    s, x = Above("/above"), busy_state()
     before = s.jacobian(x)
     level[0] = 1000.0 if x.position_w()[2] > 0 else -1000.0
     assert not np.allclose(s.jacobian(x), before)
@@ -255,7 +268,7 @@ def counts(x):
 
 @pytest.mark.parametrize("function", [other_library, loops, rounds, counts])
 def test_what_cannot_be_recorded_still_works(function):
-    s = sensor(dim=1, noise=1.0)(function)("/own")
+    s = sensor_with(function)("/own")
     x = busy_state()
     assert symbolic.jacobian(s, x) is None
     np.testing.assert_allclose(s.jacobian(x), s.numeric_jacobian(x))
@@ -275,11 +288,15 @@ def test_new_mounting_position_is_noticed():
 def test_moving_target_is_noticed():
     target = np.array([1.0, 2.0, 3.0])
 
-    @sensor(dim=1, noise=1.0)
-    def to_target(x):
-        return np.linalg.norm(x.position_w() - target)
+    class ToTarget(Sensor):
+        dim = 1
+        noise = 1.0
 
-    s, x = to_target("/target"), busy_state()
+        @staticmethod
+        def h(x):
+            return np.linalg.norm(x.position_w() - target)
+
+    s, x = ToTarget("/target"), busy_state()
     s.jacobian(x)
     target = np.array([-5.0, 0.0, 1.0])
     np.testing.assert_allclose(s.jacobian(x), s.numeric_jacobian(x), atol=1e-7)
@@ -291,11 +308,15 @@ def test_hidden_change_is_not_used():
     # The function reads something the record cannot know about.
     hidden = {"offset": 0.0}
 
-    @sensor(dim=1, noise=1.0)
-    def tricky(x):
-        return x.position_w()[0] * (1.0 + hidden["offset"])
+    class Tricky(Sensor):
+        dim = 1
+        noise = 1.0
 
-    s, x = tricky("/tricky"), busy_state()
+        @staticmethod
+        def h(x):
+            return x.position_w()[0] * (1.0 + hidden["offset"])
+
+    s, x = Tricky("/tricky"), busy_state()
     assert symbolic.jacobian(s, x) is not None
     hidden["offset"] = 1.0
     np.testing.assert_allclose(s.jacobian(x), s.numeric_jacobian(x), atol=1e-7)

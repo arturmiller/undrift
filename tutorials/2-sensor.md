@@ -1,8 +1,8 @@
 # 2. Sensors
 
-In undrift a sensor is one function: what should it measure if the robot is in state $`\mathbf{x}`$? It is the
-measurement equation from the textbook, $`\mathbf{z} = h(\mathbf{x}, \mathbf{b}) + \mathbf{n}`$. No Jacobian, no
-angles that jump from 180 to -180 degrees, no index into a matrix. This tutorial shows why that is enough. It walks
+In undrift a sensor is a small class with one formula, `h`: what should it measure if the robot is in state
+$`\mathbf{x}`$? It is the measurement equation from the textbook,
+$`\mathbf{z} = h(\mathbf{x}, \mathbf{b}) + \mathbf{n}`$. No Jacobian, no angles that jump from 180 to -180 degrees, no index into a matrix. This tutorial shows why that is enough. It walks
 through the code of all ten sensors that undrift has, with the formulas behind it. At the end you
 [make your own](#make-your-own).
 
@@ -132,7 +132,7 @@ difference: 30 degrees
 
 Not 380, and not -330. Nobody had to think of it.
 
-## Why one function is enough
+## Why one formula is enough
 
 A Kalman filter needs two things from a sensor: the measurement to expect, $`h(\mathbf{x})`$, and the Jacobian
 $`\mathbf{H}`$, which says how it changes if the state is slightly different. "Slightly different" is what $`\boxplus`$
@@ -154,8 +154,8 @@ class Mounted:
         return self.numeric_jacobian(x) if H is None else H
 ```
 
-`symbolic.jacobian` calls your function with symbols instead of numbers, and so gets the formula that it computes. It
-differentiates that step by step with the chain rule. Take a [GPS](#gps), whose function is only
+`symbolic.jacobian` calls `h` with symbols instead of numbers, and so gets the formula that it computes. It
+differentiates that step by step with the chain rule. Take a [GPS](#gps), whose `h` is only
 `return x.position_w(at)`. As a formula, that is
 
 ```math
@@ -185,7 +185,7 @@ exact and fast, and you can [look at it](#look-at-the-equations) for every senso
 
 ### If there is no formula
 
-undrift cannot read every function, for example not one that calls another library. Then `H` is `None` in the code above,
+undrift cannot read every `h`, for example not one that calls another library. Then `H` is `None` in the code above,
 and the numeric derivative takes over, with one column for each direction in which the state can change:
 
 ```py
@@ -203,21 +203,35 @@ class Mounted:
         return H
 ```
 
-This works for every sensor, because it uses nothing but `expected`, which is $`h`$, and `plus`. But it is slower, as it
-calls your function twice for each column, and not quite exact. undrift also uses it as a check: if your function decides
+This works for every sensor, because it uses nothing but `expected`, which calls `h`, and `plus`. But it is slower, as it
+calls `h` twice for each column, and not quite exact. undrift also uses it as a check: if `h` decides
 something from the state, for example with `if`, the exact derivative is only used once it has agreed with the numeric one.
 
-### What is in the function, and what is not
+### What is in the formula, and what is not
 
-Here `expected` is what comes out of your function. The physics is in the function, the statistics are in the decorator
-above it:
+The physics is in `h`, the statistics are above it in the class:
 
 | In a paper | In undrift |
 |---|---|
-| $`\mathbf{z} = h(\mathbf{x}, \mathbf{b}) + \mathbf{n}`$ | the function, with $`\mathbf{x}`$ and the errors $`\mathbf{b}`$ as arguments |
-| $`\mathbf{n} \sim N(\mathbf{0}, \mathbf{R})`$ | `noise` in the decorator, as standard deviation, and `dim`, the number of values |
-| $`\mathbf{b}_0 \sim N(\mathbf{0}, \mathbf{P}_0)`$ | `Vector(..., start=...)` in the decorator, or when the sensor is made |
-| $`\dot{\mathbf{b}} = \mathbf{n}_b`$ | `Vector(..., drift=...)` in the decorator |
+| $`\mathbf{z} = h(\mathbf{x}, \mathbf{b}) + \mathbf{n}`$ | `h`, with $`\mathbf{x}`$ and the errors $`\mathbf{b}`$ as arguments |
+| $`\mathbf{n} \sim N(\mathbf{0}, \mathbf{R})`$ | `noise = ...`, as standard deviation, and `dim = ...`, the number of values |
+| $`\mathbf{b}_0 \sim N(\mathbf{0}, \mathbf{P}_0)`$ | `Vector(..., start=...)` in the class, or when the sensor is made |
+| $`\dot{\mathbf{b}} = \mathbf{n}_b`$ | `Vector(..., drift=...)` in the class |
+
+`h` is a `@staticmethod`, so it has no `self`. What it computes depends on nothing but its arguments, as in the formula.
+All sensors are derived from `Sensor`, and that is where `h` gets them from, by their names:
+
+```py
+# sensors/base.py
+class Sensor(Mounted):
+    ...
+    def expected(self, x) -> np.ndarray:
+        given = {name: getattr(self, name) for name in self.arguments}
+        errors = {name: x[part] for name, part in given.items() if isinstance(part, Vector)}
+        return np.atleast_1d(self.h(x, **{**given, **errors}))
+```
+
+`at` is the `self.at` of the sensor, and for an error it is the value in the state $`\mathbf{x}`$.
 
 Now the ten sensors that exist.
 
@@ -227,9 +241,15 @@ Measures where its antenna is.
 
 ```py
 # sensors/gps.py
-@sensor(dim=3, noise=(0.5, 0.5, 1.0), offset=Vector(3, lasts=60))
-def antenna_position(x, at, offset):
-    return x.position_w(at) + offset
+class GPS(Sensor):
+    dim = 3
+    noise = (0.5, 0.5, 1.0)
+    offset = Vector(3, lasts=60)
+
+    @staticmethod
+    def h(x, at, offset):
+        return x.position_w(at) + offset
+    ...
 ```
 
 ```math
@@ -242,21 +262,20 @@ h(\mathbf{x}) = \mathbf{p}_w + \mathbf{C}_{wb} \, \mathbf{r}_b + \mathbf{o}_w
 
 - $`\mathbf{r}_b`$ is `at`, the place of the antenna on the robot. $`\mathbf{C}_{wb} \mathbf{r}_b`$ turns it into the world, and
   `x.position_w` does both.
-- $`\mathbf{H}`$ is not in the code. It is the one [derived above](#why-one-function-is-enough).
+- $`\mathbf{H}`$ is not in the code. It is the one [derived above](#why-one-formula-is-enough).
   $`\mathbf{H}_{\mathbf{C}_{wb}}`$ is not zero, so an antenna beside the centre also says something about the orientation.
-- $`\mathbf{o}_w`$ is an error that stays for a while. A `Vector` in the decorator is something that the sensor *brings
-  into the state*: three more values, which the function gets as an argument of the same name. $`\boxplus`$,
+- $`\mathbf{o}_w`$ is an error that stays for a while. A `Vector` in the class is something that the sensor *brings
+  into the state*: three more values, which `h` gets as an argument of the same name. $`\boxplus`$,
   $`\mathbf{H}`$ and the filter handle them from there. Without the sensor they are gone.
 - It is switched off until you ask for it, for example with `GPS("/fix", at=..., offset=5.0)`. Until then it is zero and
   not in the state.
 
-How does this function become `GPS`? In two steps. First, `@sensor` turns it into a class. From then on
-`antenna_position` is no longer a function but a type of sensor, with its noise, its Jacobian and its offset. It could
-be used as it is. Second, `GPS` is derived from it, and adds what is not part of the formula:
+This would already be a complete sensor. The rest of the class is what is not part of the formula:
 
 ```py
 # sensors/gps.py
-class GPS(antenna_position):
+class GPS(Sensor):
+    ...
     def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
         size = (offset, offset, 2 * offset) if np.ndim(offset) == 0 else offset
         offset = Vector(3, start=size, lasts=offset_lasts)
@@ -288,9 +307,13 @@ Measures how far it is below the surface.
 
 ```py
 # sensors/depth.py
-@sensor(dim=1, noise=0.05)
-def Depth(x, at):
-    return -x.position_w(at)[2:]
+class Depth(Sensor):
+    dim = 1
+    noise = 0.05
+
+    @staticmethod
+    def h(x, at):
+        return -x.position_w(at)[2:]
 ```
 
 ```math
@@ -327,9 +350,9 @@ z = \frac{P - P_0}{\rho \, g}
 \sigma_z = \frac{\sigma_P}{\rho \, g}
 ```
 
-There is no function of its own, because $`h`$ is that of `Depth`. Only the *message* is converted, in `read`: the pressure $`P_0`$
-at the surface is taken off, and the rest is divided by the pressure of one metre of water, `per_metre`. The noise is
-divided by the same factor, and as `R` is a variance, by its square.
+`Pressure` is derived from `Depth`, so it has the same $`h`$ and needs none of its own. Only the *message* is
+converted, in `read`: the pressure $`P_0`$ at the surface is taken off, and the rest is divided by the pressure of one
+metre of water, `per_metre`. The noise is divided by the same factor, and as `R` is a variance, by its square.
 
 **Message:** pascal, including the pressure of the air.
 
@@ -339,16 +362,17 @@ Sends sound to the sea floor and measures how fast the vehicle moves over it.
 
 ```py
 # sensors/dvl.py
-@sensor(
-    dim=3,
-    noise=0.02,
-    tilt=Vector(3, drift=1e-6),
-    scale=Vector(1, drift=2e-5),
-    bias=Vector(3, drift=1e-4),
-)
-def DVL(x, at, C_bs, tilt, scale, bias):
-    v_s = C_bs.T @ x.velocity_b(at)
-    return (1 + scale) * (so3_exp(tilt) @ v_s) + bias
+class DVL(Sensor):
+    dim = 3
+    noise = 0.02
+    tilt = Vector(3, drift=1e-6)
+    scale = Vector(1, drift=2e-5)
+    bias = Vector(3, drift=1e-4)
+
+    @staticmethod
+    def h(x, at, C_bs, tilt, scale, bias):
+        v_s = C_bs.T @ x.velocity_b(at)
+        return (1 + scale) * (so3_exp(tilt) @ v_s) + bias
 ```
 
 Without the errors in the last line, which are zero until you switch them on, this is
@@ -402,15 +426,18 @@ A DVL that only sees forward. With `yaw_rate=True` it also measures the turn rat
 
 ```py
 # sensors/wheels.py
-@sensor(dim=1, noise=0.03, scale=Vector(1, drift=1e-4))
-def wheel_speed(x, at, C_bs, scale, yaw_rate=False):
-    speed = (1 + scale) * (C_bs.T @ x.velocity_b(at))[:1]
-    if not yaw_rate:
-        return speed
-    return np.append(speed, C_bs[:, 2] @ x.angular_velocity_b)
+class Wheels(Sensor):
+    dim = 1
+    noise = 0.03
+    scale = Vector(1, drift=1e-4)
 
+    @staticmethod
+    def h(x, at, C_bs, scale, yaw_rate=False):
+        speed = (1 + scale) * (C_bs.T @ x.velocity_b(at))[:1]
+        if not yaw_rate:
+            return speed
+        return np.append(speed, C_bs[:, 2] @ x.angular_velocity_b)
 
-class Wheels(wheel_speed):
     def __init__(self, topic, at=None, rpy_deg=None, noise=None, yaw_rate=False, scale=0.0):
         if yaw_rate:
             self.dim, self.noise = 2, (0.03, 0.02)
@@ -423,8 +450,8 @@ h(\mathbf{x}) = \begin{pmatrix} \mathbf{e}_x^\top \, \mathbf{C}_{bs}^\top \left(
 
 `[:1]` picks the first value, in the formula $`\mathbf{e}_x^\top`$. The second row is the turn rate around the
 vertical axis of the sensor. `yaw_rate` is a *setting*: an argument with a default, which stays the same while the robot
-drives. With it there are two values instead of one, each with its own noise, and that is all that the class `Wheels`
-adds. The factor $`1 + s`$ of `scale` is left out in the formula.
+drives. With it there are two values instead of one, each with its own noise, and that is all that `__init__`
+takes care of. The factor $`1 + s`$ of `scale` is left out in the formula.
 
 **Message:** speed in m/s, then the turn rate in rad/s, positive to the left.
 
@@ -434,9 +461,14 @@ A sensor without a device: wheels roll forward, but not sideways and not up.
 
 ```py
 # sensors/no_side_slip.py
-@sensor(dim=2, noise=0.03, every=0.1)
-def NoSideSlip(x, at):
-    return x.velocity_b(at)[1:]
+class NoSideSlip(Sensor):
+    dim = 2
+    noise = 0.03
+    every = 0.1
+
+    @staticmethod
+    def h(x, at):
+        return x.velocity_b(at)[1:]
 ```
 
 ```math
@@ -458,9 +490,15 @@ is up.
 
 ```py
 # sensors/flat_ground.py
-@sensor(dim=2, noise=0.04, every=0.5, gives_level=True)
-def FlatGround(x):
-    return x.C_wb[2, :2]  # the forward and left axes point neither up nor down
+class FlatGround(Sensor):
+    dim = 2
+    noise = 0.04
+    every = 0.5
+    gives_level = True
+
+    @staticmethod
+    def h(x):
+        return x.C_wb[2, :2]  # the forward and left axes point neither up nor down
 ```
 
 ```math
@@ -481,9 +519,15 @@ Measures the magnetic field of the earth, and so tells where north is.
 
 ```py
 # sensors/magnetometer.py
-@sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
-def magnetic_field(x, C_bs, bias, field_w=(0.0, 1.0, 0.0)):
-    return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
+class Magnetometer(Sensor):
+    dim = 3
+    noise = 0.02
+    bias = Vector(3, drift=1e-4)
+
+    @staticmethod
+    def h(x, C_bs, bias, field_w=(0.0, 1.0, 0.0)):
+        return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
+    ...
 ```
 
 ```math
@@ -493,8 +537,8 @@ h(\mathbf{x}) = \mathbf{C}_{bs}^\top \left(\mathbf{C}_{wb}^\top \mathbf{m}_w + \
 ```
 
 - $`\mathbf{B}_w`$ is `field`, the field of the earth at this place as east, north and up. Only its direction $`\mathbf{m}_w`$
-  matters, so the class `Magnetometer`, which is derived from this function, divides `field` and every message by
-  $`\left\lVert \mathbf{B}_w \right\rVert`$. $`\mathbf{C}_{wb}^\top \mathbf{m}_w`$ is the direction as seen from the robot.
+  matters, so the rest of the class divides `field` and every message by $`\left\lVert \mathbf{B}_w \right\rVert`$.
+  $`\mathbf{C}_{wb}^\top \mathbf{m}_w`$ is the direction as seen from the robot.
 - $`\mathbf{b}_b`$ is the field of the robot itself, of its motors and its iron. It turns with the robot, so it is added
   after $`\mathbf{C}_{wb}^\top`$. That one difference lets the filter tell both apart as soon as the robot turns.
 - With `bias=0.05` it is part of the state, about 5 percent of the earth's field at the start, and may drift slowly.
@@ -508,13 +552,15 @@ A device that has already computed a heading.
 
 ```py
 # sensors/compass.py
-@sensor(dim=2, noise=0.02, bias=Vector(1, drift=1e-5))
-def heading(x, bias):
-    angle = x.yaw + bias[0]
-    return np.array([np.cos(angle), np.sin(angle)])  # so there is no jump at 180 degrees
+class Compass(Sensor):
+    dim = 2
+    noise = 0.02
+    bias = Vector(1, drift=1e-5)
 
-
-class Compass(heading):
+    @staticmethod
+    def h(x, bias):
+        angle = x.yaw + bias[0]
+        return np.array([np.cos(angle), np.sin(angle)])  # so there is no jump at 180 degrees
     ...
     def read(self, value, covariance=None):
         if covariance is not None:
@@ -541,23 +587,24 @@ between them, so the noise stays what it was. $`b`$ is a constant error, for exa
 ## IMU
 
 The exception. An IMU measures the turn rate $`\boldsymbol{\omega}_{m,b}`$ and the acceleration $`\mathbf{a}_{m,b}`$ a hundred
-times per second or more, and undrift does not correct the state with them but moves it forward. So its function goes
-the other way: it gets what was measured, and takes the errors out.
+times per second or more, and undrift does not correct the state with them but moves it forward. So its formula goes
+the other way: it gets what was measured, and returns it `without_errors`.
 
 ```py
 # sensors/imu.py
-@imu(
-    gyro_noise=2e-4,
-    accel_noise=1.5e-3,
-    gyro_bias=Vector(3, start=2e-3, drift=1e-5),
-    accel_bias=Vector(3, start=5e-2, drift=1e-4),
-    gyro_scale=Vector(3, drift=1e-6),
-    accel_scale=Vector(3, drift=1e-6),
-    gyro_tilt=Vector(3, drift=1e-7),
-)
-def IMU(gyro_b, accel_b, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
-    turn_rate_b = so3_exp(gyro_tilt).T @ ((gyro_b - gyro_bias) / (1 + gyro_scale))
-    return turn_rate_b, (accel_b - accel_bias) / (1 + accel_scale)
+class IMU(InertialUnit):
+    gyro_noise = 2e-4
+    accel_noise = 1.5e-3
+    gyro_bias = Vector(3, start=2e-3, drift=1e-5)
+    accel_bias = Vector(3, start=5e-2, drift=1e-4)
+    gyro_scale = Vector(3, drift=1e-6)
+    accel_scale = Vector(3, drift=1e-6)
+    gyro_tilt = Vector(3, drift=1e-7)
+
+    @staticmethod
+    def without_errors(gyro_b, accel_b, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
+        turn_rate_b = so3_exp(gyro_tilt).T @ ((gyro_b - gyro_bias) / (1 + gyro_scale))
+        return turn_rate_b, (accel_b - accel_bias) / (1 + accel_scale)
 ```
 
 ```math
@@ -567,7 +614,7 @@ def IMU(gyro_b, accel_b, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_ti
 ```
 
 undrift has already turned the reading from the axes of the device into those of the robot, so everything here is in b, the
-errors as well. They are declared as for every other sensor. The two biases have a `start` in the decorator, so they are
+errors as well. They are declared as for every other sensor. The two biases have a `start` in the class, so they are
 switched on, because every IMU has them. The others are off, until you give them a size:
 
 - `gyro_scale=0.01` and `accel_scale=0.01`: each axis may show about 1 percent too much or too little.
@@ -606,7 +653,7 @@ f(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{wb} \exp\left(\left[\boldsymbol{\ome
 \mathbf{a}_w = \mathbf{C}_{wb} \, \mathbf{a}_b + \mathbf{g}_w
 ```
 
-- `corrected` calls the function of the IMU with the reading and the errors in the state.
+- `corrected` calls `without_errors` with the reading and the errors in the state.
 - `a_w`: the acceleration without its errors, turned into the world, plus gravity. At rest an accelerometer shows 9.81
   upwards, and the sum is zero.
 - The velocity grows by $`\mathbf{a}_w \Delta t`$, the position by the way that belongs to it.
@@ -626,19 +673,24 @@ What a filter does with $`\mathbf{F}`$ and $`\mathbf{H}`$ is the topic of the [n
 **Message:** turn rate around x, y and z in rad/s, then acceleration in m/s². Several IMUs are averaged into one,
 with one common set of errors in the axes of the robot. They have to be of the same type.
 
-Your own IMU is a function, too, with `@imu` instead of `@sensor`. One whose temperature changes the bias of the gyro
-quickly, and whose accelerometer is known to be good:
+Your own IMU is a class, too, derived from `InertialUnit` instead of `Sensor`. One whose temperature
+changes the bias of the gyro quickly, and whose accelerometer is known to be good:
 
 ```python
-from undrift import Vector, imu
+from undrift import InertialUnit, Vector
 
 
-@imu(gyro_noise=2e-4, accel_noise=1e-3, gyro_bias=Vector(3, start=5e-3, drift=1e-3))
-def warm_imu(gyro_b, accel_b, gyro_bias):
-    return gyro_b - gyro_bias, accel_b
+class WarmIMU(InertialUnit):
+    gyro_noise = 2e-4
+    accel_noise = 1e-3
+    gyro_bias = Vector(3, start=5e-3, drift=1e-3)
+
+    @staticmethod
+    def without_errors(gyro_b, accel_b, gyro_bias):
+        return gyro_b - gyro_bias, accel_b
 
 
-robot = Robot(warm_imu("/imu", at=(0, 0, 0)), GPS("/fix", at=(0.6, 0.0, 0.8)))
+robot = Robot(WarmIMU("/imu", at=(0, 0, 0)), GPS("/fix", at=(0.6, 0.0, 0.8)))
 ```
 
 ## Make your own
@@ -650,17 +702,21 @@ h(\mathbf{x}) = \left\lVert \mathbf{p}_w - \mathbf{p}_{\mathrm{beacon},w} \right
 ```
 
 ```python
-from undrift import sensor
+from undrift import Sensor
 
 BEACON_W = np.array([20.0, 5.0, 1.0])  # east, north, up, in metres
 
 
-@sensor(dim=1, noise=0.1)
-def distance(x):
-    return np.linalg.norm(x.position_w() - BEACON_W)
+class Distance(Sensor):
+    dim = 1
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        return np.linalg.norm(x.position_w() - BEACON_W)
 ```
 
-That is all. The function is the formula.
+That is all: how many values, how noisy, and the formula.
 
 ### Try it without hardware
 
@@ -689,11 +745,11 @@ def vehicle():
 
 print(f"IMU and GPS:    {largest_error(vehicle()):.1f} m")
 
-with_beacon = vehicle().add(distance("/beacon"))
+with_beacon = vehicle().add(Distance("/beacon"))
 print(f"with a beacon:  {largest_error(with_beacon):.1f} m")
 ```
 
-`distance("/beacon")` makes a sensor that listens to the topic `/beacon`. The result:
+`Distance("/beacon")` makes a sensor that listens to the topic `/beacon`. The result:
 
 ```
 IMU and GPS:    15.1 m
@@ -701,15 +757,19 @@ with a beacon:  3.7 m
 ```
 
 One distance puts the robot on a circle, but not on a point. A second beacon helps. An argument with a default is a
-setting, so one function is enough for any number of beacons:
+setting, so one class is enough for any number of beacons:
 
 ```python
-@sensor(dim=1, noise=0.1)
-def distance_to(x, place_w=BEACON_W):
-    return np.linalg.norm(x.position_w() - place_w)
+class DistanceTo(Sensor):
+    dim = 1
+    noise = 0.1
+
+    @staticmethod
+    def h(x, place_w=BEACON_W):
+        return np.linalg.norm(x.position_w() - place_w)
 
 
-with_two = with_beacon.add(distance_to("/other_beacon", place_w=(-30.0, 60.0, 2.0)))
+with_two = with_beacon.add(DistanceTo("/other_beacon", place_w=(-30.0, 60.0, 2.0)))
 print(f"with two:       {largest_error(with_two):.1f} m")
 ```
 
@@ -723,10 +783,10 @@ with two:       0.7 m
 print(with_beacon.explain(start))
 ```
 
-Among others, this prints what undrift has made of your function, with its derivative **H**:
+Among others, this prints what undrift has made of your `h`, with its derivative **H**:
 
 ```
-distance: /beacon
+Distance: /beacon
 -----------------
     d = p_w - BEACON_W
     h(x) = ‖d‖
@@ -750,60 +810,70 @@ have found a mistake before the robot has.
 | `x.position_w(at)` | position in the world of a point on the robot, given as (forward, left, up) |
 | `x.velocity_w(at)`, `x.velocity_b(at)` | velocity of that point, in the axes of the world or of the robot |
 
-And these are the arguments that the function can ask for, besides `x`:
+And these are the arguments that `h` can ask for, besides `x`:
 
 | Argument | Meaning |
 |---|---|
 | `at` | mounting position. Comes from `at=` when the sensor is made, or from TF |
 | `C_bs` | matrix that turns from s to b. Comes from `rpy_deg=`, or from TF. `C_bs.T @ v_b` turns a vector of the robot into the axes of the sensor |
-| the name of a `Vector` in the decorator | an error that the filter estimates, or zero if it is switched off |
+| the name of a `Vector` in the class | an error that the filter estimates, or zero if it is switched off |
 | any other name, with a default | a setting |
 
-If names do not fit together, undrift says so as soon as the function is defined.
+If names do not fit together, undrift says so as soon as the class is defined, also if `@staticmethod` is missing.
 
 ### Three things that real sensors do
 
 **They are not in the middle of the robot.** Ask for the point where the sensor is:
 
 ```python
-@sensor(dim=1, noise=0.1)
-def distance_of_antenna(x, at):
-    return np.linalg.norm(x.position_w(at) - BEACON_W)
+class DistanceOfAntenna(Sensor):
+    dim = 1
+    noise = 0.1
+
+    @staticmethod
+    def h(x, at):
+        return np.linalg.norm(x.position_w(at) - BEACON_W)
 
 
-distance_of_antenna("/beacon", at=(0.5, 0.0, 1.2))
+DistanceOfAntenna("/beacon", at=(0.5, 0.0, 1.2))
 ```
 
-**They have errors that stay.** Name the error in the decorator, and use it in the function. Here the distance may always
+**They have errors that stay.** Name the error in the class, and use it in `h`. Here the distance may always
 be too long or too short:
 
 ```python
-from undrift import Vector
+class DistanceWithOffset(Sensor):
+    dim = 1
+    noise = 0.1
+    offset = Vector(1, drift=0.001)
+
+    @staticmethod
+    def h(x, offset):
+        return np.linalg.norm(x.position_w() - BEACON_W) + offset
 
 
-@sensor(dim=1, noise=0.1, offset=Vector(1, drift=0.001))
-def distance_with_offset(x, offset):
-    return np.linalg.norm(x.position_w() - BEACON_W) + offset
-
-
-distance_with_offset("/beacon")  # without an offset
-distance_with_offset("/beacon", offset=0.5)  # about half a metre, and undrift finds it along the way
+DistanceWithOffset("/beacon")  # without an offset
+DistanceWithOffset("/beacon", offset=0.5)  # about half a metre, and undrift finds it along the way
 ```
 
 When it is switched on, the offset is part of the state, and `x["/beacon offset"]` is its value. `drift` is how much it
 wanders: a random walk per square root of second. For errors that come and go use `Vector(1, lasts=60)` instead: always
-about equally large, but a different one after a minute. If an error is always there, give it its size in the decorator,
+about equally large, but a different one after a minute. If an error is always there, give it its size in the class,
 with `start=0.5`.
 
 **They measure angles.** 179 and -179 degrees are nearly the same, but their difference is not. So use cosine and
-sine, in the function and in the message. This is a camera that sees the beacon to its side:
+sine, in `h` and in the message. This is a camera that sees the beacon to its side:
 
 ```python
-@sensor(dim=2, noise=0.05)
-def direction(x):
-    to_beacon_b = x.C_wb.T @ (BEACON_W - x.position_w())
-    angle = np.arctan2(to_beacon_b[1], to_beacon_b[0])
-    return np.array([np.cos(angle), np.sin(angle)])
+class Direction(Sensor):
+    dim = 2
+    noise = 0.05
+
+    @staticmethod
+    def h(x):
+        to_beacon_b = x.C_wb.T @ (BEACON_W - x.position_w())
+        angle = np.arctan2(to_beacon_b[1], to_beacon_b[0])
+        return np.array([np.cos(angle), np.sin(angle)])
 ```
 
 ### Use it on your robot
@@ -833,7 +903,7 @@ for estimate in estimator.process(message):
   left out: is the noise larger than you said, or is a sign or an axis wrong?
 - `track.events` says if a sensor was ignored for a longer time, and why.
 - You do not know the noise? Start with a large one. Too much costs a little accuracy, too little does more harm.
-- An `if` or a `while` on the state is fine. undrift derives each way through your function exactly, as soon as a state
+- An `if` or a `while` on the state is fine. undrift derives each way through `h` exactly, as soon as a state
   takes it. Only right where two ways meet, the derivative is that of one side.
 - Use the functions of NumPy. undrift cannot look into others, such as `math.sqrt`, nor into `int(...)` of the state. The
   sensor still works, but with a numeric derivative, which is slower.

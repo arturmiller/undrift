@@ -1,4 +1,4 @@
-"""What all sensors have in common, and :func:`sensor` to make one from a function."""
+"""What all sensors have in common. Derive your own from :class:`Sensor`."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 import numpy as np
 
 from .. import symbolic
-from ..parts import Vector
+from ..parts import Vector, declared_in
 from ..state import rotation_from_rpy
 
 
@@ -89,16 +89,91 @@ class Mounted:
 
 
 class Sensor(Mounted):
-    """Base class for corrections. Subclasses set ``dim`` and implement :meth:`expected`."""
+    """Base class of all sensors that correct the state.
 
-    noise = 1.0
+    A sensor is a class with a formula ``h``. It gets the state and returns what the sensor
+    should measure::
+
+        class MyDepth(Sensor):
+            dim = 1  # number of values
+            noise = 0.05  # standard deviation, one number or one for each value
+
+            @staticmethod
+            def h(x):
+                return -x.position_w()[2]
+
+        robot.add(MyDepth("/my_depth"))
+
+    It can ask for more by the names of its arguments:
+
+    - ``at`` is the mounting position and ``C_bs`` the rotation from the sensor to the robot.
+      They come from ``at`` and ``rpy_deg`` when the sensor is made, or from TF.
+    - Errors that the filter estimates are declared in the class, as a :class:`~undrift.Vector`.
+      They are switched off until they get a size, there or when the sensor is made.
+    - Everything else needs a default and is a setting, which can be changed as well::
+
+        class MyDepth(Sensor):
+            dim = 1
+            noise = 0.05
+            offset = Vector(1, drift=1e-3)
+
+            @staticmethod
+            def h(x, at, offset, surface=0.0):
+                return surface - x.position_w(at)[2] + offset
+
+        robot.add(MyDepth("/my_depth", at=(0, 0, 0.1), offset=0.5, surface=12.0))
+
+    ``gives_level = True`` says that it tells roll and pitch, which a robot without an IMU needs.
+    With ``every = 0.5`` it is not a device but knowledge: something that is always about zero,
+    and is applied every so many seconds.
+
+    If a message has to be converted, override :meth:`read`. If the formula needs more than its
+    arguments, override :meth:`expected` instead of writing ``h``.
+    """
+
+    noise = None
     gives_level = False  # does it tell roll and pitch? Needed if there is no IMU
+    h = None  # the formula, a static method
+    arguments: tuple = ()  # what it wants besides the state
+    uses: tuple = ("at", "C_bs")  # which of these two are among them
+    settings: dict = {}  # those with a default
 
-    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None, **brings):
-        super().__init__(topic, at, rpy_deg, **brings)
-        self.fixed_noise = noise is not None
+    def __init_subclass__(cls, **options):
+        super().__init_subclass__(**options)
+        if cls.h is not None:
+            cls.arguments, cls.uses, cls.settings = _arguments(cls, "h", "the state x")
+            cls.needs_mount = bool(cls.uses)
+
+    def __init__(self, topic=None, at=None, rpy_deg=None, noise=None, **options):
+        kind = type(self).__name__
+        if self.h is None and type(self).expected is Sensor.expected:
+            raise TypeError(f"{kind} has no formula. Add a @staticmethod h(x) to the class.")
+        if not self.dim:
+            raise TypeError(f"{kind}: how many values does it measure? Add dim = ... to the class.")
         std = self.noise if noise is None else noise
+        if std is None:
+            raise TypeError(f"{kind}: how large is its noise? Add noise = ... to the class.")
+        if hasattr(self, "every"):  # knowledge has no messages, so it needs no topic
+            topic = topic or re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", kind).lower()
+            self.every = options.pop("every", self.every)
+            self.value = np.zeros(self.dim)
+        if not isinstance(topic, str):
+            raise TypeError(f"{kind} needs the topic of its messages, such as '/{kind.lower()}'.")
+        if at is not None and not self.uses:
+            raise TypeError(f"{kind} does not use where it is mounted, so 'at' has no effect.")
+        if rpy_deg is not None and "C_bs" not in self.uses:
+            raise TypeError(f"{kind} does not use how it is turned, so 'rpy_deg' has no effect.")
+        for name, value in self.settings.items():
+            setattr(self, name, _numbers(options.pop(name, value)))
+        super().__init__(topic, at, (0.0, 0.0, 0.0) if rpy_deg is None else rpy_deg, **options)
+        self.fixed_noise = noise is not None
         self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
+
+    def expected(self, x) -> np.ndarray:
+        """The noise-free measurement in state ``x``: calls ``h`` with all that it asks for."""
+        given = {name: getattr(self, name) for name in self.arguments}
+        errors = {name: x[part] for name, part in given.items() if isinstance(part, Vector)}
+        return np.atleast_1d(self.h(x, **{**given, **errors}))
 
     def read(self, value, covariance=None):
         """Measurement and covariance from a message, or None if it holds no measurement."""
@@ -115,42 +190,42 @@ class Sensor(Mounted):
         return z
 
 
-class _FunctionSensor(Sensor):
-    """Base class of what :func:`sensor` makes."""
-
-    uses = ()  # which of "at" and "C_bs" the function wants
-    settings: dict = {}  # its other arguments with their defaults
-    applied_every = None  # seconds, for knowledge
-
-    def __init__(self, topic=None, at=None, rpy_deg=None, noise=None, **options):
-        kind = type(self).__name__
-        if self.applied_every is not None:  # no messages, so it needs no topic
-            topic = topic or re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", kind).lower()
-            self.every = options.pop("every", self.applied_every)
-            self.value = np.zeros(self.dim)
-        if not isinstance(topic, str):
-            raise TypeError(f"{kind} needs the topic of its messages, such as '/{kind.lower()}'.")
-        if at is not None and not self.uses:
-            raise TypeError(f"{kind} does not use where it is mounted, so 'at' has no effect.")
-        if rpy_deg is not None and "C_bs" not in self.uses:
-            raise TypeError(f"{kind} does not use how it is turned, so 'rpy_deg' has no effect.")
-        for name, value in self.settings.items():
-            setattr(self, name, _numbers(options.pop(name, value)))
-        rpy_deg = (0.0, 0.0, 0.0) if rpy_deg is None else rpy_deg
-        super().__init__(topic, at, rpy_deg, noise, **options)
-
-
 class InertialUnit(Mounted):
-    """Base class of what :func:`imu` makes: a gyroscope and an accelerometer.
+    """Base class of all IMUs: a gyroscope and an accelerometer.
 
-    It drives the prediction, see :mod:`undrift.motion`. So :meth:`expected` goes the other way
-    than that of a sensor: from what was measured to the true turn rate and acceleration.
+    They drive the prediction, see :mod:`undrift.motion`. So the formula goes the other way than
+    ``h`` of a sensor. It gets the reading and the errors, and returns the true turn rate and
+    acceleration::
+
+        class MyIMU(InertialUnit):
+            gyro_noise = 2e-4  # per square root of hertz
+            accel_noise = 1.5e-3
+            gyro_bias = Vector(3, start=2e-3, drift=1e-5)
+
+            @staticmethod
+            def without_errors(gyro_b, accel_b, gyro_bias):
+                return gyro_b - gyro_bias, accel_b
+
+        robot.add(MyIMU("/imu", at=(0, 0, 0)))
+
+    The errors are declared as in a :class:`Sensor`. Everything is in the axes of the robot,
+    because several IMUs are averaged first. They share one common set of errors, and have to be
+    of the same type.
     """
 
     dim = 6
     readings = ("gyro_b", "accel_b")
-    usual_noise = (0.0, 0.0)
+    gyro_noise = accel_noise = None
+    without_errors = None  # the formula, a static method
     concerns: dict = {}  # name of each error: 0 if the turn rate depends on it, otherwise 1
+
+    def __init_subclass__(cls, **options):
+        super().__init_subclass__(**options)
+        if cls.without_errors is not None:
+            _, uses, settings = _arguments(cls, "without_errors", "gyro and accel")
+            for name in (*uses, *settings):
+                raise TypeError(f"{cls.__name__}: without_errors cannot have '{name}'.")
+            cls.concerns = _concerns(cls)
 
     def __init__(
         self,
@@ -161,18 +236,30 @@ class InertialUnit(Mounted):
         accel_noise=None,
         **errors,
     ):
+        kind = type(self).__name__
+        if self.without_errors is None:
+            raise TypeError(f"{kind} has no formula. Add a @staticmethod without_errors.")
         super().__init__(topic, at, rpy_deg, **errors)
-        noise = zip((gyro_noise, accel_noise), self.usual_noise, strict=True)
-        self.noise = np.array([usual if own is None else own for own, usual in noise])
+        noise = [
+            self.gyro_noise if gyro_noise is None else gyro_noise,
+            self.accel_noise if accel_noise is None else accel_noise,
+        ]
+        if None in noise:
+            raise TypeError(f"{kind} needs gyro_noise = ... and accel_noise = ... in the class.")
+        self.noise = np.array(noise)
         self.gyro_b, self.accel_b = np.zeros(3), np.zeros(3)  # what is to be corrected
 
     def errors(self, x) -> dict:
         """The errors in state ``x``, by the names of the arguments."""
         return {name: x[getattr(self, name)] for name in self.concerns}
 
+    def expected(self, x) -> np.ndarray:
+        """The true turn rate and acceleration, for the last reading."""
+        return np.concatenate(self.without_errors(self.gyro_b, self.accel_b, **self.errors(x)))
+
     def turn_rate_b(self, x):
         """That of the robot, from the last reading of the gyro in the state."""
-        return self.correct(x.gyro_b, _UNKNOWN, self.errors(x))[0]
+        return self.without_errors(x.gyro_b, _UNKNOWN, **self.errors(x))[0]
 
     def corrected(self, x, gyro_b, accel_b):
         """Turn rate and acceleration in one state, or in many with a row for each."""
@@ -196,175 +283,63 @@ def _numbers(value):
     return value
 
 
-def _check_vectors(decorator, brings):
-    for name, part in brings.items():
-        if not isinstance(part, Vector):
-            raise TypeError(f"'{name}' is neither an option of {decorator} nor a Vector(...).")
-
-
-def _check_arguments(function, brings, inputs="the state x"):
-    """Returns whether the function wants ``at`` and ``C_bs``, and its settings."""
-    kind, n = function.__name__, 1 + inputs.count(" and ")
+def _arguments(kind, method, inputs):
+    """What the formula of a class wants besides its inputs: all names, which of ``at`` and
+    ``C_bs`` are among them, and the settings with their defaults."""
+    function, name, n = getattr(kind, method), kind.__name__, 1 + inputs.count(" and ")
     arguments = list(inspect.signature(function).parameters.values())
+    static = isinstance(inspect.getattr_static(kind, method), staticmethod)
+    if not static or (arguments and arguments[0].name == "self"):
+        raise TypeError(
+            f"{name}: {method} gets {inputs}, but not self. Write @staticmethod in the line "
+            f"above it, and no self in its arguments."
+        )
     usual = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     if len(arguments) < n or any(a.kind not in usual for a in arguments[n:]):
-        raise TypeError(f"{kind}: the function needs {inputs}, and then arguments with names.")
-    arguments = arguments[n:]
-    names = [a.name for a in arguments]
-    for name in brings:
-        if name not in names:
-            raise TypeError(f"{kind}: '{name}' is declared but not an argument of the function.")
-    uses, settings = [], {}
+        raise TypeError(f"{name}: {method} needs {inputs}, and then arguments with names.")
+    arguments, brings = arguments[n:], declared_in(kind)
+    names = tuple(a.name for a in arguments)
+    if kind.expected in (Sensor.expected, InertialUnit.expected):  # else it can be used there
+        for error in brings:
+            if error not in names:
+                raise TypeError(f"{name}: '{error}' is declared but not an argument of {method}.")
+    settings = {}
     for a in arguments:
         given = a.default is not a.empty
-        if isinstance(a.default, Vector) or (given and a.name in brings):
-            raise TypeError(f"{kind}: write what '{a.name}' is into the decorator only.")
         if a.name in ("at", "C_bs"):
-            uses.append(a.name)
-        elif a.name in _TAKEN:
-            raise TypeError(f"{kind}: '{a.name}' already means something else, take another name.")
-        elif given:
+            continue
+        if a.name in _TAKEN:
+            raise TypeError(f"{name}: '{a.name}' already means something else, take another name.")
+        if isinstance(a.default, Vector) or (given and hasattr(kind, a.name)):
+            raise TypeError(
+                f"{name}: say what '{a.name}' is only once. An error that the filter estimates "
+                f"belongs into the class, a setting into the arguments of {method}."
+            )
+        if given:
             settings[a.name] = a.default
         elif a.name not in brings:
             raise TypeError(
-                f"{kind}: what is '{a.name}'? If the filter is to estimate it, add "
-                f"{a.name}=Vector(...) to the decorator. If it is a setting, give it a default."
+                f"{name}: what is '{a.name}'? If the filter is to estimate it, add "
+                f"{a.name} = Vector(...) to the class. If it is a setting, give it a default "
+                f"in the arguments of {method}."
             )
-    return tuple(uses), settings
+    return names, tuple(n for n in names if n in ("at", "C_bs")), settings
 
 
-_TAKEN = {*dir(_FunctionSensor), "topic", "at_tf", "rpy_deg", "R", "C_bs", "fixed_noise"}
-_TAKEN |= {*dir(InertialUnit), "every", "value", "gyro_b", "accel_b", "gyro_noise", "accel_noise"}
+_TAKEN = {*dir(Sensor), *dir(InertialUnit), "topic", "at_tf", "rpy_deg", "R"}
+_TAKEN |= {"fixed_noise", "every", "value", "gyro_b", "accel_b"}
 
 
-def sensor(dim, noise, gives_level=False, every=None, **brings: Vector):
-    """Turn a function into a sensor type.
-
-    The function gets the state and returns what the sensor should measure::
-
-        @sensor(dim=1, noise=0.05)
-        def depth(x):
-            return -x.position_w()[2]
-
-        robot.add(depth("/my_depth"))
-
-    It can ask for more by the names of its arguments:
-
-    - ``at`` is the mounting position and ``C_bs`` the rotation from the sensor to the robot.
-      They come from ``at`` and ``rpy_deg`` when the sensor is made, or from TF.
-    - Errors that the filter estimates are declared in the decorator, as a :class:`~undrift.Vector`.
-      They are switched off until they get a size, there or when the sensor is made.
-    - Everything else needs a default and is a setting, which can be changed as well::
-
-        @sensor(dim=1, noise=0.05, offset=Vector(1, drift=1e-3))
-        def depth(x, at, offset, surface=0.0):
-            return surface - x.position_w(at)[2] + offset
-
-        robot.add(depth("/my_depth", at=(0, 0, 0.1), offset=0.5, surface=12.0))
-
-    ``gives_level`` says that it tells roll and pitch, which a robot without an IMU needs.
-    With ``every`` it is not a device but knowledge: something that is always about zero, and
-    is applied every so many seconds.
-
-    The result is a class. If a message has to be converted, derive another one from it and
-    override ``read``.
-    """
-
-    _check_vectors("@sensor", brings)
-
-    def wrap(function):
-        uses, settings = _check_arguments(function, brings)
-
-        def expected(self, x):
-            fixed = {name: getattr(self, name) for name in settings}
-            if "at" in uses:
-                fixed["at"] = self.at
-            if "C_bs" in uses:
-                fixed["C_bs"] = self.C_bs
-            errors = {name: x[getattr(self, name)] for name in brings}
-            return np.atleast_1d(function(x, **fixed, **errors))
-
-        expected.function = function  # whose code symbolic.py looks at
-        return type(
-            function.__name__,
-            (_FunctionSensor,),
-            {
-                **brings,
-                "dim": dim,
-                "noise": noise,
-                "needs_mount": bool(uses),
-                "gives_level": gives_level,
-                "applied_every": every,
-                "uses": uses,
-                "settings": settings,
-                "expected": expected,
-                "__doc__": function.__doc__,
-                "__module__": function.__module__,
-                "__qualname__": function.__qualname__,
-            },
-        )
-
-    return wrap
-
-
-def imu(gyro_noise, accel_noise, **errors: Vector):
-    """Turn a function into a type of IMU.
-
-    The function gets the reading and the errors, and returns the true turn rate and
-    acceleration::
-
-        @imu(gyro_noise=2e-4, accel_noise=1.5e-3, gyro_bias=Vector(3, start=2e-3, drift=1e-5))
-        def my_imu(gyro_b, accel_b, gyro_bias):
-            return gyro_b - gyro_bias, accel_b
-
-        robot.add(my_imu("/imu", at=(0, 0, 0)))
-
-    The errors are declared as for :func:`sensor`. Noise is per square root of hertz.
-    Everything is in the axes of the robot, because several IMUs are averaged first. They share
-    one common set of errors, and have to be of the same type.
-    """
-    _check_vectors("@imu", errors)
-
-    def wrap(function):
-        uses, settings = _check_arguments(function, errors, "gyro and accel")
-        if uses or settings:
-            name = [*uses, *settings][0]
-            raise TypeError(f"{function.__name__}: the function of an IMU cannot have '{name}'.")
-
-        def correct(self, gyro_b, accel_b, errors):
-            return function(gyro_b, accel_b, **errors)
-
-        def expected(self, x):
-            return np.concatenate(function(self.gyro_b, self.accel_b, **self.errors(x)))
-
-        expected.function = function  # whose code symbolic.py looks at
-        return type(
-            function.__name__,
-            (InertialUnit,),
-            {
-                **errors,
-                "usual_noise": (gyro_noise, accel_noise),
-                "concerns": _concerns(function, errors),
-                "correct": correct,
-                "expected": expected,
-                "__doc__": function.__doc__,
-                "__module__": function.__module__,
-                "__qualname__": function.__qualname__,
-            },
-        )
-
-    return wrap
-
-
-def _concerns(function, errors) -> dict:
-    """Try the function: which of its two results does each error change?"""
+def _concerns(kind) -> dict:
+    """Try the formula of an IMU: which of its two results does each error change?"""
+    function = kind.without_errors
     gyro_b, accel_b = np.array([0.1, 0.2, 0.3]), np.array([1.0, 2.0, 9.0])
-    none = {name: np.zeros(part.size) for name, part in errors.items()}
+    none = {name: np.zeros(part.size) for name, part in declared_in(kind).items()}
     if not np.all(np.isfinite(function(gyro_b, _UNKNOWN, **none)[0])):
-        raise TypeError(f"{function.__name__}: the turn rate must not depend on the acceleration.")
+        raise TypeError(f"{kind.__name__}: the turn rate must not depend on the acceleration.")
     results = function(gyro_b, accel_b, **none)
     if [np.shape(r) for r in results] != [(3,), (3,)]:
-        raise TypeError(f"{function.__name__} has to return the turn rate and the acceleration.")
+        raise TypeError(f"{kind.__name__} has to return the turn rate and the acceleration.")
     concerns = {}
     for name, zero in none.items():
         changed = function(gyro_b, accel_b, **{**none, name: zero + 0.01})

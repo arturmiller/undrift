@@ -20,7 +20,6 @@ from undrift import (  # fmt: skip
     Start,
     Vector,
     Wheels,
-    sensor,
     sim,
 )
 from undrift.motion import StrapdownMotion
@@ -123,6 +122,7 @@ def test_the_state_stays_the_same_if_the_imu_with_the_biases_fails(silent):
 def test_a_class_with_its_own_state():
     class Tide(Sensor):
         dim = 1
+        noise = 1.0
         level = Vector(1, start=1.0, lasts=3600)
 
         def __init__(self, topic, at, level):
@@ -148,14 +148,16 @@ def test_a_class_with_its_own_state():
 def test_mistakes_are_explained():
     class Undeclared(Sensor):
         dim = 1
+        noise = 1.0
 
         def __init__(self, topic):
             super().__init__(topic, at=ORIGIN)
             self.bias = Vector(1, start=1.0)
 
+        def expected(self, x):
+            return x[self.bias]
+
     with pytest.raises(TypeError, match=r"Declare 'bias' in the class too: bias = Vector\(1\)"):
         layout_of([Undeclared("/x")])
     with pytest.raises(TypeError, match="part of the state"):
         DVL("/dvl", at=ORIGIN).bias = 0.1
-    with pytest.raises(TypeError, match="neither an option of @sensor nor a Vector"):
-        sensor(dim=1, noise=1.0, learns={"offset": (1.0, 0.0)})

@@ -10,9 +10,9 @@ from undrift import (
     Message,
     NoSideSlip,
     Robot,
+    Sensor,
     Start,
     Wheels,
-    sensor,
     sim,
 )
 from undrift.motion import CoastingMotion
@@ -67,11 +67,16 @@ def test_something_has_to_tell_roll_and_pitch():
     with pytest.raises(ValueError, match="FlatGround"):
         robot.run([], Start())
 
-    @sensor(dim=3, noise=0.01, gives_level=True)
-    def up(x):
-        return x.C_wb[2]
+    class Up(Sensor):
+        dim = 3
+        noise = 0.01
+        gives_level = True
 
-    assert robot.add(up("/level")).run([], Start()).estimates == []
+        @staticmethod
+        def h(x):
+            return x.C_wb[2]
+
+    assert robot.add(Up("/level")).run([], Start()).estimates == []
 
 
 def test_late_messages_are_counted_not_used():

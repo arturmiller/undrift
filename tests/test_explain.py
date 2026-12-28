@@ -20,10 +20,10 @@ from undrift import (
     NoSideSlip,
     Pressure,
     Robot,
+    Sensor,
     Start,
     Vector,
     Wheels,
-    sensor,
 )
 from undrift.motion import GRAVITY_W, CoastingMotion, StrapdownMotion
 from undrift.parts import layout_of
@@ -34,68 +34,110 @@ BEACON = np.array([20.0, 40.0, -15.0])
 SCALE = np.array([1.0, 2.0, 3.0])
 
 
-@sensor(dim=1, noise=0.2, offset=Vector(1, start=1.0))
-def beacon_range(x, offset):
+class BeaconRange(Sensor):
     """Distance to a buoy at a known position."""
-    return np.linalg.norm(x.position_w((0, 0, 0.3)) - BEACON) + offset[0]
+
+    dim = 1
+    noise = 0.2
+    offset = Vector(1, start=1.0)
+
+    @staticmethod
+    def h(x, offset):
+        return np.linalg.norm(x.position_w((0, 0, 0.3)) - BEACON) + offset[0]
 
 
-@sensor(dim=2, noise=(0.1, 0.2))
-def odd(x):
+class Odd(Sensor):
     """Everything that needs brackets: a - (b - c), (a + b) / c, -(a + b), a product squared."""
-    p, v = x["position_w"], x["velocity_w"]
-    a = p[0] - (v[1] - p[2]) - (v[0] + p[1]) / (2.0 + p[2] ** 2)
-    b = -(p[0] + v[0]) * (v[2] - 3.0) + (SCALE @ (x.C_wb.T @ v)) ** 2 / 7.0
-    return np.stack([a, b])
+
+    dim = 2
+    noise = (0.1, 0.2)
+
+    @staticmethod
+    def h(x):
+        p, v = x["position_w"], x["velocity_w"]
+        a = p[0] - (v[1] - p[2]) - (v[0] + p[1]) / (2.0 + p[2] ** 2)
+        b = -(p[0] + v[0]) * (v[2] - 3.0) + (SCALE @ (x.C_wb.T @ v)) ** 2 / 7.0
+        return np.stack([a, b])
 
 
-@sensor(dim=3, noise=0.1, scale_error=Vector(3, start=0.1))
-def value_by_value(x, scale_error):
+class ValueByValue(Sensor):
     """Products and squares of each value, a turned vector and its length."""
-    v = (1 + scale_error) * (x.C_wb.T @ x["velocity_w"]) / SCALE
-    far = np.linalg.norm(x["position_w"] - BEACON) + np.linalg.norm(x["velocity_w"] + BEACON)
-    return v + 0.1 * x["position_w"] ** 2 - far * x.C_wb[2] + scale_error[1]
+
+    dim = 3
+    noise = 0.1
+    scale_error = Vector(3, start=0.1)
+
+    @staticmethod
+    def h(x, scale_error):
+        v = (1 + scale_error) * (x.C_wb.T @ x["velocity_w"]) / SCALE
+        far = np.linalg.norm(x["position_w"] - BEACON) + np.linalg.norm(x["velocity_w"] + BEACON)
+        return v + 0.1 * x["position_w"] ** 2 - far * x.C_wb[2] + scale_error[1]
 
 
-@sensor(dim=1, noise=0.1)
-def branching(x):
+class Branching(Sensor):
     """A formula for each case."""
-    p, v = x["position_w"], x["velocity_w"]
-    if p[2] > 0:
-        return p[2:]  # $5
-    elif v[0] <= 0.2 * p[1]:
-        return v[2] * p[0]
-    return 3.0
+
+    dim = 1
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        p, v = x["position_w"], x["velocity_w"]
+        if p[2] > 0:
+            return p[2:]  # $5
+        elif v[0] <= 0.2 * p[1]:
+            return v[2] * p[0]
+        return 3.0
 
 
-@sensor(dim=1, noise=0.1)
-def rounding(x):
+class Rounding(Sensor):
     """Not a formula."""
-    return float(x["position_w"][2])  # $5
+
+    dim = 1
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        return float(x["position_w"][2])  # $5
 
 
-@sensor(dim=1, noise=0.1)
-def loop(x):
+class Loop(Sensor):
     """Too many formulas."""
-    root = square = 1 + x["position_w"] @ x["position_w"]
-    while abs(root**2 - square) > 1e-9:
-        root = (root + square / root) / 2
-    return root
+
+    dim = 1
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        root = square = 1 + x["position_w"] @ x["position_w"]
+        while abs(root**2 - square) > 1e-9:
+            root = (root + square / root) / 2
+        return root
 
 
-@sensor(dim=5, noise=0.1)
-def bent(x):
+class Bent(Sensor):
     """Not straight, but without cases."""
-    p, v = x["position_w"], x["velocity_w"]
-    either = np.where((p[2] > v[0]) & (p[1] < 1), p[0] ** 2, 3.0)
-    larger = np.maximum(v[0], p[2] * p[1])
-    return np.stack([np.tanh(p[0] - v[1]), np.abs(p[1]) * 2, np.mean(v), either, larger])
+
+    dim = 5
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        p, v = x["position_w"], x["velocity_w"]
+        either = np.where((p[2] > v[0]) & (p[1] < 1), p[0] ** 2, 3.0)
+        larger = np.maximum(v[0], p[2] * p[1])
+        return np.stack([np.tanh(p[0] - v[1]), np.abs(p[1]) * 2, np.mean(v), either, larger])
 
 
-@sensor(dim=3, noise=0.1)
-def limited(x):
+class Limited(Sensor):
     """The same for each value."""
-    return np.clip(x["position_w"], -0.5, 0.5) - abs(x["velocity_w"])
+
+    dim = 3
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        return np.clip(x["position_w"], -0.5, 0.5) - abs(x["velocity_w"])
 
 
 COMPARE = {"<": np.less, "≤": np.less_equal, ">": np.greater, "≥": np.greater_equal,
@@ -304,11 +346,11 @@ SENSORS = [
     lambda: Pressure("/pressure", at=(0, 0, 0)),
     lambda: Magnetometer("/mag", field=(0.0, 2e-5, -4e-5), bias=0.05, **MOUNT),
     lambda: Compass("/compass", bias_deg=3),
-    lambda: beacon_range("/range"),
-    lambda: odd("/odd"),
-    lambda: value_by_value("/far/away"),
-    lambda: bent("/bent"),
-    lambda: limited("/limited"),
+    lambda: BeaconRange("/range"),
+    lambda: Odd("/odd"),
+    lambda: ValueByValue("/far/away"),
+    lambda: Bent("/bent"),
+    lambda: Limited("/limited"),
 ]
 
 
@@ -349,9 +391,9 @@ def test_the_shown_measurement_equations_are_those_of_the_code(make, with_imu):
 
 
 def test_each_case_has_its_formulas():
-    s = branching("/some_topic")
+    s = Branching("/some_topic")
     robot = Robot(IMU("/imu", at=(0, 0, 0)), s)
-    text = str(robot.explain()).split("branching: ")[1].split("    R = ")[0]
+    text = str(robot.explain()).split("Branching: ")[1].split("    R = ")[0]
     cases = [c.splitlines() for c in text.split("    If ")[1:]]
     assert len(cases) == 3
     seen, names = set(), {"H[C_wb]": "C_wb", "H[v_w]": "velocity_w", "H[p_w]": "position_w"}
@@ -373,7 +415,7 @@ def test_each_case_has_its_formulas():
 
 
 def test_a_loop_is_not_written_down():
-    text = str(Robot(IMU("/imu", at=(0, 0, 0)), loop("/loop")).explain())
+    text = str(Robot(IMU("/imu", at=(0, 0, 0)), Loop("/loop")).explain())
     assert "The formula is not shown" in text and "numeric" not in text
 
 
@@ -405,9 +447,9 @@ def test_the_shown_equations_of_motion_are_those_of_the_code(errors):
 def full_robot():
     return Robot(IMU("/imu", at=(0, 0, 0)), DVL("/dvl", at=(1, 0, 0)),
                  Compass("/left/compass", bias_deg=3), Compass("/right/compass", bias_deg=3),
-                 beacon_range("/range"), branching("/some_topic"), odd("/odd"),
-                 rounding("/rounding"), loop("/loop"), bent("/bent"), limited("/limited"),
-                 value_by_value("/far/away"), GPS("/gps", at="tf"))  # fmt: skip
+                 BeaconRange("/range"), Branching("/some_topic"), Odd("/odd"),
+                 Rounding("/rounding"), Loop("/loop"), Bent("/bent"), Limited("/limited"),
+                 ValueByValue("/far/away"), GPS("/gps", at="tf"))  # fmt: skip
 
 
 def test_sensors_with_the_same_ending_are_told_apart():

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from .base import sensor
+from .base import Sensor
 
 
-@sensor(dim=1, noise=0.05)
-def Depth(x, at):
+class Depth(Sensor):
     """Depth of the pressure sensor below the surface, in metres. Positive when under water."""
-    return -x.position_w(at)[2:]
+
+    dim = 1
+    noise = 0.05
+
+    @staticmethod
+    def h(x, at):
+        return -x.position_w(at)[2:]

@@ -24,7 +24,7 @@ rover = Robot(
 track = rover.run(messages, start)  # position, orientation, velocity, and how sure they are
 ```
 
-- **Any robot, any sensor.** Cars, boats, underwater vehicles. A sensor of your own is a function of one line.
+- **Any robot, any sensor.** Cars, boats, underwater vehicles. A sensor of your own is one formula.
 - **No matrices to fill in.** undrift derives the equations and
   [shows them to you](docs/guide.md#the-equations).
 - **It notices trouble.** Outliers, stuck sensors and GPS that jumps are left out, and undrift tells you.

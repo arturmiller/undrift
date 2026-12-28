@@ -5,15 +5,10 @@ from __future__ import annotations
 import numpy as np
 
 from ..parts import Vector
-from .base import sensor
+from .base import Sensor
 
 
-@sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
-def magnetic_field(x, C_bs, bias, field_w=(0.0, 1.0, 0.0)):
-    return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
-
-
-class Magnetometer(magnetic_field):
+class Magnetometer(Sensor):
     """The magnetic field, from which the filter gets the heading.
 
     ``field`` is the earth's field at this place as east, north and up, in the
@@ -22,6 +17,14 @@ class Magnetometer(magnetic_field):
     the robot itself while it turns. 0.05 is a good start, unless the device is calibrated on
     the robot. ``noise``, ``bias`` and ``bias_walk`` are fractions of the earth's field.
     """
+
+    dim = 3
+    noise = 0.02
+    bias = Vector(3, drift=1e-4)
+
+    @staticmethod
+    def h(x, C_bs, bias, field_w=(0.0, 1.0, 0.0)):
+        return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
 
     def __init__(
         self,

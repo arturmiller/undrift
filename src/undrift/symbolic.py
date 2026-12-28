@@ -728,8 +728,8 @@ class SymbolicState(State):
 
 def _inputs(sensor) -> dict:
     """What the function reads besides the state: attributes of the sensor and outer variables."""
-    function = type(sensor).expected
-    function = getattr(function, "function", function)  # the one that @sensor or @imu has got
+    formula = getattr(sensor, "h", None) or getattr(sensor, "without_errors", None)
+    function = formula or type(sensor).expected
     code = function.__code__
     outer = {n: function.__globals__[n] for n in code.co_names if n in function.__globals__}
     for name, cell in zip(code.co_freevars, function.__closure__ or (), strict=True):

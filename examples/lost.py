@@ -13,20 +13,21 @@ import matplotlib.pyplot as plt
 import numpy as np
 from plotting import COLORS, GRID, INK, MUTED
 
-from undrift import GPS, IMU, Depth, NoSideSlip, Robot, Start, Wheels, sensor, sim
+from undrift import GPS, IMU, Depth, NoSideSlip, Robot, Sensor, Start, Wheels, sim
 
 BEACONS_W = np.array([[20.0, 5.0, 1.0], [-30.0, 60.0, 2.0], [40.0, 80.0, 1.0]])
 RATES = {"/fix": 1, "/odom": 20, "/height": 1, "/beacon0": 1, "/beacon1": 1, "/beacon2": 1}
 
 
-def beacon(i):
-    place_w = BEACONS_W[i]
+class Beacon(Sensor):
+    """How far away it is."""
 
-    @sensor(dim=1, noise=0.3)
-    def distance(x):
+    dim = 1
+    noise = 0.3
+
+    @staticmethod
+    def h(x, place_w=(0.0, 0.0, 0.0)):
         return np.linalg.norm(x.position_w() - place_w)
-
-    return distance(f"/beacon{i}")
 
 
 def rover(*others):
@@ -35,7 +36,8 @@ def rover(*others):
 
 
 with_gps = rover(GPS("/fix", at=(0.6, 0.0, 0.8)))
-with_beacons = rover(Depth("/height", at=(0, 0, 0)), *(beacon(i) for i in range(3)))
+beacons = (Beacon(f"/beacon{i}", place_w=place_w) for i, place_w in enumerate(BEACONS_W))
+with_beacons = rover(Depth("/height", at=(0, 0, 0)), *beacons)
 
 
 def lost(truth, seed, place):
