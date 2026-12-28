@@ -119,7 +119,7 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
 def with_errors(imu, true, errors, values) -> np.ndarray:
     """What an IMU shows, for each row of true readings and of the values of its errors.
 
-    Its function says how to correct a reading. This is the way back, step by step.
+    ``without_errors`` says how to correct a reading. This is the way back, step by step.
     """
     if not errors:
         return true
@@ -130,7 +130,9 @@ def with_errors(imu, true, errors, values) -> np.ndarray:
     for i, row in enumerate(values):
         now = {**none, **dict(zip(names, np.split(row, ends), strict=True))}
         for _ in range(20):
-            missing = true[i] - np.concatenate(imu.correct(found[i, :3], found[i, 3:], now))
+            missing = true[i] - np.concatenate(
+                imu.without_errors(found[i, :3], found[i, 3:], **now)
+            )
             found[i] += missing
             if np.abs(missing).max() < 1e-12:
                 break

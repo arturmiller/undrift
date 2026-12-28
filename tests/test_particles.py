@@ -10,9 +10,9 @@ from undrift import (
     NoSideSlip,
     Particles,
     Robot,
+    Sensor,
     Start,
     Wheels,
-    sensor,
     sim,
 )  # fmt: skip
 from undrift.filters.particles import Cloud
@@ -24,11 +24,15 @@ RATES = {"/fix": 1, "/odom": 10, "/height": 1, "/beacon0": 1, "/beacon1": 1, "/b
 def beacon(i):
     place = BEACONS[i]
 
-    @sensor(dim=1, noise=0.3)
-    def distance(x):
-        return np.linalg.norm(x.position_w() - place)
+    class Distance(Sensor):
+        dim = 1
+        noise = 0.3
 
-    return distance(f"/beacon{i}")
+        @staticmethod
+        def h(x):
+            return np.linalg.norm(x.position_w() - place)
+
+    return Distance(f"/beacon{i}")
 
 
 def rover(*others):

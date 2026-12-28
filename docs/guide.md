@@ -234,7 +234,7 @@ This is where the matrices of a Kalman filter come from:
 |---|---|
 | **x**, **P** at the start | `Start`, and `start` of each `Vector` that a sensor brings |
 | **F**, **Q** | the IMU, or `Coasting` without one, and `drift` of each `Vector` |
-| *h*, **H** | the function of each other sensor |
+| *h*, **H** | the formula `h` of each other sensor |
 | **R** | the covariance in the message, or `noise` |
 
 All symbols and terms are in the [glossary](glossary.md).

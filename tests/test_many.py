@@ -13,8 +13,8 @@ from undrift import (
     Magnetometer,
     NoSideSlip,
     Robot,
+    Sensor,
     Wheels,
-    sensor,
     sim,
 )  # fmt: skip
 from undrift.motion import CoastingMotion, StrapdownMotion
@@ -22,20 +22,32 @@ from undrift.motion import CoastingMotion, StrapdownMotion
 BEACON = np.array([20.0, 5.0, 1.0])
 
 
-@sensor(dim=1, noise=0.1)
-def distance(x):
-    return np.linalg.norm(x.position_w() - BEACON)
+class Distance(Sensor):
+    dim = 1
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        return np.linalg.norm(x.position_w() - BEACON)
 
 
-@sensor(dim=2, noise=0.1)
-def bearing(x):
-    d = x.C_wb.T @ (BEACON - x.position_w())
-    return np.array([np.arctan2(d[1], d[0]), 3 * d[2] * x.velocity_w()[0] + 1])
+class Bearing(Sensor):
+    dim = 2
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        d = x.C_wb.T @ (BEACON - x.position_w())
+        return np.array([np.arctan2(d[1], d[0]), 3 * d[2] * x.velocity_w()[0] + 1])
 
 
-@sensor(dim=1, noise=0.1)
-def cannot_be_recorded(x):
-    return x.position_w()[2] if x.position_w()[0] > 0 else 0.0
+class CannotBeRecorded(Sensor):
+    dim = 1
+    noise = 0.1
+
+    @staticmethod
+    def h(x):
+        return x.position_w()[2] if x.position_w()[0] > 0 else 0.0
 
 
 ROBOT = Robot(
@@ -47,9 +59,9 @@ ROBOT = Robot(
     Magnetometer("/mag", at=(0, 0, 1), field=(0.2e-6, 18e-6, -46e-6), bias=0.05),
     Depth("/depth", at=(0, 0, 1)),
     DVL("/dvl", at=(0, 0.1, 0.2), rpy_deg=(180, 3, 0), tilt=0.1, scale=0.05),
-    distance("/distance"),
-    bearing("/bearing"),
-    cannot_be_recorded("/branch"),
+    Distance("/distance"),
+    Bearing("/bearing"),
+    CannotBeRecorded("/branch"),
 )
 CART = Robot(GPS("/fix", at=(0.6, 0.0, 0.8)), FlatGround())
 

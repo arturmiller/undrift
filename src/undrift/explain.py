@@ -567,7 +567,7 @@ def _corrected(layout):
     """Turn rate and acceleration as the IMU gets them from its reading."""
     x, imu = symbolic.SymbolicState(layout), layout.imu
     accel_b = Expr("sym", data=("accel_b",), shape=(3,))
-    return [symbolic.wrap(r) for r in imu.correct(x.gyro_b, accel_b, imu.errors(x))]
+    return [symbolic.wrap(r) for r in imu.without_errors(x.gyro_b, accel_b, **imu.errors(x))]
 
 
 def explain(robot, start=None) -> Explanation:

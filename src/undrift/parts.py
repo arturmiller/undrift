@@ -15,13 +15,18 @@ CORE = {"C_wb": slice(0, 3), "velocity_w": slice(3, 6), "position_w": slice(6, 9
 class Vector:
     """Values that a sensor adds to the state, so that the filter estimates them along the way.
 
-    Declare it in the decorator, and the function gets it as an argument::
+    Declare it in the class, and the formula gets it as an argument::
 
-        @sensor(dim=3, noise=0.02, bias=Vector(3, drift=1e-4))
-        def dvl(x, at, bias):
-            return x.velocity_b(at) + bias
+        class MyDVL(Sensor):
+            dim = 3
+            noise = 0.02
+            bias = Vector(3, drift=1e-4)
 
-        dvl("/dvl", at=(0, 0, -0.2), bias=0.05)
+            @staticmethod
+            def h(x, at, bias):
+                return x.velocity_b(at) + bias
+
+        MyDVL("/dvl", at=(0, 0, -0.2), bias=0.05)
 
     ``start`` is how large the values may be at the start, as a standard deviation. With 0
     they are switched off: they are zero and not part of the state. It can be given when a
@@ -29,7 +34,7 @@ class Vector:
     ``lasts`` they are always about as large as ``start``, but different ones after that many
     seconds. ``start`` and ``drift`` are one number, or one for each value.
 
-    In a sensor that is a class, it is an attribute of the class, and ``x[self.bias]`` reads it.
+    Other methods of the sensor read it with ``x[self.bias]``.
     """
 
     def __init__(self, size, start=0.0, drift=None, lasts=np.inf):

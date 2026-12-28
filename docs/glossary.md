@@ -80,7 +80,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | Symbol | Plain text | Meaning | Unit | Code |
 |---|---|---|---|---|
 | $`\mathbf{z}`$ | `z` | what a sensor has measured | | `z` |
-| $`h(\mathbf{x})`$ | `h(x)` | what it should measure in state $`\mathbf{x}`$, without noise | | `sensor.expected(x)` |
+| $`h(\mathbf{x})`$ | `h(x)` | what it should measure in state $`\mathbf{x}`$, without noise | | `h` in the class of the sensor, `sensor.expected(x)` |
 | $`\mathbf{H}`$ | `H` | Jacobian of *h*: how it changes with the errors of the state | | `sensor.jacobian(x)` |
 | $`\mathbf{H}_{\mathbf{v}_w}`$ | `H[v_w]` | the columns of $`\mathbf{H}`$ for one part of the state, here the velocity | | `H[:, x.layout["velocity_w"]]` |
 | $`\mathbf{R}`$ | `R` | covariance of the measurement noise. Not a rotation | | `sensor.R`, or from the message |

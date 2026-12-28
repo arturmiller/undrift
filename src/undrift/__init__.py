@@ -12,15 +12,14 @@ from .sensors import (
     Compass,
     Depth,
     FlatGround,
+    InertialUnit,
     Magnetometer,
     MissingMountError,
     NoSideSlip,
     Pressure,
     Sensor,
     Wheels,
-    sensor,
 )
-from .sensors.base import imu
 from .state import State, so3_exp
 
 __version__ = "0.0.1"
@@ -39,6 +38,7 @@ __all__ = [
     "Expected",
     "Filter",
     "FlatGround",
+    "InertialUnit",
     "LocalFrame",
     "Magnetometer",
     "Message",
@@ -53,7 +53,5 @@ __all__ = [
     "Track",
     "Vector",
     "Wheels",
-    "imu",
-    "sensor",
     "so3_exp",
 ]

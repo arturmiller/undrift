@@ -10,9 +10,9 @@ from undrift import (
     MissingMountError,
     NoSideSlip,
     Robot,
+    Sensor,
     Start,
     Wheels,
-    sensor,
     sim,
 )
 
@@ -58,6 +58,12 @@ def test_velocity_b_is_the_derivative_of_position_w():
         np.testing.assert_allclose(x.velocity_w(point), velocity_w[t * 2000], atol=1e-3)
 
 
+def sensor_with(h, **attributes):
+    """A class of sensors with this formula. One value and a noise of 1, unless told otherwise."""
+    attributes = {"dim": 1, "noise": 1.0, "h": staticmethod(h), **attributes}
+    return type(h.__name__, (Sensor,), attributes)
+
+
 @pytest.mark.parametrize("make", [lambda: GPS("/fix"), lambda: IMU("/imu")])
 def test_missing_mount_is_an_error(make):
     with pytest.raises(MissingMountError, match="base_link"):
@@ -76,13 +82,17 @@ def test_dvl_in_its_own_frame():
     np.testing.assert_allclose(dvl.expected(x), [1.0, -0.2, -0.3], atol=1e-12)
 
 
-def test_own_sensor_from_a_function():
-    @sensor(dim=1, noise=0.05)
-    def depth(x):
-        return -x.position_w()[2]
+def test_own_sensor():
+    class OwnDepth(Sensor):
+        dim = 1
+        noise = 0.05
+
+        @staticmethod
+        def h(x):
+            return -x.position_w()[2]
 
     x = busy_state()
-    own, builtin = depth("/own"), Depth("/depth", at=(0, 0, 0))
+    own, builtin = OwnDepth("/own"), Depth("/depth", at=(0, 0, 0))
     np.testing.assert_allclose(own.expected(x), builtin.expected(x))
     np.testing.assert_allclose(own.jacobian(x), builtin.jacobian(x), atol=1e-8)
 

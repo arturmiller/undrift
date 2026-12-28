@@ -6,7 +6,7 @@ The robot looks along the phone: forward is the top edge, up comes out of the sc
 import numpy as np
 from marker import BACK, DELAY, FOCAL, LENS, TURNS, Eye, Marker
 
-from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Start, Vector, sensor
+from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Sensor, Start, Vector
 from undrift.state import rotation_from_rpy
 
 # ---------------------------------------------------------------- what undrift is told
@@ -15,22 +15,38 @@ MIDDLE = (0.0, 0.0, 0.0)
 SLOW = 0.4  # m/s
 
 
-@sensor(dim=6, noise=0.01)
-def standing_still(x):
+class StandingStill(Sensor):
     """Not a device but knowledge: a phone on a table neither moves nor turns."""
-    return np.concatenate([x.velocity_w(), x.angular_velocity_b])
+
+    dim = 6
+    noise = 0.01
+
+    @staticmethod
+    def h(x):
+        return np.concatenate([x.velocity_w(), x.angular_velocity_b])
 
 
-@sensor(dim=3, noise=SLOW)
-def in_a_hand(x):
+class InAHand(Sensor):
     """Without GPS the phone is probably in a room. Then it moves, but not fast and not for long."""
-    return x.velocity_w()
+
+    dim = 3
+    noise = SLOW
+
+    @staticmethod
+    def h(x):
+        return x.velocity_w()
 
 
-@sensor(dim=2, noise=0.3, error=Vector(1, start=0.2, lasts=20))
-def walking_speed(x, error):
+class WalkingSpeed(Sensor):
     """GPS also tells how fast the phone moves to the east and to the north."""
-    return x.velocity_w()[:2] + error
+
+    dim = 2
+    noise = 0.3
+    error = Vector(1, start=0.2, lasts=20)
+
+    @staticmethod
+    def h(x, error):
+        return x.velocity_w()[:2] + error
 
 
 SENSORS = {  # name in the page: topics
@@ -49,9 +65,9 @@ def robot():
             gyro_bias=0.02, accel_bias=Vector(3, start=0.1, drift=1e-3)),
         GPS("/fix", at=MIDDLE, offset=1.5),
         Compass("/compass", bias_deg=10.0, bias_walk=0.01),
-        standing_still("/still"),
-        in_a_hand("/hand"),
-        walking_speed("/speed"),
+        StandingStill("/still"),
+        InAHand("/hand"),
+        WalkingSpeed("/speed"),
         Marker("/marker"),
         max_delay=3.0,  # GPS takes a while
     )  # fmt: skip

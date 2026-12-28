@@ -39,7 +39,7 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
         errors = [float(e) for e in re.findall(r": +([\d.]+) m\n", printed)]
         np.testing.assert_allclose(errors, [15.1, 3.7, 0.7], atol=0.11)
         assert "H[p_w] = dᵀ/‖d‖" in printed
-        assert names["direction"]("/x").dim == 2
+        assert names["Direction"]("/x").dim == 2
     if page.name == "3-filter.md":
         errors = [float(e) for e in re.findall(r"([\d.]+) m\n", printed)]
         assert errors[3] > 10  # the EKF starts in the wrong direction and stays lost
