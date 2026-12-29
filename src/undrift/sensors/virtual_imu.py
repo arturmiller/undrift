@@ -13,6 +13,7 @@ the offset between each IMU and the average is tracked all along.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
 import numpy as np
@@ -46,7 +47,7 @@ class _Stream:
 
     AVERAGING_TIME = 30.0  # seconds, a trade between noise and a wandering bias
 
-    def __init__(self, imu):
+    def __init__(self, imu: InertialUnit) -> None:
         self.imu = imu
         self.samples = deque()
         self.offset = np.zeros(6)
@@ -56,10 +57,10 @@ class _Stream:
     def last(self) -> float:
         return self.samples[-1][0] if self.samples else -np.inf
 
-    def covers(self, t) -> bool:
+    def covers(self, t: float) -> bool:
         return bool(self.samples) and self.samples[0][0] <= t <= self.last
 
-    def at(self, t) -> np.ndarray:
+    def at(self, t: float) -> np.ndarray:
         """The reading at time ``t``, interpolated."""
         after = self.samples[-1]
         for before in reversed(self.samples):
@@ -70,15 +71,15 @@ class _Stream:
             after = before
         return after[1]
 
-    def forget_before(self, t):
+    def forget_before(self, t: float) -> None:
         while len(self.samples) > 1 and self.samples[1][0] <= t:
             self.samples.popleft()
 
-    def learn_offset(self, sample, dt):
+    def learn_offset(self, sample: np.ndarray, dt: float) -> None:
         self.age += dt
         self.offset += min(1.0, dt / min(self.age, self.AVERAGING_TIME)) * (sample - self.offset)
 
-    def bias_difference(self, name):
+    def bias_difference(self, name: str) -> tuple[np.ndarray, np.ndarray]:
         """Best guess of this IMU's bias minus the common bias, and its variance."""
         i, bias = BIASES.index(name), getattr(self.imu, name)
         prior = bias.start**2
@@ -100,7 +101,9 @@ class VirtualIMU:
     ``setup`` is what the virtual IMU is like with those in use, in the axes of the robot.
     """
 
-    def __init__(self, imus, timeout=0.1, settle=2.0):
+    def __init__(
+        self, imus: Iterable[InertialUnit], timeout: float = 0.1, settle: float = 2.0
+    ) -> None:
         imus = list(imus)
         if len({type(imu) for imu in imus}) > 1:
             raise TypeError("Several IMUs are averaged, so they have to be of the same type.")
@@ -112,13 +115,13 @@ class VirtualIMU:
         self._previous = None
         self._use(list(self.streams.values()))
 
-    def _use(self, streams):
+    def _use(self, streams: list[_Stream]) -> None:
         self.used = streams
         noise = np.array([s.imu.noise for s in streams])
         self.weights = 1.0 / noise**2 / np.sum(1.0 / noise**2, axis=0)  # (IMU, gyro/accel)
         center = self.weights[:, 1] @ np.array([s.imu.at for s in streams])
 
-        def common(name, part):
+        def common(name: str, part: Vector) -> Vector:
             weights = self.weights[:, self.kind.concerns[name], None]
             own = [getattr(s.imu, name) for s in streams]
             start = np.linalg.norm(weights * [p.start for p in own], axis=0)
@@ -135,7 +138,7 @@ class VirtualIMU:
         """The IMUs in use."""
         return [s.imu.topic for s in self.used]
 
-    def push(self, t, topic, value) -> bool:
+    def push(self, t: float, topic: str, value: np.ndarray) -> bool:
         """Add one reading. Returns False if it is older than the previous one."""
         stream = self.streams[topic]
         if t <= stream.last:
@@ -146,7 +149,7 @@ class VirtualIMU:
         stream.samples.append((t, np.concatenate([C_bs @ value[:3], C_bs @ value[3:]])))
         return True
 
-    def pull(self, now):
+    def pull(self, now: float) -> Iterator[Reading | Change]:
         """Everything that is ready, in order. ``now`` is the latest time seen on any topic."""
         self._begin = now if self._begin is None else self._begin
         while True:
@@ -156,13 +159,13 @@ class VirtualIMU:
             if item != "skipped":
                 yield item
 
-    def _average(self, t):
+    def _average(self, t: float) -> np.ndarray:
         values = np.array([s.at(t) for s in self.used])
         return np.concatenate(
             [self.weights[:, 0] @ values[:, :3], self.weights[:, 1] @ values[:, 3:]]
         )
 
-    def _read(self):
+    def _read(self) -> Reading | str | None:
         pace, *others = self.used
         t = next((s[0] for s in pace.samples if self.t is None or s[0] > self.t), None)
         if t is None or any(s.last < t for s in others):
@@ -178,7 +181,7 @@ class VirtualIMU:
             s.forget_before(t)
         return Reading(t, value)
 
-    def _learn_offsets(self, t, value):
+    def _learn_offsets(self, t: float, value: np.ndarray) -> None:
         dt = t - self.t
         W = skew(value[:3])
         lever_term = skew((value[:3] - self._previous[:3]) / dt) + W @ W
@@ -188,7 +191,7 @@ class VirtualIMU:
                 sample[3:] -= lever_term @ (s.imu.at - self.setup.at)
                 s.learn_offset(sample, dt)
 
-    def _join(self, now):
+    def _join(self, now: float) -> Change | str | None:
         if self.t is None:
             return None
         ready = [
@@ -202,14 +205,14 @@ class VirtualIMU:
         topics = [s.imu.topic for s in ready if s not in self.used]
         return self._change(ready, f"{', '.join(topics)} in use again")
 
-    def _drop(self, now):
+    def _drop(self, now: float) -> Change | str | None:
         silent = [s for s in self.used if max(s.last, self._begin) < now - self.timeout]
         if not silent or len(silent) == len(self.used):
             return None
         topics = ", ".join(s.imu.topic for s in silent)
         return self._change([s for s in self.used if s not in silent], f"{topics} is silent")
 
-    def _change(self, streams, text):
+    def _change(self, streams: list[_Stream], text: str) -> Change | str:
         self._use(streams)
         if self.t is None:
             return "skipped"

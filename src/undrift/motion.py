@@ -22,35 +22,47 @@ class Coasting:
     topic = ""
     angular_velocity_b = Vector(3)
 
-    def __init__(self, accel_noise=0.5, turn_noise=0.1, turn_std=0.5):
+    def __init__(
+        self, accel_noise: float = 0.5, turn_noise: float = 0.1, turn_std: float = 0.5
+    ) -> None:
         self.accel_noise = accel_noise  # m/s^2
         self.turn_noise = turn_noise  # rad/s^2
         self.angular_velocity_b = Vector(3, start=turn_std, drift=turn_noise)  # rad/s
 
 
-class _Motion:
-    def _fade(self, fades):
+class Motion:
+    """What all motions have in common. A filter only needs the first two methods."""
+
+    def __call__(self, x: State) -> State:
+        """The state after the motion, for one state or many."""
+        raise NotImplementedError
+
+    def jacobian(self, x: State) -> np.ndarray:
+        """Its derivative, as differences of states before and after the motion."""
+        raise NotImplementedError
+
+    def _fade(self, fades: np.ndarray | None) -> None:
         """``fades`` are the rates per second at which parts of the state go to zero."""
         self.kept = None if fades is None else np.exp(-fades * self.dt)
 
-    def _faded(self, vector):
+    def _faded(self, vector: np.ndarray) -> np.ndarray:
         return vector if self.kept is None else vector * self.kept[3:]
 
-    def _with_fading(self, F):
+    def _with_fading(self, F: np.ndarray) -> np.ndarray:
         return F if self.kept is None else F * self.kept[:, None]
 
 
-class StrapdownMotion(_Motion):
+class StrapdownMotion(Motion):
     """Strapdown motion of the state's origin with constant IMU readings over ``dt``."""
 
-    def __init__(self, reading, dt, fades=None):
+    def __init__(self, reading: np.ndarray, dt: float, fades: np.ndarray | None = None) -> None:
         self.gyro_b, self.accel_b, self.dt = reading[:3], reading[3:], dt
         self._fade(fades)
 
-    def __call__(self, x):
+    def __call__(self, x: State) -> State:
         return self._move(x, *x.layout.imu.corrected(x, self.gyro_b, self.accel_b))
 
-    def _move(self, x, turn_rate_b, accel_b):
+    def _move(self, x: State, turn_rate_b: np.ndarray, accel_b: np.ndarray) -> State:
         dt = self.dt
         a_w = times(x.C_wb, accel_b) + GRAVITY_W
         vector = x.vector.copy()
@@ -59,7 +71,7 @@ class StrapdownMotion(_Motion):
         C_wb = x.C_wb @ so3_exp(turn_rate_b * dt)
         return State(C_wb, self._faded(vector), x.layout, self.gyro_b, x.origin_b)
 
-    def jacobian(self, x):
+    def jacobian(self, x: State) -> np.ndarray:
         dt, L, eye = self.dt, x.layout, np.eye(3)
         rot, vel, pos = L["C_wb"], L["velocity_w"], L["position_w"]
         turn_rate_b, accel_b = x.layout.imu.corrected(x, self.gyro_b, self.accel_b)
@@ -78,14 +90,14 @@ class StrapdownMotion(_Motion):
         return self._with_fading(F)
 
 
-class CoastingMotion(_Motion):
+class CoastingMotion(Motion):
     """Constant speed and turn rate, both as seen from the robot, over ``dt``."""
 
-    def __init__(self, dt, fades=None):
+    def __init__(self, dt: float, fades: np.ndarray | None = None) -> None:
         self.dt = dt
         self._fade(fades)
 
-    def __call__(self, x):
+    def __call__(self, x: State) -> State:
         C_wb = x.C_wb @ so3_exp(x[Coasting.angular_velocity_b] * self.dt)
         vector = x.vector.copy()
         E = C_wb @ flip(x.C_wb)
@@ -93,7 +105,7 @@ class CoastingMotion(_Motion):
         vector[..., 3:6] += 0.5 * (x["velocity_w"] + vector[..., 0:3]) * self.dt
         return State(C_wb, self._faded(vector), x.layout, x.gyro_b, x.origin_b)
 
-    def jacobian(self, x):
+    def jacobian(self, x: State) -> np.ndarray:
         dt, L, eye = self.dt, x.layout, np.eye(3)
         rot, vel, pos = L["C_wb"], L["velocity_w"], L["position_w"]
         omega = L[Coasting.angular_velocity_b.key]

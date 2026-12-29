@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from ..parts import Vector
+from ..state import State
 from .base import Sensor
 
 
@@ -23,29 +25,33 @@ class Magnetometer(Sensor):
     bias = Vector(3, drift=1e-4)
 
     @staticmethod
-    def h(x, C_bs, bias, field_w=(0.0, 1.0, 0.0)):
+    def h(
+        x: State, C_bs: np.ndarray, bias: np.ndarray, field_w: ArrayLike = (0.0, 1.0, 0.0)
+    ) -> np.ndarray:
         return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
 
     def __init__(
         self,
-        topic,
-        at=None,
-        rpy_deg=(0.0, 0.0, 0.0),
-        noise=None,
+        topic: str,
+        at: ArrayLike | None = None,
+        rpy_deg: ArrayLike = (0.0, 0.0, 0.0),
+        noise: ArrayLike | None = None,
         *,
-        field,
-        bias=0.0,
-        bias_walk=1e-4,
-    ):
+        field: ArrayLike,
+        bias: ArrayLike = 0.0,
+        bias_walk: ArrayLike = 1e-4,
+    ) -> None:
         self.strength = float(np.linalg.norm(field))
         field_w = np.asarray(field, dtype=float) / self.strength
         bias = Vector(3, start=bias, drift=bias_walk)
         super().__init__(topic, at, rpy_deg, noise, bias=bias, field_w=field_w)
 
-    def read(self, value, covariance=None):
+    def read(
+        self, value: ArrayLike, covariance: ArrayLike | None = None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         if covariance is not None:
             covariance = np.asarray(covariance, dtype=float) / self.strength**2
         return super().read(np.asarray(value, dtype=float) / self.strength, covariance)
 
-    def message_value(self, z):
+    def message_value(self, z: np.ndarray) -> np.ndarray:
         return z * self.strength

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import inspect
 import re
+from typing import Any
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from .. import symbolic
 from ..parts import Vector, declared_in
-from ..state import rotation_from_rpy
+from ..state import State, rotation_from_rpy
 
 
 class MissingMountError(ValueError):
@@ -32,7 +34,13 @@ class Mounted:
     needs_mount = True
     readings = ()  # names of the attributes that change all the time
 
-    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), **brings):
+    def __init__(
+        self,
+        topic: str,
+        at: ArrayLike | None = None,
+        rpy_deg: ArrayLike = (0.0, 0.0, 0.0),
+        **brings: ArrayLike | Vector,
+    ) -> None:
         self.topic = topic
         for name, start in brings.items():
             declared = getattr(type(self), name, None)
@@ -44,12 +52,12 @@ class Mounted:
         self.at = None if at is None or self.at_tf else np.asarray(at, dtype=float)
         self.C_bs = rotation_from_rpy(*np.radians(rpy_deg))  # from the sensor to the body frame
 
-    def mount(self, at, C_bs):
+    def mount(self, at: ArrayLike, C_bs: ArrayLike) -> None:
         """Set the mounting position and the rotation from sensor to body frame."""
         self.at_tf = False
         self.at, self.C_bs = np.asarray(at, dtype=float), np.asarray(C_bs, dtype=float)
 
-    def check(self):
+    def check(self) -> None:
         if self.at_tf and not hasattr(self, "every"):
             return  # knowledge like NoSideSlip has no messages, so no frame to look up
         if self.needs_mount and self.at is None:
@@ -58,15 +66,15 @@ class Mounted:
                 "Add at=(x, y, z) in metres, relative to base_link."
             )
 
-    def expected(self, x) -> np.ndarray:
+    def expected(self, x: State) -> np.ndarray:
         """The noise-free measurement in state ``x``."""
         raise NotImplementedError
 
-    def __call__(self, x) -> np.ndarray:
+    def __call__(self, x: State) -> np.ndarray:
         """The noise-free measurement in one state, or in many with a row for each."""
         return self.expected(x) if x.vector.ndim == 1 else symbolic.expected_many(self, x)
 
-    def jacobian(self, x) -> np.ndarray:
+    def jacobian(self, x: State) -> np.ndarray:
         """Derivative of :meth:`expected`, or a derivative for each of many states.
 
         It is read from the code of :meth:`expected` where that is possible, see
@@ -77,7 +85,7 @@ class Mounted:
         H = symbolic.jacobian(self, x)
         return self.numeric_jacobian(x) if H is None else H
 
-    def numeric_jacobian(self, x) -> np.ndarray:
+    def numeric_jacobian(self, x: State) -> np.ndarray:
         step = 1e-6
         H = np.empty((self.dim, x.dim))
         d = np.zeros(x.dim)
@@ -99,7 +107,7 @@ class Sensor(Mounted):
             noise = 0.05  # standard deviation, one number or one for each value
 
             @staticmethod
-            def h(x):
+            def h(x: State) -> float:
                 return -x.position_w()[2]
 
         robot.add(MyDepth("/my_depth"))
@@ -118,7 +126,9 @@ class Sensor(Mounted):
             offset = Vector(1, drift=1e-3)
 
             @staticmethod
-            def h(x, at, offset, surface=0.0):
+            def h(
+                x: State, at: np.ndarray, offset: np.ndarray, surface: float = 0.0
+            ) -> np.ndarray:
                 return surface - x.position_w(at)[2] + offset
 
         robot.add(MyDepth("/my_depth", at=(0, 0, 0.1), offset=0.5, surface=12.0))
@@ -138,13 +148,20 @@ class Sensor(Mounted):
     uses: tuple = ("at", "C_bs")  # which of these two are among them
     settings: dict = {}  # those with a default
 
-    def __init_subclass__(cls, **options):
+    def __init_subclass__(cls, **options: Any) -> None:
         super().__init_subclass__(**options)
         if cls.h is not None:
             cls.arguments, cls.uses, cls.settings = _arguments(cls, "h", "the state x")
             cls.needs_mount = bool(cls.uses)
 
-    def __init__(self, topic=None, at=None, rpy_deg=None, noise=None, **options):
+    def __init__(
+        self,
+        topic: str | None = None,
+        at: ArrayLike | None = None,
+        rpy_deg: ArrayLike | None = None,
+        noise: ArrayLike | None = None,
+        **options: Any,
+    ) -> None:
         kind = type(self).__name__
         if self.h is None and type(self).expected is Sensor.expected:
             raise TypeError(f"{kind} has no formula. Add a @staticmethod h(x) to the class.")
@@ -169,13 +186,15 @@ class Sensor(Mounted):
         self.fixed_noise = noise is not None
         self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
 
-    def expected(self, x) -> np.ndarray:
+    def expected(self, x: State) -> np.ndarray:
         """The noise-free measurement in state ``x``: calls ``h`` with all that it asks for."""
         given = {name: getattr(self, name) for name in self.arguments}
         errors = {name: x[part] for name, part in given.items() if isinstance(part, Vector)}
         return np.atleast_1d(self.h(x, **{**given, **errors}))
 
-    def read(self, value, covariance=None):
+    def read(
+        self, value: ArrayLike, covariance: ArrayLike | None = None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         """Measurement and covariance from a message, or None if it holds no measurement."""
         z = np.atleast_1d(np.asarray(value, dtype=float))
         if not np.all(np.isfinite(z)):
@@ -185,7 +204,7 @@ class Sensor(Mounted):
         R = np.atleast_2d(np.asarray(covariance, dtype=float))
         return z, R if np.all(np.isfinite(R)) else self.R
 
-    def message_value(self, z) -> np.ndarray:
+    def message_value(self, z: np.ndarray) -> np.ndarray:
         """What a message would hold for measurement ``z``. The simulator needs it."""
         return z
 
@@ -203,7 +222,9 @@ class InertialUnit(Mounted):
             gyro_bias = Vector(3, start=2e-3, drift=1e-5)
 
             @staticmethod
-            def without_errors(gyro_b, accel_b, gyro_bias):
+            def without_errors(
+                gyro_b: np.ndarray, accel_b: np.ndarray, gyro_bias: np.ndarray
+            ) -> tuple[np.ndarray, np.ndarray]:
                 return gyro_b - gyro_bias, accel_b
 
         robot.add(MyIMU("/imu", at=(0, 0, 0)))
@@ -219,7 +240,7 @@ class InertialUnit(Mounted):
     without_errors = None  # the formula, a static method
     concerns: dict = {}  # name of each error: 0 if the turn rate depends on it, otherwise 1
 
-    def __init_subclass__(cls, **options):
+    def __init_subclass__(cls, **options: Any) -> None:
         super().__init_subclass__(**options)
         if cls.without_errors is not None:
             _, uses, settings = _arguments(cls, "without_errors", "gyro and accel")
@@ -229,13 +250,13 @@ class InertialUnit(Mounted):
 
     def __init__(
         self,
-        topic,
-        at=None,
-        rpy_deg=(0.0, 0.0, 0.0),
-        gyro_noise=None,
-        accel_noise=None,
-        **errors,
-    ):
+        topic: str,
+        at: ArrayLike | None = None,
+        rpy_deg: ArrayLike = (0.0, 0.0, 0.0),
+        gyro_noise: float | None = None,
+        accel_noise: float | None = None,
+        **errors: ArrayLike | Vector,
+    ) -> None:
         kind = type(self).__name__
         if self.without_errors is None:
             raise TypeError(f"{kind} has no formula. Add a @staticmethod without_errors.")
@@ -249,25 +270,27 @@ class InertialUnit(Mounted):
         self.noise = np.array(noise)
         self.gyro_b, self.accel_b = np.zeros(3), np.zeros(3)  # what is to be corrected
 
-    def errors(self, x) -> dict:
+    def errors(self, x: State) -> dict[str, np.ndarray]:
         """The errors in state ``x``, by the names of the arguments."""
         return {name: x[getattr(self, name)] for name in self.concerns}
 
-    def expected(self, x) -> np.ndarray:
+    def expected(self, x: State) -> np.ndarray:
         """The true turn rate and acceleration, for the last reading."""
         return np.concatenate(self.without_errors(self.gyro_b, self.accel_b, **self.errors(x)))
 
-    def turn_rate_b(self, x):
+    def turn_rate_b(self, x: State) -> np.ndarray:
         """That of the robot, from the last reading of the gyro in the state."""
         return self.without_errors(x.gyro_b, _UNKNOWN, **self.errors(x))[0]
 
-    def corrected(self, x, gyro_b, accel_b):
+    def corrected(
+        self, x: State, gyro_b: np.ndarray, accel_b: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Turn rate and acceleration in one state, or in many with a row for each."""
         self.gyro_b[:], self.accel_b[:] = gyro_b, accel_b
         both = self(x)
         return both[..., :3], both[..., 3:]
 
-    def derivative(self, x, gyro_b, accel_b) -> np.ndarray:
+    def derivative(self, x: State, gyro_b: np.ndarray, accel_b: np.ndarray) -> np.ndarray:
         """That of both by the state, one below the other."""
         self.gyro_b[:], self.accel_b[:] = gyro_b, accel_b
         return self.jacobian(x)
@@ -276,14 +299,16 @@ class InertialUnit(Mounted):
 _UNKNOWN = np.full(3, np.nan)
 
 
-def _numbers(value):
+def _numbers(value: Any) -> Any:
     """Lists of numbers as an array, to compute with. Everything else stays as it is."""
     if isinstance(value, (list, tuple, np.ndarray)) and np.asarray(value).dtype.kind in "if":
         return np.asarray(value, dtype=float)
     return value
 
 
-def _arguments(kind, method, inputs):
+def _arguments(
+    kind: type[Mounted], method: str, inputs: str
+) -> tuple[tuple[str, ...], tuple[str, ...], dict[str, Any]]:
     """What the formula of a class wants besides its inputs: all names, which of ``at`` and
     ``C_bs`` are among them, and the settings with their defaults."""
     function, name, n = getattr(kind, method), kind.__name__, 1 + inputs.count(" and ")
@@ -330,7 +355,7 @@ _TAKEN = {*dir(Sensor), *dir(InertialUnit), "topic", "at_tf", "rpy_deg", "R"}
 _TAKEN |= {"fixed_noise", "every", "value", "gyro_b", "accel_b"}
 
 
-def _concerns(kind) -> dict:
+def _concerns(kind: type[InertialUnit]) -> dict[str, int]:
     """Try the formula of an IMU: which of its two results does each error change?"""
     function = kind.without_errors
     gyro_b, accel_b = np.array([0.1, 0.2, 0.3]), np.array([1.0, 2.0, 9.0])

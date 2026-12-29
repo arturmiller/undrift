@@ -1,4 +1,4 @@
-"""Interchangeable filters. They see plus, minus and functions, never a sensor type.
+"""Interchangeable filters. They see plus, minus and functions, never which sensor it is.
 
 There is one file for each, and ``base`` holds what they share.
 

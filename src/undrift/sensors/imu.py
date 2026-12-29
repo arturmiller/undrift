@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from ..parts import Vector
 from ..state import so3_exp
 from .base import InertialUnit
@@ -28,6 +30,14 @@ class IMU(InertialUnit):
     gyro_tilt = Vector(3, drift=1e-7)
 
     @staticmethod
-    def without_errors(gyro_b, accel_b, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
+    def without_errors(
+        gyro_b: np.ndarray,
+        accel_b: np.ndarray,
+        gyro_bias: np.ndarray,
+        accel_bias: np.ndarray,
+        gyro_scale: np.ndarray,
+        accel_scale: np.ndarray,
+        gyro_tilt: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
         turn_rate_b = so3_exp(gyro_tilt).T @ ((gyro_b - gyro_bias) / (1 + gyro_scale))
         return turn_rate_b, (accel_b - accel_bias) / (1 + accel_scale)
