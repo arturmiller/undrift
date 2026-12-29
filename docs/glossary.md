@@ -22,7 +22,7 @@ The end of an index says in which axes a vector is given, and the end of a name 
 
 A rotation has two letters. $`\mathbf{C}_{wb}`$ turns a vector from b to w, and its transpose from w to b, so equal
 letters meet: $`\mathbf{v}_w = \mathbf{C}_{wb} \, \mathbf{v}_b`$. In the terminal a further letter picks one value: `p_w_z` is
-the height. What is written when a sensor is made has no index: `at` is in b, and the errors of a sensor are in the axes of what they
+the height. [Coordinate systems](coordinate_systems.md) defines them in full, with pictures. What is written when a sensor is made has no index: `at` is in b, and the errors of a sensor are in the axes of what they
 are added to.
 
 ### State

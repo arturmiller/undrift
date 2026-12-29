@@ -11,7 +11,8 @@ import undrift
 from undrift import Start, sim
 
 ROOT = Path(__file__).parent.parent
-PAGES = [ROOT / "README.md", ROOT / "docs/guide.md", *sorted((ROOT / "tutorials").glob("*.md"))]
+PAGES = [ROOT / "README.md", ROOT / "docs/guide.md", ROOT / "docs/coordinate_systems.md",
+         *sorted((ROOT / "tutorials").glob("*.md"))]  # fmt: skip
 ALL = [p for folder in ("", "docs", "tutorials", "examples/*", "examples/*/*",
                         "ros/*") for p in ROOT.glob(f"{folder}/*.md".lstrip("/"))]  # fmt: skip
 
@@ -35,6 +36,9 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
     if name(page) == "README.md":
         shown = re.search(r"```\n(Distance: /beacon\n.*?)```", page.read_text("utf-8"), re.S)
         assert shown.group(1) in str(names["rover"].explain())
+    if page.name == "coordinate_systems.md":
+        shown = re.findall(r"```\n((?:v_w|yaw).*?)```", page.read_text("utf-8"), re.S)
+        assert printed == "".join(shown)
     if page.name == "1-install.md":
         assert "Error: 0.20 m" in printed
     if page.name == "2-sensor.md":

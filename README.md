@@ -130,6 +130,7 @@ pip install git+https://github.com/arturmiller/undrift
 ## Read more
 
 - **[Guide](docs/guide.md)**: everything undrift can do, and its [limits](docs/guide.md#known-limits).
+- **[Coordinate systems](docs/coordinate_systems.md)**: world, robot and sensor, the signs of all angles, and how to convert from NED.
 - **[Comparison](docs/comparison.md)**: undrift next to other libraries, and when to take which.
 - **[Glossary](docs/glossary.md)**: all symbols and terms, from *bias* to *yaw*.
 

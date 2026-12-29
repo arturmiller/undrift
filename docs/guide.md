@@ -44,7 +44,8 @@ make your own.
 ## Conventions
 
 - Metres, seconds, radians. Names of angles in degrees end in `_deg`.
-- World: x east, y north, z up. Robot: x forward, y left, z up.
+- World: x east, y north, z up. Robot: x forward, y left, z up. All about them, and how to convert from NED, is in
+  [Coordinate systems](coordinate_systems.md).
 - `at` and `rpy_deg` are relative to `base_link`, and so are the results. A sensor without `at` is an error, not a zero.
 
 ## Without an IMU
@@ -77,6 +78,9 @@ vessel = Robot(
     Pressure("/pressure", at=(0, 0, 0)),
 )
 ```
+
+Depth counts from z = 0, so with a GPS on board give the frame the height of the water as well:
+`LocalFrame(lat, lon, height)`, in metres above the WGS84 ellipsoid. [More on that](coordinate_systems.md#world)
 
 A `Message` carries the time of the measurement, not of its arrival. One that arrives late is
 inserted where it belongs, up to `Robot(..., max_delay=1.0)` seconds back. In the simulated rover,
