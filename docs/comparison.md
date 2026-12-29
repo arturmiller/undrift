@@ -32,7 +32,7 @@ messages, a check for faulty sensors, and ROS 2.
 | [MaRS](https://github.com/aau-cns/mars_lib) | three files in C++, with derivative and residual | no | yes | no commercial use |
 | [MINS](https://github.com/rpng/MINS) | not documented. IMU, cameras, LiDAR, GNSS, wheels | no | yes | GPL 3 |
 | [NavToolkit](https://github.com/is4s/NavToolkit) | a class in [Python](https://is4s.github.io/NavToolkit/tutorial/adding_support_python.html) or C++ that gives z, H and R | yes, they can be swapped | not found | Apache 2.0 |
-| [navlie](https://github.com/decargroup/navlie) | a Python class with formula and covariance, numeric derivative | yes | not found | MIT |
+| [navlie](https://github.com/decargroup/navlie) | a Python class with formula and covariance, numeric derivative | yes | no, but converts two ROS 1 messages | MIT |
 | [rednose](https://github.com/commaai/rednose) | equations in SymPy, from which code is generated | no | not found | MIT |
 | [MATLAB insEKF](https://www.mathworks.com/help/fusion/ug/design-fusion-filter-for-custom-sensors.html) | a class with one formula, numeric derivative | no, but a motion model | not checked | paid |
 | [OxTS Generic Aiding](https://oxfordtechnicalsolutions.github.io/source/longform/overview.html) | only position, velocity, speed, attitude or heading | no | not checked | needs an OxTS device |
@@ -59,7 +59,7 @@ These are good to have, but others have them, too:
 | undrift | Also in |
 |---|---|
 | puts [late messages](guide.md#gps-pressure-and-delays) where they belong | robot_localization, FusionCore, MaRS, Holistic Fusion |
-| estimates [errors that stay](guide.md#errors-that-do-not-average-out), such as a bias | FusionCore (IMU), MaRS, NavToolkit, rednose, MATLAB |
+| estimates [errors that stay](guide.md#errors-that-do-not-average-out), such as a bias | FusionCore (IMU), navlie (IMU), MaRS, NavToolkit, rednose, MATLAB |
 | [smooths](guide.md#smoothing-a-recording) a recording | navlie, rednose, Holistic Fusion, MATLAB |
 | finds an [unknown start](guide.md#which-filter) with particles | NavToolkit has a particle filter, marked as experimental |
 
