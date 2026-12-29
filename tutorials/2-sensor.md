@@ -139,7 +139,7 @@ $`\mathbf{H}`$, which says how it changes if the state is slightly different. "S
 means, so $`\mathbf{H}`$ follows from $`h`$:
 
 ```math
-\mathbf{H} = \left. \frac{\partial \, h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
+\mathbf{H} = \left. \frac{\partial \, \left(h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) - h(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
 ```
 
 undrift does with this what you would do on paper: it differentiates the formula.
@@ -666,7 +666,8 @@ f(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{wb} \exp\left(\left[\boldsymbol{\ome
   gyro measures in the axes of the robot.
 - `_faded` lets errors such as the `offset` of a GPS slowly go to zero. The biases stay.
 
-Again a matrix is needed, and again it follows from the function, now with both operators:
+Again a matrix is needed, and again it follows from the function. Only the minus is now $`\boxminus`$, because $`f`$ gives a
+state and not a plain vector:
 
 ```math
 \mathbf{F} = \left. \frac{\partial \, \left(f\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) \boxminus f(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}

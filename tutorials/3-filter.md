@@ -169,7 +169,7 @@ class EKF(Filter):
 Read $`\mathbf{F}`$ as a question: if the guess is off by a small $`\boldsymbol{\delta}`$ before the motion, how far off
 is it afterwards? $`\boxplus`$ makes the error, and $`\boxminus`$ measures what has become of it.
 
-**Expect.** The same with $`h`$, whose result is a plain vector:
+**Expect.** The same with $`h`$. Its result is a plain vector, so an ordinary minus is enough:
 
 ```math
 \hat{\mathbf{z}} = h(\mathbf{x})
@@ -178,7 +178,7 @@ is it afterwards? $`\boxplus`$ makes the error, and $`\boxminus`$ measures what 
 \qquad
 \mathbf{P}_{zz} = \mathbf{H} \, \mathbf{P}_{xx} \, \mathbf{H}^\top
 \qquad
-\mathbf{H} = \left. \frac{\partial \, h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
+\mathbf{H} = \left. \frac{\partial \, \left(h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) - h(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
 ```
 
 Eight lines, and not one of them knows that there is an orientation in the state. It is the default in undrift, and
