@@ -69,6 +69,9 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | $`\boldsymbol{\omega}_{m,b}`$ | `ω_m_b` | turn rate that the IMU measures, in the axes of the robot | rad/s | `x.gyro_b` |
 | $`\mathbf{a}_{m,b}`$ | `a_m_b` | acceleration that the IMU measures, in the axes of the robot. At rest it shows 9.81 upwards | m/s² | `StrapdownMotion.accel_b` |
 | $`\mathbf{g}_w`$ | `g_w` | gravity, (0, 0, -9.81) | m/s² | `GRAVITY_W` |
+| $`\mathbf{u}`$ | | input of the motion: $`\boldsymbol{\omega}_{m,b}`$ and $`\mathbf{a}_{m,b}`$ together | | `reading` in `StrapdownMotion` |
+| $`f(\mathbf{x}, \mathbf{u})`$ | | the state after $`\Delta t`$, without noise. Often without $`\mathbf{u}`$ in the formulas | | `motion(x)` |
+| $`\mathbf{w}`$ | | noise of the motion, with covariance $`\mathbf{Q}`$ | | |
 | $`\Delta t`$ | `Δt` | a short time, usually from one IMU reading to the next | s | `dt` |
 | $`\dot{\mathbf{p}}_w`$ | `dp_w/dt` | a dot means change per second | | |
 | $`\mathbf{F}`$ | `F` | transition: what the errors become after $`\Delta t`$ | | `motion.jacobian(x)` |
@@ -81,6 +84,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 |---|---|---|---|---|
 | $`\mathbf{z}`$ | `z` | what a sensor has measured | | `z` |
 | $`h(\mathbf{x})`$ | `h(x)` | what it should measure in state $`\mathbf{x}`$, without noise | | `h` in the class of the sensor, `sensor.expected(x)` |
+| $`\mathbf{n}`$ | | noise of the measurement, with covariance $`\mathbf{R}`$. In many books **v**, which is the velocity here | | |
 | $`\mathbf{H}`$ | `H` | Jacobian of *h*: how it changes with the errors of the state | | `sensor.jacobian(x)` |
 | $`\mathbf{H}_{\mathbf{v}_w}`$ | `H[v_w]` | the columns of $`\mathbf{H}`$ for one part of the state, here the velocity | | `H[:, x.layout["velocity_w"]]` |
 | $`\mathbf{R}`$ | `R` | covariance of the measurement noise. Not a rotation | | `sensor.R`, or from the message |
