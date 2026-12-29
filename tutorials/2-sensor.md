@@ -132,6 +132,66 @@ difference: 30 degrees
 
 Not 380, and not -330. Nobody had to think of it.
 
+## The underlying dynamic system model
+
+Every Kalman filter assumes a story of how the measurements came about. In the textbook it has two lines, one for how the
+state moves and one for what the sensors see:
+
+```math
+\begin{aligned}
+\mathbf{x}_k &= \mathbf{F} \, \mathbf{x}_{k-1} + \mathbf{B} \, \mathbf{u}_k + \mathbf{w}_k \\
+\mathbf{z}_k &= \mathbf{H} \, \mathbf{x}_k + \mathbf{n}_k
+\end{aligned}
+```
+
+A robot that turns does not fit into matrices, so undrift has functions in their place. And the state has an orientation,
+so the noise is added to it with $`\boxplus`$:
+
+```math
+\begin{aligned}
+\mathbf{x}_k &= f\left(\mathbf{x}_{k-1}, \mathbf{u}_k\right) \boxplus \mathbf{w}_k & \mathbf{w}_k &\sim N\left(\mathbf{0}, \mathbf{Q}_k\right) \\
+\mathbf{z}_k &= h\left(\mathbf{x}_k\right) + \mathbf{n}_k & \mathbf{n}_k &\sim N\left(\mathbf{0}, \mathbf{R}_k\right)
+\end{aligned}
+```
+
+```mermaid
+flowchart LR
+    x0(["x₀"]) -- f --> x1(["x₁"]) -- f --> x2(["x₂"]) -- f --> x3(["..."])
+    u1["u₁"] --> x1
+    u2["u₂"] --> x2
+    x1 -- h --> z1["z₁"]
+    x2 -- h --> z2["z₂"]
+```
+
+The round ones are the true states, which nobody ever sees. The square ones are known: $`\mathbf{u}`$ and
+$`\mathbf{z}`$ are all that the filter gets, and from them it works its way back to $`\mathbf{x}`$.
+
+| Symbol | What it is | Where it comes from in undrift |
+|---|---|---|
+| $`\mathbf{x}_k`$ | the true state after step $`k`$, with the errors $`\mathbf{b}`$ in it | the core, and each `Vector` that is switched on |
+| $`\mathbf{u}_k`$ | the input: what is known about the motion | the reading of the [IMU](#imu), turn rate and acceleration |
+| $`f`$ | the motion | the class `StrapdownMotion`, [shown below](#imu) |
+| $`\mathbf{w}_k`$, $`\mathbf{Q}_k`$ | what $`f`$ does not know | `gyro_noise` and `accel_noise` of the IMU, and `drift` of each `Vector` |
+| $`\mathbf{z}_k`$ | the measurement | a message of any other sensor |
+| $`h`$ | what the sensor should measure | `h` in the class of the sensor |
+| $`\mathbf{n}_k`$, $`\mathbf{R}_k`$ | what $`h`$ does not know | `noise` of the sensor, or the covariance in the message |
+
+Three things are worth a second look:
+
+- **The IMU is an input, not a measurement.** It is a sensor, but it stands in the first line, as $`\mathbf{u}`$. So it needs
+  no $`h`$, and its noise is part of $`\mathbf{Q}`$ and not of $`\mathbf{R}`$. Without an IMU there is no
+  $`\mathbf{u}`$. Then $`f`$ lets the robot carry on with the same speed and turn rate, and $`\mathbf{Q}`$ says how
+  well that holds. This is `Coasting`.
+- **Noise has no memory.** The model says that each $`\mathbf{w}_k`$ and each $`\mathbf{n}_k`$ is drawn anew and has nothing to
+  do with the one before. A bias is not like that: it is still there in the next reading. So it must not be in
+  $`\mathbf{n}`$. It belongs in the state, as a part of $`\mathbf{b}`$ with a very simple motion of its own:
+  $`\mathbf{b}_k = \mathbf{b}_{k-1} + \mathbf{w}_{b,k}`$. That is what a `Vector` with a `drift` is.
+- **Each sensor has its own second line.** They do not have to measure at the same time or equally often. Between
+  two measurements only the first line is at work, and the uncertainty grows.
+
+So a new sensor means one more $`h`$ and one more $`\mathbf{R}`$. The first line stays as it is, except that the errors
+of the sensor are appended to $`\mathbf{b}`$.
+
 ## Why one formula is enough
 
 A Kalman filter needs two things from a sensor: the measurement to expect, $`h(\mathbf{x})`$, and the Jacobian
@@ -628,7 +688,8 @@ sensors: a DVL, for example, finds its own `tilt` relative to the IMU.
 All these errors only show when the robot turns and accelerates in many ways, and when precise sensors such as RTK GPS
 tell the truth. Otherwise leave them off.
 
-What moves the state is a function $`f`$ from one state to the next:
+What moves the state is the function $`f`$ of the [system model](#the-underlying-dynamic-system-model). The reading of
+the IMU, $`\mathbf{u}`$, is given to the motion when it is made, so in the code only $`\mathbf{x}`$ is left as an argument:
 
 ```py
 # motion.py
