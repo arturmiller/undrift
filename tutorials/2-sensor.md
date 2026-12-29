@@ -30,6 +30,9 @@ swaps the letters, so `x.C_wb.T @ v_w` is in b. If the letters that meet are dif
 What you write when you make a sensor has no index. `at` is always a point on the robot, in b, and in the formulas it is
 $`\mathbf{r}_b`$. Errors such as `bias` are in the axes of what they are added to.
 
+[Coordinate systems](../docs/coordinate_systems.md) has pictures of all three, the signs of roll, pitch and yaw, and how to convert
+data from other conventions such as NED.
+
 ## Box plus and box minus
 
 The state holds an orientation $`\mathbf{C}_{wb}`$, a velocity $`\mathbf{v}_w`$, a position $`\mathbf{p}_w`$, and in
