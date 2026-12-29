@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import numpy as np
+from numpy.typing import ArrayLike
 
+from ..geo import LocalFrame
 from ..parts import Vector
+from ..state import State
 from .base import Sensor
 
 
@@ -23,19 +26,29 @@ class GPS(Sensor):
     offset = Vector(3, lasts=60)
 
     @staticmethod
-    def h(x, at, offset):
+    def h(x: State, at: np.ndarray, offset: np.ndarray) -> np.ndarray:
         return x.position_w(at) + offset
 
-    def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
+    def __init__(
+        self,
+        topic: str,
+        at: ArrayLike | None = None,
+        noise: ArrayLike | None = None,
+        frame: LocalFrame | None = None,
+        offset: ArrayLike = 0.0,
+        offset_lasts: float = 60.0,
+    ) -> None:
         size = (offset, offset, 2 * offset) if np.ndim(offset) == 0 else offset
         offset = Vector(3, start=size, lasts=offset_lasts)
         super().__init__(topic, at, noise=noise, offset=offset)
         self.frame = frame
 
-    def read(self, value, covariance=None):
+    def read(
+        self, value: ArrayLike, covariance: ArrayLike | None = None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         if self.frame is None or not np.all(np.isfinite(value)):
             return super().read(value, covariance)
         return super().read(self.frame.from_latlon(*value), covariance)
 
-    def message_value(self, z):
+    def message_value(self, z: np.ndarray) -> np.ndarray:
         return z if self.frame is None else np.array(self.frame.to_latlon(z))

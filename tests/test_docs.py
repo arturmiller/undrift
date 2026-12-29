@@ -105,6 +105,34 @@ def test_quoted_code_is_the_real_one(page, source, quote):
         at, skipping = at + 1, False
 
 
+def functions_without_types(code):
+    """Names of the functions that do not say what goes in and what comes out."""
+    for f in ast.walk(ast.parse(code)):
+        if isinstance(f, ast.FunctionDef):
+            a = f.args
+            given = [*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))]
+            untyped = [p for p in given if p.annotation is None and p.arg not in ("self", "cls")]
+            if untyped or f.returns is None:
+                yield f.name
+
+
+PACKAGE = ROOT / "src/undrift"
+TYPED = [*PACKAGE.glob("sensors/*.py"), *PACKAGE.glob("filters/*.py")]
+TYPED += [PACKAGE / f"{n}.py" for n in ("state", "motion", "parts")]
+
+
+@pytest.mark.parametrize("path", TYPED, ids=name)
+def test_functions_say_their_types(path):
+    assert not list(functions_without_types(path.read_text(encoding="utf-8")))
+
+
+@pytest.mark.parametrize("page", ["2-sensor.md", "3-filter.md"])
+def test_functions_in_tutorials_say_their_types(page):
+    text = (ROOT / "tutorials" / page).read_text(encoding="utf-8")
+    blocks = re.findall(r"```py(?:thon)?\n(.*?)```", text, re.S)
+    assert not [f for block in blocks for f in functions_without_types(block)]
+
+
 def anchors(text):
     """What GitHub makes of the headings."""
     headings = re.findall(r"^#+ (.*)$", re.sub(r"```.*?```", "", text, flags=re.S), re.M)

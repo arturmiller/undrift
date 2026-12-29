@@ -6,7 +6,7 @@ three filters that undrift has, with the formulas behind it. At the end you [cha
 
 The [tutorial about sensors](2-sensor.md#box-plus-and-box-minus) explains $`\boxplus`$ and $`\boxminus`$. The code in the
 first part is copied from [src/undrift/filters](../src/undrift/filters), without its docstrings. `...` marks
-what is left out.
+what is left out. As there, each function says what goes in and what comes out.
 
 ## The underlying dynamic system model
 
@@ -106,7 +106,9 @@ All filters share it, so it comes first:
 # filters/base.py
 class Filter:
     ...
-    def correct(self, x, P_xx, expected, z, R):
+    def correct(
+        self, x: State, P_xx: np.ndarray, expected: Expected, z: np.ndarray, R: np.ndarray
+    ) -> tuple[State, np.ndarray]:
         S = expected.P_zz + R
         K = flip(np.linalg.solve(S, flip(expected.P_xz)))
         P_xx_new = P_xx - K @ S @ flip(K)
@@ -146,11 +148,13 @@ whole class:
 ```py
 # filters/ekf.py
 class EKF(Filter):
-    def predict(self, x, P_xx, motion, Q):
+    def predict(
+        self, x: State, P_xx: np.ndarray, motion: Motion, Q: np.ndarray
+    ) -> tuple[State, np.ndarray]:
         F = motion.jacobian(x)
         return motion(x), F @ P_xx @ flip(F) + Q
 
-    def expect(self, x, P_xx, sensor):
+    def expect(self, x: State, P_xx: np.ndarray, sensor: Sensor) -> Expected:
         H = sensor.jacobian(x)
         P_xz = P_xx @ flip(H)
         return Expected(sensor(x), H @ P_xz, P_xz)
@@ -194,18 +198,20 @@ averaged.
 # filters/ukf.py
 class UKF(Filter):
     @staticmethod
-    def _deviations(P_xx):
+    def _deviations(P_xx: np.ndarray) -> tuple[np.ndarray, float]:
         n = len(P_xx)
         L = np.linalg.cholesky(n * P_xx)
         return np.concatenate([L.T, -L.T]), 1.0 / (2 * n)
 
-    def predict(self, x, P_xx, motion, Q):
+    def predict(
+        self, x: State, P_xx: np.ndarray, motion: Motion, Q: np.ndarray
+    ) -> tuple[State, np.ndarray]:
         D, w = self._deviations(P_xx)
         Y = motion(x.plus(D))
         x, E = mean(Y, w, motion(x))
         return x, w * E.T @ E + Q
 
-    def expect(self, x, P_xx, sensor):
+    def expect(self, x: State, P_xx: np.ndarray, sensor: Sensor) -> Expected:
         D, w = self._deviations(P_xx)
         Z = sensor(x.plus(D))
         z = Z.mean(axis=0)
@@ -247,7 +253,7 @@ $`\boxminus`$ alone:
 
 ```py
 # filters/base.py
-def mean(states, weights, guess):
+def mean(states: State, weights: np.ndarray | float, guess: State) -> tuple[State, np.ndarray]:
     D = states.minus(guess)
     weights = np.broadcast_to(weights, len(D))
     for _ in range(3):
@@ -286,8 +292,15 @@ weight $`w_i`$. So the class builds on the other one, and predicting and correct
 # filters/particles.py
 class Particles(EKF):
     ...
-    def correct(self, x, P_xx, expected, z, R):
-        if isinstance(expected, Expected):
+    def correct(
+        self,
+        x: State,
+        P_xx: np.ndarray,
+        expected: Expected | ExpectedByEach,
+        z: np.ndarray,
+        R: np.ndarray,
+    ) -> tuple[State, np.ndarray]:
+        if not isinstance(expected, ExpectedByEach):  # no particles, an ordinary EKF
             return super().correct(x, P_xx, expected, z, R)
         cloud, each = expected.cloud, expected.each
         states, covariances = super().correct(cloud.x, cloud.P_xx, each, z, R)
@@ -301,6 +314,10 @@ class Particles(EKF):
         weights = weights[alive] / weights[alive].sum()
         return self._together(weights, states.pick(alive), covariances[alive], x)
 ```
+
+The first question is whether there are any particles right now. If the robot is sure enough of its place and heading,
+there are none. Then `expect` has returned an ordinary `Expected`, and the correction is that of the EKF. With particles
+it returns an `ExpectedByEach`, which also holds what each single one expects.
 
 **Weigh.** Every particle has expected a measurement $`\hat{\mathbf{z}}_i`$. The further off it was, compared with its
 uncertainty $`\mathbf{S}_i`$, the less it counts from now on:
@@ -319,7 +336,7 @@ replaced by many that are more certain:
 # filters/particles.py
 class Particles(EKF):
     ...
-    def _split(self, cloud, part):
+    def _split(self, cloud: Cloud, part: str) -> tuple[np.ndarray, State, np.ndarray]:
         ...
         copies = max(1, self.n // len(cloud.weights))
         i = np.repeat(np.arange(len(cloud.weights)), copies)
@@ -348,7 +365,9 @@ valid state out of each random vector, even if it turns the robot by 180 degrees
 # filters/particles.py
 class Particles(EKF):
     ...
-    def _together(self, weights, states, covariances, guess):
+    def _together(
+        self, weights: np.ndarray, states: State, covariances: np.ndarray, guess: State
+    ) -> tuple[State, np.ndarray]:
         x, D = mean(states, weights, guess)
         apart = (weights * D.T) @ D
         P_xx = np.tensordot(weights, covariances, 1) + apart
@@ -381,10 +400,10 @@ Take the rover of the [first tutorial](1-install.md):
 ```python
 import numpy as np
 
-from undrift import EKF, GPS, IMU, NoSideSlip, Robot, Start, Wheels, sim
+from undrift import EKF, GPS, IMU, Expected, NoSideSlip, Robot, Start, State, Wheels, sim
 
 
-def rover(**options):
+def rover(**options: float | None) -> Robot:
     return Robot(
         IMU("/imu", at=(0.4, 0.0, 0.3)),
         GPS("/fix", at=(0.6, 0.0, 0.8)),
@@ -446,7 +465,7 @@ A Kalman filter believes every reading. Let one GPS reading in ten be wrong by 2
 normally leaves such readings out. `patience=None` turns that off, so that the filter is on its own.)
 
 ```python
-def sometimes_wrong(t, value, random):
+def sometimes_wrong(t: float, value: np.ndarray, random: np.random.Generator) -> np.ndarray:
     return value + random.normal(size=3) * 20 if random.random() < 0.1 else value
 
 
@@ -460,7 +479,9 @@ gets the measurement `z` and its noise `R`:
 
 ```python
 class Careful(EKF):
-    def correct(self, x, P_xx, expected, z, R):
+    def correct(
+        self, x: State, P_xx: np.ndarray, expected: Expected, z: np.ndarray, R: np.ndarray
+    ) -> tuple[State, np.ndarray]:
         S = expected.P_zz + R  # how far off z may be
         error = z - expected.z
         surprise = error @ np.linalg.solve(S, error) / len(z)  # about 1 is normal

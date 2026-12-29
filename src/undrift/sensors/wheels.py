@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from ..parts import Vector
+from ..state import State
 from .base import Sensor
 
 
@@ -21,13 +23,23 @@ class Wheels(Sensor):
     scale = Vector(1, drift=1e-4)
 
     @staticmethod
-    def h(x, at, C_bs, scale, yaw_rate=False):
+    def h(
+        x: State, at: np.ndarray, C_bs: np.ndarray, scale: np.ndarray, yaw_rate: bool = False
+    ) -> np.ndarray:
         speed = (1 + scale) * (C_bs.T @ x.velocity_b(at))[:1]
         if not yaw_rate:
             return speed
         return np.append(speed, C_bs[:, 2] @ x.angular_velocity_b)
 
-    def __init__(self, topic, at=None, rpy_deg=None, noise=None, yaw_rate=False, scale=0.0):
+    def __init__(
+        self,
+        topic: str,
+        at: ArrayLike | None = None,
+        rpy_deg: ArrayLike | None = None,
+        noise: ArrayLike | None = None,
+        yaw_rate: bool = False,
+        scale: ArrayLike = 0.0,
+    ) -> None:
         if yaw_rate:
             self.dim, self.noise = 2, (0.03, 0.02)
         super().__init__(topic, at, rpy_deg, noise, yaw_rate=yaw_rate, scale=scale)

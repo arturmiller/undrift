@@ -7,7 +7,8 @@ through the code of all ten sensors that undrift has, with the formulas behind i
 [make your own](#make-your-own).
 
 All code in the first part is copied from [src/undrift](../src/undrift), only without its docstrings. `...`
-marks what is left out.
+marks what is left out. Each function says what goes in and what comes out: `State` is the $`\mathbf{x}`$ of the formulas,
+`np.ndarray` a vector or a matrix, and `ArrayLike` whatever can become one, such as a number, a tuple or a list.
 
 ## World, robot and sensor
 
@@ -55,13 +56,13 @@ minus** $`\boxminus`$ is the way back: the vector that leads from one state to a
 # state.py
 class BaseState:
     ...
-    def plus(self, d) -> BaseState:
+    def plus(self, d: np.ndarray) -> BaseState:
         E = so3_exp(d[..., :3])
         vector = self.vector + d[..., 3:]
         vector[..., 0:3] = times(E, self.vector[..., 0:3]) + d[..., 3:6]
         return BaseState(E @ self.C_wb, vector)
 
-    def minus(self, other) -> np.ndarray:
+    def minus(self, other: BaseState) -> np.ndarray:
         E = self.C_wb @ flip(other.C_wb)
         d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
         d[..., 3:6] = self.vector[..., 0:3] - times(E, other.vector[..., 0:3])
@@ -93,7 +94,7 @@ that also carries what is known and not estimated, so that `x.velocity_b(at)` an
 # state.py
 class State(BaseState):
     ...
-    def plus(self, d) -> State:
+    def plus(self, d: np.ndarray) -> State:
         x = super().plus(d)
         return State(x.C_wb, x.vector, self.layout, self.gyro_b, self.origin_b)
 ```
@@ -148,7 +149,7 @@ undrift does with this what you would do on paper: it differentiates the formula
 # sensors/base.py
 class Mounted:
     ...
-    def jacobian(self, x) -> np.ndarray:
+    def jacobian(self, x: State) -> np.ndarray:
         ...
         H = symbolic.jacobian(self, x)
         return self.numeric_jacobian(x) if H is None else H
@@ -192,7 +193,7 @@ and the numeric derivative takes over, with one column for each direction in whi
 # sensors/base.py
 class Mounted:
     ...
-    def numeric_jacobian(self, x) -> np.ndarray:
+    def numeric_jacobian(self, x: State) -> np.ndarray:
         step = 1e-6
         H = np.empty((self.dim, x.dim))
         d = np.zeros(x.dim)
@@ -228,7 +229,7 @@ All sensors are derived from `Sensor`, and that is where `h` gets them from, by 
 # sensors/base.py
 class Sensor(Mounted):
     ...
-    def expected(self, x) -> np.ndarray:
+    def expected(self, x: State) -> np.ndarray:
         given = {name: getattr(self, name) for name in self.arguments}
         errors = {name: x[part] for name, part in given.items() if isinstance(part, Vector)}
         return np.atleast_1d(self.h(x, **{**given, **errors}))
@@ -250,7 +251,7 @@ class GPS(Sensor):
     offset = Vector(3, lasts=60)
 
     @staticmethod
-    def h(x, at, offset):
+    def h(x: State, at: np.ndarray, offset: np.ndarray) -> np.ndarray:
         return x.position_w(at) + offset
     ...
 ```
@@ -279,13 +280,23 @@ This would already be a complete sensor. The rest of the class is what is not pa
 # sensors/gps.py
 class GPS(Sensor):
     ...
-    def __init__(self, topic, at=None, noise=None, frame=None, offset=0.0, offset_lasts=60.0):
+    def __init__(
+        self,
+        topic: str,
+        at: ArrayLike | None = None,
+        noise: ArrayLike | None = None,
+        frame: LocalFrame | None = None,
+        offset: ArrayLike = 0.0,
+        offset_lasts: float = 60.0,
+    ) -> None:
         size = (offset, offset, 2 * offset) if np.ndim(offset) == 0 else offset
         offset = Vector(3, start=size, lasts=offset_lasts)
         super().__init__(topic, at, noise=noise, offset=offset)
         self.frame = frame
 
-    def read(self, value, covariance=None):
+    def read(
+        self, value: ArrayLike, covariance: ArrayLike | None = None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         if self.frame is None or not np.all(np.isfinite(value)):
             return super().read(value, covariance)
         return super().read(self.frame.from_latlon(*value), covariance)
@@ -315,7 +326,7 @@ class Depth(Sensor):
     noise = 0.05
 
     @staticmethod
-    def h(x, at):
+    def h(x: State, at: np.ndarray) -> np.ndarray:
         return -x.position_w(at)[2:]
 ```
 
@@ -335,12 +346,21 @@ The same, one step earlier: the device gives the pressure $`P`$ of the water.
 # sensors/pressure.py
 class Pressure(Depth):
     ...
-    def __init__(self, topic, at=None, noise=None, surface=101325.0, density=1025.0):
+    def __init__(
+        self,
+        topic: str,
+        at: ArrayLike | None = None,
+        noise: ArrayLike | None = None,
+        surface: float = 101325.0,
+        density: float = 1025.0,
+    ) -> None:
         super().__init__(topic, at, noise=noise)
         self.surface, self.per_metre = surface, density * 9.80665
         self.R = self.R / self.per_metre**2
 
-    def read(self, value, covariance=None):
+    def read(
+        self, value: ArrayLike, covariance: ArrayLike | None = None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         if covariance is not None:
             covariance = np.asarray(covariance, dtype=float) / self.per_metre**2
         depth = (np.asarray(value, dtype=float) - self.surface) / self.per_metre
@@ -373,7 +393,14 @@ class DVL(Sensor):
     bias = Vector(3, drift=1e-4)
 
     @staticmethod
-    def h(x, at, C_bs, tilt, scale, bias):
+    def h(
+        x: State,
+        at: np.ndarray,
+        C_bs: np.ndarray,
+        tilt: np.ndarray,
+        scale: np.ndarray,
+        bias: np.ndarray,
+    ) -> np.ndarray:
         v_s = C_bs.T @ x.velocity_b(at)
         return (1 + scale) * (so3_exp(tilt) @ v_s) + bias
 ```
@@ -435,13 +462,23 @@ class Wheels(Sensor):
     scale = Vector(1, drift=1e-4)
 
     @staticmethod
-    def h(x, at, C_bs, scale, yaw_rate=False):
+    def h(
+        x: State, at: np.ndarray, C_bs: np.ndarray, scale: np.ndarray, yaw_rate: bool = False
+    ) -> np.ndarray:
         speed = (1 + scale) * (C_bs.T @ x.velocity_b(at))[:1]
         if not yaw_rate:
             return speed
         return np.append(speed, C_bs[:, 2] @ x.angular_velocity_b)
 
-    def __init__(self, topic, at=None, rpy_deg=None, noise=None, yaw_rate=False, scale=0.0):
+    def __init__(
+        self,
+        topic: str,
+        at: ArrayLike | None = None,
+        rpy_deg: ArrayLike | None = None,
+        noise: ArrayLike | None = None,
+        yaw_rate: bool = False,
+        scale: ArrayLike = 0.0,
+    ) -> None:
         if yaw_rate:
             self.dim, self.noise = 2, (0.03, 0.02)
         super().__init__(topic, at, rpy_deg, noise, yaw_rate=yaw_rate, scale=scale)
@@ -470,7 +507,7 @@ class NoSideSlip(Sensor):
     every = 0.1
 
     @staticmethod
-    def h(x, at):
+    def h(x: State, at: np.ndarray) -> np.ndarray:
         return x.velocity_b(at)[1:]
 ```
 
@@ -500,7 +537,7 @@ class FlatGround(Sensor):
     gives_level = True
 
     @staticmethod
-    def h(x):
+    def h(x: State) -> np.ndarray:
         return x.C_wb[2, :2]  # the forward and left axes point neither up nor down
 ```
 
@@ -528,7 +565,9 @@ class Magnetometer(Sensor):
     bias = Vector(3, drift=1e-4)
 
     @staticmethod
-    def h(x, C_bs, bias, field_w=(0.0, 1.0, 0.0)):
+    def h(
+        x: State, C_bs: np.ndarray, bias: np.ndarray, field_w: ArrayLike = (0.0, 1.0, 0.0)
+    ) -> np.ndarray:
         return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
     ...
 ```
@@ -561,11 +600,13 @@ class Compass(Sensor):
     bias = Vector(1, drift=1e-5)
 
     @staticmethod
-    def h(x, bias):
+    def h(x: State, bias: np.ndarray) -> np.ndarray:
         angle = x.yaw + bias[0]
         return np.array([np.cos(angle), np.sin(angle)])  # so there is no jump at 180 degrees
     ...
-    def read(self, value, covariance=None):
+    def read(
+        self, value: ArrayLike, covariance: ArrayLike | None = None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         if covariance is not None:
             covariance = np.eye(2) * float(np.ravel(covariance)[0])
         angle = float(np.ravel(value)[0])
@@ -605,7 +646,15 @@ class IMU(InertialUnit):
     gyro_tilt = Vector(3, drift=1e-7)
 
     @staticmethod
-    def without_errors(gyro_b, accel_b, gyro_bias, accel_bias, gyro_scale, accel_scale, gyro_tilt):
+    def without_errors(
+        gyro_b: np.ndarray,
+        accel_b: np.ndarray,
+        gyro_bias: np.ndarray,
+        accel_bias: np.ndarray,
+        gyro_scale: np.ndarray,
+        accel_scale: np.ndarray,
+        gyro_tilt: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
         turn_rate_b = so3_exp(gyro_tilt).T @ ((gyro_b - gyro_bias) / (1 + gyro_scale))
         return turn_rate_b, (accel_b - accel_bias) / (1 + accel_scale)
 ```
@@ -637,12 +686,12 @@ $`\mathbf{x}`$ is left as an argument:
 
 ```py
 # motion.py
-class StrapdownMotion(_Motion):
+class StrapdownMotion(Motion):
     ...
-    def __call__(self, x):
+    def __call__(self, x: State) -> State:
         return self._move(x, *x.layout.imu.corrected(x, self.gyro_b, self.accel_b))
 
-    def _move(self, x, turn_rate_b, accel_b):
+    def _move(self, x: State, turn_rate_b: np.ndarray, accel_b: np.ndarray) -> State:
         dt = self.dt
         a_w = times(x.C_wb, accel_b) + GRAVITY_W
         vector = x.vector.copy()
@@ -692,7 +741,9 @@ class WarmIMU(InertialUnit):
     gyro_bias = Vector(3, start=5e-3, drift=1e-3)
 
     @staticmethod
-    def without_errors(gyro_b, accel_b, gyro_bias):
+    def without_errors(
+        gyro_b: np.ndarray, accel_b: np.ndarray, gyro_bias: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
         return gyro_b - gyro_bias, accel_b
 
 
@@ -708,7 +759,7 @@ h(\mathbf{x}) = \left\lVert \mathbf{p}_w - \mathbf{p}_{\mathrm{beacon},w} \right
 ```
 
 ```python
-from undrift import Sensor
+from undrift import Sensor, State
 
 BEACON_W = np.array([20.0, 5.0, 1.0])  # east, north, up, in metres
 
@@ -718,11 +769,12 @@ class Distance(Sensor):
     noise = 0.1
 
     @staticmethod
-    def h(x):
+    def h(x: State) -> float:
         return np.linalg.norm(x.position_w() - BEACON_W)
 ```
 
-That is all: how many values, how noisy, and the formula.
+That is all: how many values, how noisy, and the formula. The types are for whoever reads it. undrift does not need them,
+so you can leave them out.
 
 ### Try it without hardware
 
@@ -735,7 +787,7 @@ truth = sim.rover_drive(60)
 start = sim.uncertain_start(truth)
 
 
-def largest_error(robot):
+def largest_error(robot: Robot) -> float:
     """Largest error in metres while there is no GPS."""
     rates = {"/fix": 1, "/beacon": 5, "/other_beacon": 5}  # measurements per second
     gps_works = {"/fix": lambda t, x: not 30 < t < 50}
@@ -745,7 +797,7 @@ def largest_error(robot):
     return sim.position_error(track, truth)[without_gps].max()
 
 
-def vehicle():
+def vehicle() -> Robot:
     return Robot(IMU("/imu", at=(0.4, 0.0, 0.3)), GPS("/fix", at=(0.6, 0.0, 0.8)))
 
 
@@ -771,7 +823,7 @@ class DistanceTo(Sensor):
     noise = 0.1
 
     @staticmethod
-    def h(x, place_w=BEACON_W):
+    def h(x: State, place_w: np.ndarray = BEACON_W) -> float:
         return np.linalg.norm(x.position_w() - place_w)
 
 
@@ -837,7 +889,7 @@ class DistanceOfAntenna(Sensor):
     noise = 0.1
 
     @staticmethod
-    def h(x, at):
+    def h(x: State, at: np.ndarray) -> float:
         return np.linalg.norm(x.position_w(at) - BEACON_W)
 
 
@@ -854,7 +906,7 @@ class DistanceWithOffset(Sensor):
     offset = Vector(1, drift=0.001)
 
     @staticmethod
-    def h(x, offset):
+    def h(x: State, offset: np.ndarray) -> np.ndarray:
         return np.linalg.norm(x.position_w() - BEACON_W) + offset
 
 
@@ -876,7 +928,7 @@ class Direction(Sensor):
     noise = 0.05
 
     @staticmethod
-    def h(x):
+    def h(x: State) -> np.ndarray:
         to_beacon_b = x.C_wb.T @ (BEACON_W - x.position_w())
         angle = np.arctan2(to_beacon_b[1], to_beacon_b[0])
         return np.array([np.cos(angle), np.sin(angle)])

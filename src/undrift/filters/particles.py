@@ -17,6 +17,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..motion import Motion
+from ..sensors import Sensor
 from ..state import State, flip, times
 from .base import Expected, mean
 from .ekf import EKF
@@ -52,12 +54,16 @@ class Particles(EKF):
     smooths = False
     unlikely = 1e-6  # particles that are so much less likely than the best one are dropped
 
-    def __init__(self, n=1000, angle_deg=30.0, distance=5.0, seed=0):
+    def __init__(
+        self, n: int = 1000, angle_deg: float = 30.0, distance: float = 5.0, seed: int = 0
+    ) -> None:
         self.n = n
         self.limits = {"C_wb": np.radians(angle_deg), "position_w": distance}
         self.random = np.random.default_rng(seed)
 
-    def predict(self, x, P_xx, motion, Q):
+    def predict(
+        self, x: State, P_xx: np.ndarray, motion: Motion, Q: np.ndarray
+    ) -> tuple[State, np.ndarray]:
         cloud = self._cloud(x, P_xx)
         if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "C_wb"):
             return super().predict(x, P_xx, motion, Q)
@@ -65,7 +71,9 @@ class Particles(EKF):
         states, covariances = super().predict(states, covariances, motion, Q)
         return self._together(w, states, covariances, motion(x))
 
-    def expect(self, x, P_xx, sensor):
+    def expect(
+        self, x: State, P_xx: np.ndarray, sensor: Sensor
+    ) -> Expected | ExpectedByEach:
         cloud = self._cloud(x, P_xx)
         if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "position_w"):
             return super().expect(x, P_xx, sensor)
@@ -87,8 +95,15 @@ class Particles(EKF):
         P_xz = np.tensordot(w, each.P_xz, 1) + (w * D.T) @ Z
         return ExpectedByEach(z, P_zz, P_xz, each, cloud)
 
-    def correct(self, x, P_xx, expected, z, R):
-        if isinstance(expected, Expected):
+    def correct(
+        self,
+        x: State,
+        P_xx: np.ndarray,
+        expected: Expected | ExpectedByEach,
+        z: np.ndarray,
+        R: np.ndarray,
+    ) -> tuple[State, np.ndarray]:
+        if not isinstance(expected, ExpectedByEach):  # no particles, an ordinary EKF
             return super().correct(x, P_xx, expected, z, R)
         cloud, each = expected.cloud, expected.each
         states, covariances = super().correct(cloud.x, cloud.P_xx, each, z, R)
@@ -102,7 +117,7 @@ class Particles(EKF):
         weights = weights[alive] / weights[alive].sum()
         return self._together(weights, states.pick(alive), covariances[alive], x)
 
-    def _cloud(self, x, P_xx) -> Cloud:
+    def _cloud(self, x: State, P_xx: np.ndarray) -> Cloud:
         """The particles, or a single one if there are none.
 
         Also if the estimator has changed the covariance, because the filter was wrong or
@@ -112,7 +127,9 @@ class Particles(EKF):
             return x.cloud
         return Cloud(np.ones(1), x.plus(np.zeros((1, x.dim))), P_xx[None], P_xx)
 
-    def _together(self, weights, states, covariances, guess):
+    def _together(
+        self, weights: np.ndarray, states: State, covariances: np.ndarray, guess: State
+    ) -> tuple[State, np.ndarray]:
         """The one estimate that goes on, with the particles attached unless they agree."""
         x, D = mean(states, weights, guess)
         apart = (weights * D.T) @ D
@@ -122,15 +139,15 @@ class Particles(EKF):
             x.cloud = Cloud(weights, states, covariances, P_xx)
         return x, P_xx
 
-    def _size(self, x, P_xx, part) -> float:
+    def _size(self, x: State, P_xx: np.ndarray, part: str) -> float:
         """The largest variance in a part of the state, compared with its limit."""
         diagonal = np.einsum("...ii->...i", P_xx)[..., x.layout[part]]
         return np.max(diagonal) / self.limits[part] ** 2
 
-    def _too_uncertain(self, cloud, part) -> bool:
+    def _too_uncertain(self, cloud: Cloud, part: str) -> bool:
         return self._size(cloud.x, cloud.P_xx, part) > 1
 
-    def _moves(self, cloud, *parts):
+    def _moves(self, cloud: Cloud, *parts: str) -> tuple[np.ndarray, np.ndarray]:
         """How each particle is uncertain in some parts of the state.
 
         Independent moves of the whole state, one standard deviation long, and their variances
@@ -144,7 +161,7 @@ class Particles(EKF):
         moves = cloud.P_xx[..., where] @ (axes / limits[:, None]) / np.sqrt(size)[:, None, :]
         return moves, size
 
-    def _bends(self, cloud, sensor, *parts):
+    def _bends(self, cloud: Cloud, sensor: Sensor, *parts: str) -> np.ndarray:
         """How far the measurement is from a straight line, for each move and particle."""
         moves, _ = self._moves(cloud, *parts)
         middle = sensor(cloud.x)
@@ -153,7 +170,7 @@ class Particles(EKF):
             for move in np.moveaxis(moves, -1, 0)
         ])  # fmt: skip
 
-    def _split(self, cloud, part):
+    def _split(self, cloud: Cloud, part: str) -> tuple[np.ndarray, State, np.ndarray]:
         """Replace particles that are too uncertain by several more certain ones.
 
         The covariance becomes a sum: one part stays inside each particle, the other one says

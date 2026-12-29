@@ -7,7 +7,11 @@ robot without an IMU. Without the sensor it is not in the state.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
+
 import numpy as np
+from numpy.typing import ArrayLike
 
 CORE = {"C_wb": slice(0, 3), "velocity_w": slice(3, 6), "position_w": slice(6, 9)}
 
@@ -23,7 +27,7 @@ class Vector:
             bias = Vector(3, drift=1e-4)
 
             @staticmethod
-            def h(x, at, bias):
+            def h(x: State, at: np.ndarray, bias: np.ndarray) -> np.ndarray:
                 return x.velocity_b(at) + bias
 
         MyDVL("/dvl", at=(0, 0, -0.2), bias=0.05)
@@ -37,7 +41,13 @@ class Vector:
     Other methods of the sensor read it with ``x[self.bias]``.
     """
 
-    def __init__(self, size, start=0.0, drift=None, lasts=np.inf):
+    def __init__(
+        self,
+        size: int,
+        start: ArrayLike = 0.0,
+        drift: ArrayLike | None = None,
+        lasts: float = np.inf,
+    ) -> None:
         self.size, self.lasts = size, float(lasts)
         self.start = np.broadcast_to(np.asarray(start, dtype=float), size)
         self.walk = drift  # as it was given
@@ -50,14 +60,14 @@ class Vector:
     def on(self) -> bool:
         return bool(np.any(self.start))
 
-    def starting_with(self, start) -> Vector:
+    def starting_with(self, start: ArrayLike) -> Vector:
         """The same with another size at the start."""
         return Vector(self.size, start, self.walk, self.lasts)
 
-    def __set_name__(self, owner, name):
+    def __set_name__(self, owner: type, name: str) -> None:
         self.key = name
 
-    def __get__(self, owner, kind=None) -> Vector:
+    def __get__(self, owner: Any, kind: type | None = None) -> Vector:
         """That of one sensor. Its key begins with the topic, as in ``x["/dvl bias"]``."""
         if owner is None:
             return self
@@ -66,7 +76,7 @@ class Vector:
         own.key = f"{owner.topic} {self.key}" if owner.topic else self.key
         return own
 
-    def __set__(self, owner, value):
+    def __set__(self, owner: Any, value: Vector) -> None:
         if not isinstance(value, Vector):
             raise TypeError(f"'{self.key}' is part of the state. Set it to a Vector(...).")
         if value.size != self.size:
@@ -74,13 +84,13 @@ class Vector:
         vars(owner)[self.key] = value
 
 
-def declared_in(kind) -> dict:
+def declared_in(kind: type) -> dict[str, Vector]:
     """What a type of sensor or motion can add to the state: name -> Vector."""
     found = {n: v for k in reversed(kind.__mro__) for n, v in vars(k).items()}
     return {n: v for n, v in found.items() if isinstance(v, Vector)}
 
 
-def brought_by(owner) -> list[Vector]:
+def brought_by(owner: Any) -> list[Vector]:
     """All that one sensor or motion can add to the state, also what is switched off."""
     names = declared_in(type(owner))
     for name, value in vars(owner).items():
@@ -97,11 +107,11 @@ class Layout(dict):
 
     imu = None
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         return super().__eq__(other) and self.imu is getattr(other, "imu", None)
 
 
-def layout_of(owners) -> Layout:
+def layout_of(owners: Iterable[Any]) -> Layout:
     """Where each part is in the error vector: the core first, then what the owners bring."""
     owners = list(owners)
     layout, n = Layout(CORE), 9
@@ -112,7 +122,9 @@ def layout_of(owners) -> Layout:
     return layout
 
 
-def values_of(layout, owners):
+def values_of(
+    layout: Layout, owners: Iterable[Any]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """For the whole state: standard deviation at the start, drift, and rate of fading.
 
     They are zero for the core.

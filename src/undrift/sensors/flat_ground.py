@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import numpy as np
+
+from ..state import State
 from .base import Sensor
 
 
@@ -18,5 +21,5 @@ class FlatGround(Sensor):
     gives_level = True
 
     @staticmethod
-    def h(x):
+    def h(x: State) -> np.ndarray:
         return x.C_wb[2, :2]  # the forward and left axes point neither up nor down
