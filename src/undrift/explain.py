@@ -915,12 +915,13 @@ def _update(out, robot):
              "from above:")  # fmt: skip
     out.math(
         [
-            (r"\mathbf{K} &= \mathbf{P} \mathbf{H}^\top \left(\mathbf{H} \mathbf{P} \mathbf{H}^\top"
-             r" + \mathbf{R}\right)^{-1}", "K = P Hᵀ (H P Hᵀ + R)^-1"),
+            (r"\mathbf{K} &= \mathbf{P}_{xx} \mathbf{H}^\top \left("
+             r"\mathbf{H} \mathbf{P}_{xx} \mathbf{H}^\top + \mathbf{R}\right)^{-1}",
+             "K = P_xx Hᵀ (H P_xx Hᵀ + R)^-1"),
             (r"\mathbf{x} &\leftarrow \mathbf{x} \boxplus \mathbf{K} \left(\mathbf{z} - "
              r"h(\mathbf{x})\right)", "x ← x ⊞ K (z - h(x))"),
-            (r"\mathbf{P} &\leftarrow \left(\mathbf{I} - \mathbf{K} \mathbf{H}\right) \mathbf{P}",
-             "P ← (I - K H) P"),
+            (r"\mathbf{P}_{xx} &\leftarrow \left(\mathbf{I} - \mathbf{K} \mathbf{H}\right) "
+             r"\mathbf{P}_{xx}", "P_xx ← (I - K H) P_xx"),
         ]
     )  # fmt: skip
     out.text(r"Here $\boxplus$ applies the errors as defined at the top. The UKF uses $h$ directly "

@@ -47,7 +47,7 @@ def test_without_an_imu_the_motion_brings_the_turn_rate():
     robot = Robot(GPS("/fix", at=ORIGIN), FlatGround(), coasting=Coasting(turn_std=0.2))
     estimate = robot.estimator(Start())
     assert list(estimate.x.layout) == [*CORE, "angular_velocity_b"]
-    np.testing.assert_allclose(np.diag(estimate.P)[9:], 0.2**2)
+    np.testing.assert_allclose(np.diag(estimate.P_xx)[9:], 0.2**2)
 
 
 def test_each_sensor_has_its_own():
@@ -84,7 +84,7 @@ def test_the_bias_of_a_dvl_is_found():
     messages = sim.with_fault(sim.record(robot(), truth, rates), "/dvl", lambda t, z, _: z + bias)
     start = sim.uncertain_start(truth)
     last = robot(bias=0.05).run(messages, start).estimates[-1]
-    error, std = last.x["/dvl bias"] - bias, np.sqrt(np.diag(last.P)[last.x.layout["/dvl bias"]])
+    error, std = last.x["/dvl bias"] - bias, np.sqrt(np.diag(last.P_xx)[last.x.layout["/dvl bias"]])
     assert np.all(np.abs(error) < 3 * std) and np.all(std < 0.02)
 
 
@@ -115,7 +115,7 @@ def test_the_state_stays_the_same_if_the_imu_with_the_biases_fails(silent):
     track = robot.run(messages, sim.uncertain_start(truth))
     assert len(track.events) == 2
     assert {e.x.dim for e in track.estimates} == {15}
-    assert np.all(np.linalg.eigvalsh(track.estimates[-1].P) > 0)
+    assert np.all(np.linalg.eigvalsh(track.estimates[-1].P_xx) > 0)
     assert sim.rms(track, truth, after=5) < 1.0
 
 
@@ -136,13 +136,13 @@ def test_a_class_with_its_own_state():
     robot = Robot(IMU(FRONT, at=ORIGIN), tide)
     estimator = robot.estimator(Start())
     where = estimator.layout["/tide level"]
-    assert estimator.P[where, where] == pytest.approx(4.0)
+    assert estimator.P_xx[where, where] == pytest.approx(4.0)
     H = tide.jacobian(estimator.x)
     np.testing.assert_allclose(H, tide.numeric_jacobian(estimator.x), atol=1e-6)
     assert H[0, where] == 1.0
     for i in range(200):
         estimator.process(Message(i / 100, FRONT, [0, 0, 0, 0, 0, 9.81]))
-    assert estimator.P[where, where] == pytest.approx(4.0)  # fades and drifts, so it stays
+    assert estimator.P_xx[where, where] == pytest.approx(4.0)  # fades and drifts, so it stays
 
 
 def test_mistakes_are_explained():

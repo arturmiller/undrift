@@ -123,7 +123,7 @@ def main(filter="ekf"):
                 true=pose(true.position_w(), true.C_wb),
                 estimate=pose(x.position_w(), x.C_wb),
                 sensors=list(SENSORS),
-                unsure=np.sqrt(np.trace(estimator.P[6:9, 6:9])),
+                unsure=np.sqrt(np.trace(estimator.P_xx[6:9, 6:9])),
                 speed=np.linalg.norm(true.velocity_w()),
                 gps=vehicle.position_w[2] + ANTENNA >= 0,
                 seabed=SEABED,

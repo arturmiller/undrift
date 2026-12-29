@@ -329,7 +329,7 @@ class Phone:
             "t": e.t,
             "session": self.session,
             "estimate": {"position": e.x.position_w(), "rotation": e.x.C_wb},
-            "unsure": np.sqrt(np.trace(e.P[6:8, 6:8])),  # to the sides
+            "unsure": np.sqrt(np.trace(e.P_xx[6:8, 6:8])),  # to the sides
             "speed": np.linalg.norm(e.x.velocity_w()),
             "fix": self.fix,
             "accuracy": self.accuracy,

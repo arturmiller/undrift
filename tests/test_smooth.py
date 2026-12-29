@@ -45,22 +45,22 @@ def test_equals_least_squares(filter):
     """For a linear problem the smoother gives the solution of one large least squares fit."""
     n, F, Q, R = 12, np.array([[1.0, 0.5], [0.0, 1.0]]), np.diag([0.01, 0.2]), np.array([[0.3]])
     z = np.random.default_rng(0).normal(size=(n, 1)).cumsum(axis=0)
-    x, P, recording = np.zeros(2).view(Vector), np.diag([4.0, 9.0]), Recording(every=5)
+    x, P_xx, recording = np.zeros(2).view(Vector), np.diag([4.0, 9.0]), Recording(every=5)
     A, b = np.zeros((2 * n, 2 * n)), np.zeros(2 * n)
-    A[:2, :2] = np.linalg.inv(P)
+    A[:2, :2] = np.linalg.inv(P_xx)
     for k in range(n):
         if k:
-            recording.add(x, P, Predicted(k - 1, Linear(F), lambda x: Q, None))
-            x, P = filter.predict(x, P, Linear(F), Q)
+            recording.add(x, P_xx, Predicted(k - 1, Linear(F), lambda x: Q, None))
+            x, P_xx = filter.predict(x, P_xx, Linear(F), Q)
             J = np.hstack([-F, np.eye(2)])
             A[2 * k - 2 : 2 * k + 2, 2 * k - 2 : 2 * k + 2] += J.T @ np.linalg.inv(Q) @ J
-        correction = Corrected(filter.expect(x, P, Position()), z[k], R)
-        recording.add(x, P, correction)
-        x, P = filter.correct(x, P, *correction)
+        correction = Corrected(filter.expect(x, P_xx, Position()), z[k], R)
+        recording.add(x, P_xx, correction)
+        x, P_xx = filter.correct(x, P_xx, *correction)
         A[2 * k, 2 * k] += 1 / R[0, 0]
         b[2 * k] += z[k, 0] / R[0, 0]
     exact, covariance = np.linalg.solve(A, b).reshape(n, 2), np.linalg.inv(A)
-    for t, mean, spread in smooth(filter, recording, n - 1, x, P):
+    for t, mean, spread in smooth(filter, recording, n - 1, x, P_xx):
         part = slice(2 * t, 2 * t + 2)
         np.testing.assert_allclose(mean, exact[t], atol=1e-9)
         np.testing.assert_allclose(spread, covariance[part, part], atol=1e-9)

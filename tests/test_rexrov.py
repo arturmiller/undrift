@@ -42,8 +42,8 @@ def test_uncertainty_is_honest(dive_result):
     for t in range(30, 250, 10):
         e = track.estimates[np.searchsorted(track.t, t)]
         d = e.x.position_w() - truth.position_w[truth.index(e.t)]
-        P = sim.move_origin(e.x, e.P, np.zeros(3))[1][6:8, 6:8]
-        assert d[:2] @ np.linalg.solve(P, d[:2]) < 16  # beyond that once in 3000 cases
+        P_xx = sim.move_origin(e.x, e.P_xx, np.zeros(3))[1][6:8, 6:8]
+        assert d[:2] @ np.linalg.solve(P_xx, d[:2]) < 16  # beyond that once in 3000 cases
 
 
 def test_gps_after_surfacing(dive_result):

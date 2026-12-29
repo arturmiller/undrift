@@ -100,8 +100,8 @@ def test_the_tilt_of_a_dvl_is_found():
     last = robot(tilt=0.05).run(messages, start).estimates[-1]
     error = last.x["/dvl tilt"] - tilt
     # Around the way forward it is hard to see, but the filter knows that
-    P = last.P[last.x.layout["/dvl tilt"], last.x.layout["/dvl tilt"]]
-    assert error @ np.linalg.solve(P, error) < 11.3  # 99 percent
+    P_xx = last.P_xx[last.x.layout["/dvl tilt"], last.x.layout["/dvl tilt"]]
+    assert error @ np.linalg.solve(P_xx, error) < 11.3  # 99 percent
     assert np.abs(error[1:]).max() < 0.025
 
 
@@ -122,7 +122,7 @@ def test_knowledge_needs_no_topic():
     x = Robot(IMU(FRONT, at=ORIGIN), s)
     messages = sim.record(x, sim.rover_drive(2), {})
     end = x.run(messages, Start()).estimates[-1]
-    assert np.sqrt(end.P[8, 8]) < 0.1  # the height is known although no message told it
+    assert np.sqrt(end.P_xx[8, 8]) < 0.1  # the height is known although no message told it
 
 
 def test_built_in_ones_are_ordinary_classes():

@@ -184,7 +184,7 @@ class State(BaseState):
         self.layout = layout
         self.gyro_b = np.zeros(3) if gyro_b is None else gyro_b
         self.origin_b = np.zeros(3) if origin_b is None else origin_b
-        self.cloud = None  # what a filter wants to keep besides x and P
+        self.cloud = None  # what a filter wants to keep besides x and P_xx
 
     def with_gyro(self, gyro_b) -> State:
         x = State(self.C_wb, self.vector, self.layout, gyro_b, self.origin_b)
@@ -255,7 +255,7 @@ def eyes(x) -> np.ndarray:
     return np.tile(np.eye(x.dim), (len(x.vector), 1, 1))
 
 
-def move_origin(x, P, origin_b):
+def move_origin(x, P_xx, origin_b):
     """The same estimate for another point of the body, and the Jacobian of this change."""
     origin_b = np.asarray(origin_b, dtype=float)
     offset_b = origin_b - x.origin_b
@@ -265,4 +265,4 @@ def move_origin(x, P, origin_b):
     T = np.eye(x.dim)
     T[3:6] -= x.C_wb @ skew(offset_b) @ x.angular_velocity_b_jacobian()
     T[6:9, 0:3] = -skew(x.C_wb @ offset_b)
-    return State(x.C_wb, vector, x.layout, x.gyro_b, origin_b), T @ P @ T.T, T
+    return State(x.C_wb, vector, x.layout, x.gyro_b, origin_b), T @ P_xx @ T.T, T

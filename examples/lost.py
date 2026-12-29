@@ -75,16 +75,16 @@ def figure(path, seed=1000):
     estimator = with_beacons.estimator(lost(truth, seed, 30.0), "particles")
     clouds, filter, seen = [], estimator.filter, []
 
-    def expect(x, P, sensor):
+    def expect(x, P_xx, sensor):
         seen.append(sensor.topic)
-        return type(filter).expect(filter, x, P, sensor)
+        return type(filter).expect(filter, x, P_xx, sensor)
 
-    def correct(x, P, *others):
-        x, P = type(filter).correct(filter, x, P, *others)
+    def correct(x, P_xx, *others):
+        x, P_xx = type(filter).correct(filter, x, P_xx, *others)
         if "beacon" in seen[-1] and x.cloud:
             particles = x.cloud.x
             clouds.append((particles.position_w(), particles.C_wb[:, :, 0]))
-        return x, P
+        return x, P_xx
 
     filter.expect, filter.correct = expect, correct
     for message in messages:

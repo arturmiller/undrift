@@ -50,7 +50,7 @@ def test_magnetometer_keeps_the_heading_under_water(filter, duration):
     true = np.array([truth.state(t).yaw for t in track.t[::200]])
     error = np.degrees(np.angle(np.exp(1j * (track.yaw[::200] - true))))
     assert np.abs(error[60:]).max() < 1.5
-    assert np.degrees(np.sqrt(track.estimates[-1].P[2, 2])) < 1.0
+    assert np.degrees(np.sqrt(track.estimates[-1].P_xx[2, 2])) < 1.0
 
 
 def test_magnetometer_is_honest():

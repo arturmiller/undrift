@@ -88,8 +88,8 @@ def test_a_split_loses_nothing(part):
     x = with_gps.estimator(Start()).x
     size = np.r_[np.full(3, 0.3), np.full(3, 1.0), np.full(3, 9.0), np.full(6, 0.01)]
     A = np.random.default_rng(0).normal(size=(15, 15)) * size[:, None]
-    P = A @ A.T
-    cloud = Cloud(np.ones(1), x.plus(np.zeros((1, 15))), P[None], P)
+    P_xx = A @ A.T
+    cloud = Cloud(np.ones(1), x.plus(np.zeros((1, 15))), P_xx[None], P_xx)
     filter = Particles(200_000)
     weights, many, inside = filter._split(cloud, part)
     assert np.sum(weights) == pytest.approx(1)
@@ -97,8 +97,8 @@ def test_a_split_loses_nothing(part):
     assert filter._size(x, inside[0], part) <= 0.5 + 1e-9
     apart = many.vector[:, 3:]  # without orientation and velocity, which do not just add up
     total = np.cov(apart.T) + inside[0][6:, 6:]
-    scale = np.sqrt(np.outer(np.diag(P), np.diag(P)))[6:, 6:]
-    np.testing.assert_allclose(total / scale, P[6:, 6:] / scale, atol=0.02)
+    scale = np.sqrt(np.outer(np.diag(P_xx), np.diag(P_xx)))[6:, 6:]
+    np.testing.assert_allclose(total / scale, P_xx[6:, 6:] / scale, atol=0.02)
 
 
 def test_smoothing_needs_a_kalman_filter():

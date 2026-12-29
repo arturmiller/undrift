@@ -95,7 +95,7 @@ def test_offset_and_scale_are_estimated_honestly():
         messages = sim.record(robot, truth, {"/fix": 1, "/odom": 20}, seed)
         track = robot.run(messages, sim.uncertain_start(truth, seed, velocity_std=0.05))
         values.append(sim.consistency(track, truth, [25, 58]))
-        scales.append(np.sqrt(track.estimates[-1].P[-1, -1]))
+        scales.append(np.sqrt(track.estimates[-1].P_xx[-1, -1]))
     assert 0.5 < np.mean(values) < 1.7
     assert max(scales) < 0.05  # known better than the 0.1 at the start
 

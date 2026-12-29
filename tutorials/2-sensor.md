@@ -139,7 +139,7 @@ $`\mathbf{H}`$, which says how it changes if the state is slightly different. "S
 means, so $`\mathbf{H}`$ follows from $`h`$:
 
 ```math
-\mathbf{H} = \left. \frac{\partial \, h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
+\mathbf{H} = \left. \frac{\partial \, \left(h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) - h(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
 ```
 
 undrift does with this what you would do on paper: it differentiates the formula.
@@ -215,7 +215,7 @@ The physics is in `h`, the statistics are above it in the class:
 |---|---|
 | $`\mathbf{z} = h(\mathbf{x}, \mathbf{b}) + \mathbf{n}`$ | `h`, with $`\mathbf{x}`$ and the errors $`\mathbf{b}`$ as arguments |
 | $`\mathbf{n} \sim N(\mathbf{0}, \mathbf{R})`$ | `noise = ...`, as standard deviation, and `dim = ...`, the number of values |
-| $`\mathbf{b}_0 \sim N(\mathbf{0}, \mathbf{P}_0)`$ | `Vector(..., start=...)` in the class, or when the sensor is made |
+| $`\mathbf{b}_0 \sim N(\mathbf{0}, \mathbf{P}_{xx,0})`$ | `Vector(..., start=...)` in the class, or when the sensor is made |
 | $`\dot{\mathbf{b}} = \mathbf{n}_b`$ | `Vector(..., drift=...)` in the class |
 
 The noise $`\mathbf{n}`$ is drawn anew for each reading. An error that is still there in the next one, such as a bias, is
@@ -666,7 +666,8 @@ f(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{wb} \exp\left(\left[\boldsymbol{\ome
   gyro measures in the axes of the robot.
 - `_faded` lets errors such as the `offset` of a GPS slowly go to zero. The biases stay.
 
-Again a matrix is needed, and again it follows from the function, now with both operators:
+Again a matrix is needed, and again it follows from the function. Only the minus is now $`\boxminus`$, because $`f`$ gives a
+state and not a plain vector:
 
 ```math
 \mathbf{F} = \left. \frac{\partial \, \left(f\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) \boxminus f(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
