@@ -25,11 +25,11 @@ FILTERS = {"ekf": EKF, "ukf": UKF, "particles": Particles}
 
 
 class Estimate(NamedTuple):
-    """The state at one time. ``P`` belongs to ``x.minus``, which refers to ``x.origin_b``."""
+    """The state at one time. ``P_xx`` belongs to ``x.minus``, which refers to ``x.origin_b``."""
 
     t: float
     x: State
-    P: np.ndarray
+    P_xx: np.ndarray
 
 
 class _Correction(NamedTuple):
@@ -105,29 +105,29 @@ class _Estimator:
         return _Correction(message.t, next(self._order), message.topic, *reading)
 
     def _correct(self, sensor, z, R):
-        judged = self._watch.judge(self.t, sensor, self.x, self.P, z, R, self.filter.expect)
+        judged = self._watch.judge(self.t, sensor, self.x, self.P_xx, z, R, self.filter.expect)
         if judged is not None:
-            P, expected = judged
-            if P is not self.P:  # less sure than before, but the same state
-                self._record(Replaced(self.t, self.P, self.x, P))
-            self.P = P
+            P_xx, expected = judged
+            if P_xx is not self.P_xx:  # less sure than before, but the same state
+                self._record(Replaced(self.t, self.P_xx, self.x, P_xx))
+            self.P_xx = P_xx
             self._record(Corrected(expected, z, R))
-            self.x, self.P = self.filter.correct(self.x, P, expected, z, R)
+            self.x, self.P_xx = self.filter.correct(self.x, P_xx, expected, z, R)
 
     def _record(self, what):
         if self.recording is not None and self.t is not None:
-            self.recording.add(self.x, self.P, what)
+            self.recording.add(self.x, self.P_xx, what)
 
     def _predict(self, motion, noise, t, gyro_b=None):
         self._record(Predicted(self.t, motion, noise, gyro_b))
-        self.x, self.P = self.filter.predict(self.x, self.P, motion, noise(self.x))
+        self.x, self.P_xx = self.filter.predict(self.x, self.P_xx, motion, noise(self.x))
         self.t = t
 
     def _estimate(self) -> Estimate:
         x = self.x
         if x.cloud is not None:  # too large to keep for each estimate
             x = State(x.C_wb, x.vector, x.layout, x.gyro_b, x.origin_b)
-        return Estimate(self.t, x, self.P)
+        return Estimate(self.t, x, self.P_xx)
 
     def _apply_knowledge(self):
         """Things like no side slip, which come from no message."""
@@ -180,8 +180,8 @@ class Estimator(_Estimator):
 
     def _begin(self, gyro_b):
         self._use(self.imus.setup)
-        x, P = self._start(gyro_b)
-        self.x, self.P, _ = move_origin(x, P, self._imu.at)
+        x, P_xx = self._start(gyro_b)
+        self.x, self.P_xx, _ = move_origin(x, P_xx, self._imu.at)
 
     def _use(self, imu):
         self._imu = imu
@@ -232,7 +232,7 @@ class Estimator(_Estimator):
             items.append(item)
             if before[0] <= correction.t + SAME_TIME:
                 break
-        self.t, self.x, self.P, self._previous, self._reading, known, imu = before
+        self.t, self.x, self.P_xx, self._previous, self._reading, known, imu = before
         if imu is not self._imu:
             self._use(imu)
         self._recall(known)
@@ -245,7 +245,7 @@ class Estimator(_Estimator):
         """Process an IMU reading, or a change of the IMUs, and remember how to undo it."""
         if self.t is not None:
             self._correct_until(self.t)
-            before = (self.t, self.x, self.P, self._previous, self._reading, self._memory())
+            before = (self.t, self.x, self.P_xx, self._previous, self._reading, self._memory())
             self._history.append((item, (*before, self._imu)))
             oldest = self.t - self.max_delay
             while len(self._history) > 1 and self._history[1][1][0] <= oldest:
@@ -305,16 +305,16 @@ class Estimator(_Estimator):
     def _change_imus(self, change):
         """Express the same estimate for the new set of IMUs."""
         self._use(change.setup)
-        x, P, T = move_origin(self.x, self.P, self._imu.at)
+        x, P_xx, T = move_origin(self.x, self.P_xx, self._imu.at)
         vector = x.vector.copy()
         for name, (step, variance) in change.steps.items():
             if name in x.layout:
                 where = np.r_[x.layout[name]]
                 vector[where - 3] += step
-                P[where, where] += variance
+                P_xx[where, where] += variance
         x = State(x.C_wb, vector, x.layout, change.value[:3], x.origin_b)
-        self._record(Replaced(self.t, self.P @ T.T, x, P))
-        self.x, self.P = x, P
+        self._record(Replaced(self.t, self.P_xx @ T.T, x, P_xx))
+        self.x, self.P_xx = x, P_xx
         self._reading = (change.t, change.value)
 
 
@@ -328,7 +328,7 @@ class CoastingEstimator(_Estimator):
                 "Without an IMU nothing tells roll and pitch. Add an IMU, FlatGround(), "
                 "or your own sensor with gives_level=True."
             )
-        self.x, self.P = self._start()
+        self.x, self.P_xx = self._start()
         self._history = deque()  # (correction, what the state was before it)
 
     def process(self, message) -> list[Estimate]:
@@ -341,7 +341,7 @@ class CoastingEstimator(_Estimator):
         elif self._history[0][0].t <= correction.t + SAME_TIME:
             repeat = [correction]
             while self._history[-1][0].t > correction.t + SAME_TIME:
-                item, (self.t, self.x, self.P, known) = self._history.pop()
+                item, (self.t, self.x, self.P_xx, known) = self._history.pop()
                 self._recall(known)
                 repeat.append(item)
             for c in sorted(repeat):
@@ -352,7 +352,7 @@ class CoastingEstimator(_Estimator):
         return [self._estimate()]
 
     def _take(self, correction):
-        self._history.append((correction, (self.t, self.x, self.P, self._memory())))
+        self._history.append((correction, (self.t, self.x, self.P_xx, self._memory())))
         while self._history[0][0].t < correction.t - self.max_delay:
             self._history.popleft()
         if self.t is None:

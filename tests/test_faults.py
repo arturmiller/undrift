@@ -168,4 +168,4 @@ def test_values_that_are_no_numbers_are_skipped():
         messages = sim.with_fault(messages, topic, broken)
     messages.insert(500, Message(messages[500].t, "/fix", np.zeros(3), np.full((3, 3), np.nan)))
     track = rover().run(messages, sim.uncertain_start(truth))
-    assert np.all(np.isfinite(track.estimates[-1].P))
+    assert np.all(np.isfinite(track.estimates[-1].P_xx))

@@ -27,7 +27,7 @@ class Cloud(NamedTuple):
 
     weights: np.ndarray
     x: State  # many
-    P: np.ndarray  # one covariance for each
+    P_xx: np.ndarray  # one covariance for each
     total: np.ndarray
 
 
@@ -57,23 +57,23 @@ class Particles(EKF):
         self.limits = {"C_wb": np.radians(angle_deg), "position_w": distance}
         self.random = np.random.default_rng(seed)
 
-    def predict(self, x, P, motion, Q):
-        cloud = self._cloud(x, P)
+    def predict(self, x, P_xx, motion, Q):
+        cloud = self._cloud(x, P_xx)
         if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "C_wb"):
-            return super().predict(x, P, motion, Q)
+            return super().predict(x, P_xx, motion, Q)
         w, states, covariances = self._split(cloud, "C_wb")
         states, covariances = super().predict(states, covariances, motion, Q)
         return self._together(w, states, covariances, motion(x))
 
-    def expect(self, x, P, sensor):
-        cloud = self._cloud(x, P)
+    def expect(self, x, P_xx, sensor):
+        cloud = self._cloud(x, P_xx)
         if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "position_w"):
-            return super().expect(x, P, sensor)
+            return super().expect(x, P_xx, sensor)
         if self._too_uncertain(cloud, "position_w"):
             bends = self._bends(cloud, sensor, "position_w")
             if np.any(bends**2 > np.diag(sensor.R)):  # not straight, so one EKF would go wrong
-                cloud = Cloud(*self._split(cloud, "position_w"), P)
-        w, each = cloud.weights, super().expect(cloud.x, cloud.P, sensor)
+                cloud = Cloud(*self._split(cloud, "position_w"), P_xx)
+        w, each = cloud.weights, super().expect(cloud.x, cloud.P_xx, sensor)
 
         # An EKF takes the circle around a beacon for a line, and is soon sure of a wrong
         # place. So what is not straight counts as additional uncertainty.
@@ -87,11 +87,11 @@ class Particles(EKF):
         P_xz = np.tensordot(w, each.P_xz, 1) + (w * D.T) @ Z
         return ExpectedByEach(z, P_zz, P_xz, each, cloud)
 
-    def correct(self, x, P, expected, z, R):
+    def correct(self, x, P_xx, expected, z, R):
         if isinstance(expected, Expected):
-            return super().correct(x, P, expected, z, R)
+            return super().correct(x, P_xx, expected, z, R)
         cloud, each = expected.cloud, expected.each
-        states, covariances = super().correct(cloud.x, cloud.P, each, z, R)
+        states, covariances = super().correct(cloud.x, cloud.P_xx, each, z, R)
 
         # Those that expected something else lose weight
         S, error = each.P_zz + R, z - each.z
@@ -102,33 +102,33 @@ class Particles(EKF):
         weights = weights[alive] / weights[alive].sum()
         return self._together(weights, states.pick(alive), covariances[alive], x)
 
-    def _cloud(self, x, P) -> Cloud:
+    def _cloud(self, x, P_xx) -> Cloud:
         """The particles, or a single one if there are none.
 
         Also if the estimator has changed the covariance, because the filter was wrong or
         an IMU has failed. Then the old particles are no longer valid.
         """
-        if x.cloud is not None and x.cloud.total is P:
+        if x.cloud is not None and x.cloud.total is P_xx:
             return x.cloud
-        return Cloud(np.ones(1), x.plus(np.zeros((1, x.dim))), P[None], P)
+        return Cloud(np.ones(1), x.plus(np.zeros((1, x.dim))), P_xx[None], P_xx)
 
     def _together(self, weights, states, covariances, guess):
         """The one estimate that goes on, with the particles attached unless they agree."""
         x, D = mean(states, weights, guess)
         apart = (weights * D.T) @ D
-        P = np.tensordot(weights, covariances, 1) + apart
-        P = 0.5 * (P + flip(P))
+        P_xx = np.tensordot(weights, covariances, 1) + apart
+        P_xx = 0.5 * (P_xx + flip(P_xx))
         if any(self._size(x, apart, part) > 0.25 for part in self.limits):
-            x.cloud = Cloud(weights, states, covariances, P)
-        return x, P
+            x.cloud = Cloud(weights, states, covariances, P_xx)
+        return x, P_xx
 
-    def _size(self, x, P, part) -> float:
+    def _size(self, x, P_xx, part) -> float:
         """The largest variance in a part of the state, compared with its limit."""
-        diagonal = np.einsum("...ii->...i", P)[..., x.layout[part]]
+        diagonal = np.einsum("...ii->...i", P_xx)[..., x.layout[part]]
         return np.max(diagonal) / self.limits[part] ** 2
 
     def _too_uncertain(self, cloud, part) -> bool:
-        return self._size(cloud.x, cloud.P, part) > 1
+        return self._size(cloud.x, cloud.P_xx, part) > 1
 
     def _moves(self, cloud, *parts):
         """How each particle is uncertain in some parts of the state.
@@ -138,10 +138,10 @@ class Particles(EKF):
         """
         where = np.concatenate([np.r_[cloud.x.layout[part]] for part in parts])
         limits = np.repeat([self.limits[part] for part in parts], 3)
-        inner = cloud.P[:, where[:, None], where] / np.outer(limits, limits)
+        inner = cloud.P_xx[:, where[:, None], where] / np.outer(limits, limits)
         size, axes = np.linalg.eigh(inner)
         size = np.maximum(size, 1e-12)
-        moves = cloud.P[..., where] @ (axes / limits[:, None]) / np.sqrt(size)[:, None, :]
+        moves = cloud.P_xx[..., where] @ (axes / limits[:, None]) / np.sqrt(size)[:, None, :]
         return moves, size
 
     def _bends(self, cloud, sensor, *parts):
@@ -161,11 +161,11 @@ class Particles(EKF):
         lost that is known already, such as the distance to a beacon.
         """
         if not self._too_uncertain(cloud, part):
-            return cloud.weights, cloud.x, cloud.P
+            return cloud.weights, cloud.x, cloud.P_xx
         copies = max(1, self.n // len(cloud.weights))
         i = np.repeat(np.arange(len(cloud.weights)), copies)
         M, size = self._moves(cloud, part)
         M = M * np.sqrt(np.maximum(size - 0.5, 0.0) / size)[:, None, :]
         u = self.random.normal(size=(len(i), M.shape[-1]))
         x = cloud.x.pick(i).plus(times(M[i], u))
-        return cloud.weights[i] / copies, x, (cloud.P - M @ flip(M))[i]
+        return cloud.weights[i] / copies, x, (cloud.P_xx - M @ flip(M))[i]

@@ -68,7 +68,7 @@ def test_what_is_switched_on():
     e = large.estimator(Start())
     assert e.x.dim == 24
     s = e.x.layout["gyro_tilt"]
-    np.testing.assert_allclose(np.sqrt(np.diag(e.P)[s]), 0.03)
+    np.testing.assert_allclose(np.sqrt(np.diag(e.P_xx)[s]), 0.03)
 
 
 def test_the_first_reading_is_not_taken_for_a_constant(monkeypatch):
@@ -112,7 +112,7 @@ def test_errors_of_the_imu_are_found(filter):
 
     s = slice(last.x.layout["gyro_scale"].start, None)
     error = last.x.vector[s.start - 3 :] - np.concatenate([gyro_scale, accel_scale, tilt])
-    assert error @ np.linalg.solve(last.P[s, s], error) < 21.7  # 99 percent
+    assert error @ np.linalg.solve(last.P_xx[s, s], error) < 21.7  # 99 percent
     assert np.abs(last.x["gyro_tilt"] - tilt).max() < 0.01
 
 
@@ -150,7 +150,7 @@ def test_several_imus_share_their_errors():
     assert [text for _, text in track.events] == [f"{REAR} is silent"]
     before, after = (next(e for e in track.estimates if e.t > t) for t in (9.9, 10.5))
     s = after.x.layout["gyro_scale"]
-    assert np.all(np.diag(after.P)[s] > np.diag(before.P)[s])  # it may be another scale now
+    assert np.all(np.diag(after.P_xx)[s] > np.diag(before.P_xx)[s])  # it may be another scale now
     assert sim.rms(track, truth, 5) < 0.5
 
 
@@ -162,7 +162,7 @@ def test_own_imu():
     assert "bias of the IMU" in text and "lever of the IMU" in text
     truth = sim.rover_drive(5)
     track = robot.run(sim.record(robot, truth, {FRONT: 100, "/fix": 1}), Start())
-    assert np.all(np.isfinite(track.estimates[-1].P))
+    assert np.all(np.isfinite(track.estimates[-1].P_xx))
     assert "gyro that feels" in Bent.__doc__
 
 

@@ -69,7 +69,7 @@ CART = Robot(GPS("/fix", at=(0.6, 0.0, 0.8)), FlatGround())
 def states(robot):
     e = robot.estimator(sim.uncertain_start(sim.rover_drive(2.0)))
     x = e.x.with_gyro(np.array([0.1, 0.2, 0.3]))
-    D = np.random.default_rng(0).normal(size=(40, x.dim)) * np.sqrt(np.diag(e.P))
+    D = np.random.default_rng(0).normal(size=(40, x.dim)) * np.sqrt(np.diag(e.P_xx))
     D[0], D[1, :3] = 0.0, (0, 0, np.pi - 1e-5)
     return x, D, x.plus(D), [x.plus(d) for d in D]
 

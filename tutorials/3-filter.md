@@ -70,7 +70,7 @@ sensor.
 
 ## What a filter does
 
-It keeps two things: the state $`\mathbf{x}`$, its best guess, and the covariance $`\mathbf{P}`$, how wrong the guess may
+It keeps two things: the state $`\mathbf{x}`$, its best guess, and the covariance $`\mathbf{P}_{xx}`$, how wrong the guess may
 be. Then it repeats two steps:
 
 1. **Predict:** the robot has moved. Where is it now? The uncertainty grows.
@@ -84,7 +84,7 @@ the filter from the textbook and replace these signs:
 | Change a state | $`\mathbf{x} + \boldsymbol{\delta}`$ | $`\mathbf{x} \boxplus \boldsymbol{\delta}`$ | `x.plus(d)` |
 | Compare two states | $`\mathbf{x}_2 - \mathbf{x}_1`$ | $`\mathbf{x}_2 \boxminus \mathbf{x}_1`$ | `x2.minus(x1)` |
 
-That also says what $`\mathbf{P}`$ is: the covariance of the small vector
+That also says what $`\mathbf{P}_{xx}`$ is: the covariance of the small vector
 $`\mathbf{x}_{\mathrm{true}} \boxminus \mathbf{x}`$. It has three rows for the orientation, not nine for a matrix or
 four for a quaternion.
 
@@ -106,11 +106,11 @@ All filters share it, so it comes first:
 # filters/base.py
 class Filter:
     ...
-    def correct(self, x, P, expected, z, R):
+    def correct(self, x, P_xx, expected, z, R):
         S = expected.P_zz + R
         K = flip(np.linalg.solve(S, flip(expected.P_xz)))
-        P_new = P - K @ S @ flip(K)
-        return x.plus(times(K, z - expected.z)), 0.5 * (P_new + flip(P_new))
+        P_xx_new = P_xx - K @ S @ flip(K)
+        return x.plus(times(K, z - expected.z)), 0.5 * (P_xx_new + flip(P_xx_new))
 ```
 
 ```math
@@ -118,7 +118,7 @@ class Filter:
 \mathbf{S} &= \mathbf{P}_{zz} + \mathbf{R} \\
 \mathbf{K} &= \mathbf{P}_{xz} \, \mathbf{S}^{-1} \\
 \mathbf{x} &\leftarrow \mathbf{x} \boxplus \mathbf{K} \left(\mathbf{z} - \hat{\mathbf{z}}\right) \\
-\mathbf{P} &\leftarrow \mathbf{P} - \mathbf{K} \, \mathbf{S} \, \mathbf{K}^\top
+\mathbf{P}_{xx} &\leftarrow \mathbf{P}_{xx} - \mathbf{K} \, \mathbf{S} \, \mathbf{K}^\top
 \end{aligned}
 ```
 
@@ -146,13 +146,13 @@ whole class:
 ```py
 # filters/ekf.py
 class EKF(Filter):
-    def predict(self, x, P, motion, Q):
+    def predict(self, x, P_xx, motion, Q):
         F = motion.jacobian(x)
-        return motion(x), F @ P @ flip(F) + Q
+        return motion(x), F @ P_xx @ flip(F) + Q
 
-    def expect(self, x, P, sensor):
+    def expect(self, x, P_xx, sensor):
         H = sensor.jacobian(x)
-        P_xz = P @ flip(H)
+        P_xz = P_xx @ flip(H)
         return Expected(sensor(x), H @ P_xz, P_xz)
 ```
 
@@ -161,7 +161,7 @@ class EKF(Filter):
 ```math
 \mathbf{x} \leftarrow f(\mathbf{x})
 \qquad
-\mathbf{P} \leftarrow \mathbf{F} \, \mathbf{P} \, \mathbf{F}^\top + \mathbf{Q}
+\mathbf{P}_{xx} \leftarrow \mathbf{F} \, \mathbf{P}_{xx} \, \mathbf{F}^\top + \mathbf{Q}
 \qquad
 \mathbf{F} = \left. \frac{\partial \, \left(f\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) \boxminus f(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
 ```
@@ -174,9 +174,9 @@ is it afterwards? $`\boxplus`$ makes the error, and $`\boxminus`$ measures what 
 ```math
 \hat{\mathbf{z}} = h(\mathbf{x})
 \qquad
-\mathbf{P}_{xz} = \mathbf{P} \, \mathbf{H}^\top
+\mathbf{P}_{xz} = \mathbf{P}_{xx} \, \mathbf{H}^\top
 \qquad
-\mathbf{P}_{zz} = \mathbf{H} \, \mathbf{P} \, \mathbf{H}^\top
+\mathbf{P}_{zz} = \mathbf{H} \, \mathbf{P}_{xx} \, \mathbf{H}^\top
 \qquad
 \mathbf{H} = \left. \frac{\partial \, h\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
 ```
@@ -194,19 +194,19 @@ averaged.
 # filters/ukf.py
 class UKF(Filter):
     @staticmethod
-    def _deviations(P):
-        n = len(P)
-        L = np.linalg.cholesky(n * P)
+    def _deviations(P_xx):
+        n = len(P_xx)
+        L = np.linalg.cholesky(n * P_xx)
         return np.concatenate([L.T, -L.T]), 1.0 / (2 * n)
 
-    def predict(self, x, P, motion, Q):
-        D, w = self._deviations(P)
+    def predict(self, x, P_xx, motion, Q):
+        D, w = self._deviations(P_xx)
         Y = motion(x.plus(D))
         x, E = mean(Y, w, motion(x))
         return x, w * E.T @ E + Q
 
-    def expect(self, x, P, sensor):
-        D, w = self._deviations(P)
+    def expect(self, x, P_xx, sensor):
+        D, w = self._deviations(P_xx)
         Z = sensor(x.plus(D))
         z = Z.mean(axis=0)
         P_zz = w * (Z - z).T @ (Z - z)
@@ -215,7 +215,7 @@ class UKF(Filter):
 ```
 
 **Spread out.** `_deviations` takes the root $`\mathbf{L}`$ of the covariance,
-$`\mathbf{L} \mathbf{L}^\top = n \mathbf{P}`$, where $`n`$ is the number of values in $`\mathbf{P}`$. Each column
+$`\mathbf{L} \mathbf{L}^\top = n \mathbf{P}_{xx}`$, where $`n`$ is the number of values in $`\mathbf{P}_{xx}`$. Each column
 $`\boldsymbol{\ell}_i`$ is a step, there and back:
 
 ```math
@@ -226,7 +226,7 @@ $`\boldsymbol{\ell}_i`$ is a step, there and back:
 w = \frac{1}{2n}
 ```
 
-Together these $`2n`$ steps are just as wide as $`\mathbf{P}`$. `x.plus(D)` takes all of them at once, one in each row of
+Together these $`2n`$ steps are just as wide as $`\mathbf{P}_{xx}`$. `x.plus(D)` takes all of them at once, one in each row of
 `D`, and gives $`2n`$ states. Each of them has a valid orientation. With an ordinary plus, the turned ones would not.
 
 **Predict.** All states go through the real function $`f`$. The new guess is their mean, and the new covariance says how
@@ -237,7 +237,7 @@ far they are from it:
 \qquad
 \mathbf{x} \leftarrow \mathrm{mean}\left(\mathbf{y}_i\right)
 \qquad
-\mathbf{P} \leftarrow \sum_i w \, \mathbf{e}_i \, \mathbf{e}_i^\top + \mathbf{Q}
+\mathbf{P}_{xx} \leftarrow \sum_i w \, \mathbf{e}_i \, \mathbf{e}_i^\top + \mathbf{Q}
 \qquad
 \mathbf{e}_i = \mathbf{y}_i \boxminus \mathbf{x}
 ```
@@ -279,18 +279,18 @@ in the measurement. The UKF takes about three to four times as long as the EKF.
 ## Particles
 
 Both filters so far have one guess. The **particle filter** has up to 1000, for a robot that does not know which way
-it looks. In undrift each particle is an EKF itself, with a state $`\mathbf{x}_i`$, a covariance $`\mathbf{P}_i`$ and a
+it looks. In undrift each particle is an EKF itself, with a state $`\mathbf{x}_i`$, a covariance $`\mathbf{P}_{xx,i}`$ and a
 weight $`w_i`$. So the class builds on the other one, and predicting and correcting are done by `super()`:
 
 ```py
 # filters/particles.py
 class Particles(EKF):
     ...
-    def correct(self, x, P, expected, z, R):
+    def correct(self, x, P_xx, expected, z, R):
         if isinstance(expected, Expected):
-            return super().correct(x, P, expected, z, R)
+            return super().correct(x, P_xx, expected, z, R)
         cloud, each = expected.cloud, expected.each
-        states, covariances = super().correct(cloud.x, cloud.P, each, z, R)
+        states, covariances = super().correct(cloud.x, cloud.P_xx, each, z, R)
 
         # Those that expected something else lose weight
         S, error = each.P_zz + R, z - each.z
@@ -327,7 +327,7 @@ class Particles(EKF):
         M = M * np.sqrt(np.maximum(size - 0.5, 0.0) / size)[:, None, :]
         u = self.random.normal(size=(len(i), M.shape[-1]))
         x = cloud.x.pick(i).plus(times(M[i], u))
-        return cloud.weights[i] / copies, x, (cloud.P - M @ flip(M))[i]
+        return cloud.weights[i] / copies, x, (cloud.P_xx - M @ flip(M))[i]
 ```
 
 ```math
@@ -335,7 +335,7 @@ class Particles(EKF):
 \qquad
 \mathbf{u}_i \sim \mathcal{N}\left(\mathbf{0}, \mathbf{I}\right)
 \qquad
-\mathbf{P}_i = \mathbf{P} - \mathbf{M} \, \mathbf{M}^\top
+\mathbf{P}_{xx,i} = \mathbf{P}_{xx} - \mathbf{M} \, \mathbf{M}^\top
 ```
 
 $`\mathbf{M}`$ is the part of the uncertainty that is too much for one EKF. It is taken out of the covariance,
@@ -351,17 +351,17 @@ class Particles(EKF):
     def _together(self, weights, states, covariances, guess):
         x, D = mean(states, weights, guess)
         apart = (weights * D.T) @ D
-        P = np.tensordot(weights, covariances, 1) + apart
-        P = 0.5 * (P + flip(P))
+        P_xx = np.tensordot(weights, covariances, 1) + apart
+        P_xx = 0.5 * (P_xx + flip(P_xx))
         if any(self._size(x, apart, part) > 0.25 for part in self.limits):
-            x.cloud = Cloud(weights, states, covariances, P)
-        return x, P
+            x.cloud = Cloud(weights, states, covariances, P_xx)
+        return x, P_xx
 ```
 
 ```math
 \mathbf{x} = \mathrm{mean}\left(\mathbf{x}_i\right)
 \qquad
-\mathbf{P} = \sum_i w_i \, \mathbf{P}_i + \sum_i w_i \, \mathbf{d}_i \, \mathbf{d}_i^\top
+\mathbf{P}_{xx} = \sum_i w_i \, \mathbf{P}_{xx,i} + \sum_i w_i \, \mathbf{d}_i \, \mathbf{d}_i^\top
 \qquad
 \mathbf{d}_i = \mathbf{x}_i \boxminus \mathbf{x}
 ```
@@ -460,11 +460,11 @@ gets the measurement `z` and its noise `R`:
 
 ```python
 class Careful(EKF):
-    def correct(self, x, P, expected, z, R):
+    def correct(self, x, P_xx, expected, z, R):
         S = expected.P_zz + R  # how far off z may be
         error = z - expected.z
         surprise = error @ np.linalg.solve(S, error) / len(z)  # about 1 is normal
-        return super().correct(x, P, expected, z, R * max(1.0, surprise))
+        return super().correct(x, P_xx, expected, z, R * max(1.0, surprise))
 
 
 track = rover(patience=None).run(bad, start, Careful())

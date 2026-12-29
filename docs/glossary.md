@@ -59,7 +59,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 |---|---|---|---|---|
 | $`\boldsymbol{\theta}_w`$ | `θ_w` | error of $`\mathbf{C}_{wb}`$, as a small turn in the world frame | rad | `d[:3]` in `x.plus(d)` |
 | $`\delta\mathbf{v}_w`$, $`\delta\mathbf{a}`$ | `δv_w`, `δa` | error of the velocity, and of any other part $`\mathbf{a}`$ of the state | | `d[3:]` in `x.plus(d)` |
-| $`\mathbf{P}`$ | `P` | covariance of the errors of the state | | `e.P` |
+| $`\mathbf{P}_{xx}`$ | `P_xx` | covariance of the errors of the state, in textbooks just **P** | | `e.P_xx` |
 | $`\sigma`$ | `σ` | standard deviation | | names with `_std`, and `noise` |
 
 ### Motion
@@ -99,8 +99,8 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | Symbol | Plain text | Meaning | Code |
 |---|---|---|---|
 | $`\mathbf{z} - h(\mathbf{x})`$ | `z - h(x)` | how far the measurement is from what was expected, in textbooks the *innovation* | `z - expected.z` |
-| $`\mathbf{H} \mathbf{P} \mathbf{H}^\top + \mathbf{R}`$ | `H P Hᵀ + R` | covariance of that difference, in textbooks **S** | `S` |
-| $`\mathbf{P}_{zz}`$, $`\mathbf{P}_{xz}`$ | | covariance of $`h(\mathbf{x})`$, and between the state and it. In an EKF $`\mathbf{H} \mathbf{P} \mathbf{H}^\top`$ and $`\mathbf{P} \mathbf{H}^\top`$ | `P_zz`, `P_xz` in `Expected` |
+| $`\mathbf{H} \mathbf{P}_{xx} \mathbf{H}^\top + \mathbf{R}`$ | `H P_xx Hᵀ + R` | covariance of that difference, in textbooks **S** | `S` |
+| $`\mathbf{P}_{zz}`$, $`\mathbf{P}_{xz}`$ | | covariance of $`h(\mathbf{x})`$, and between the state and it. In an EKF $`\mathbf{H} \mathbf{P}_{xx} \mathbf{H}^\top`$ and $`\mathbf{P}_{xx} \mathbf{H}^\top`$ | `P_zz`, `P_xz` in `Expected` |
 | $`\mathbf{K}`$ | `K` | Kalman gain: how much of the difference goes into the state | `K` in `Filter.correct` |
 | $`\leftarrow`$ | `←` | the new value on the left comes from the old ones on the right | |
 
@@ -124,12 +124,12 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 ### Easy to mix up
 
 - $`\mathbf{C}_{wb}`$ and $`\mathbf{C}_{bs}`$ are rotations, $`\mathbf{R}`$ is noise. Many books use R for both.
-- $`\mathbf{p}_w`$ is a position, $`\mathbf{P}`$ is a covariance.
+- $`\mathbf{p}_w`$ is a position, $`\mathbf{P}_{xx}`$ is a covariance.
 - $`\mathbf{m}_w`$ is the magnetic field. In $`\boldsymbol{\omega}_{m,b}`$ the m means measured, and m alone is metres.
 - $`\boldsymbol{\omega}_b`$ is estimated, $`\boldsymbol{\omega}_{m,b}`$ is measured and still has its bias.
 - $`\mathbf{b}`$ is a bias. As the last letter of an index, b means the axes of the robot.
 - `x.velocity_w()` and `x.position_w()` are those of `base_link`. `x["velocity_w"]` and `x["position_w"]` are
-  those of the point the filter uses inside, see *origin*. $`\mathbf{P}`$ belongs to that point too.
+  those of the point the filter uses inside, see *origin*. $`\mathbf{P}_{xx}`$ belongs to that point too.
 
 ## Terms
 

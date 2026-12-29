@@ -176,7 +176,7 @@ def consistency(track, truth, times) -> float:
     for i in np.searchsorted(track.t, times):
         e = track.estimates[i]
         d = State(e.x.C_wb, e.x.vector[:6], CORE).minus(truth.state(e.t, e.x.origin_b))
-        values.append(d @ np.linalg.solve(e.P[:9, :9], d) / 9)
+        values.append(d @ np.linalg.solve(e.P_xx[:9, :9], d) / 9)
     return float(np.mean(values))
 
 

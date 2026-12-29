@@ -53,9 +53,9 @@ class View(Node):
         true = np.array([p.x, p.y, p.z])
         true -= rotation(msg.pose.pose.orientation) @ [v.x, v.y, v.z] * late
         q = self.estimate.pose.pose.position
-        P = np.reshape(self.estimate.pose.covariance, (6, 6))
+        P_xx = np.reshape(self.estimate.pose.covariance, (6, 6))
         self.error.publish(Float64(data=float(np.linalg.norm(true - [q.x, q.y, q.z]))))
-        self.expected.publish(Float64(data=float(np.sqrt(np.trace(P[:3, :3])))))
+        self.expected.publish(Float64(data=float(np.sqrt(np.trace(P_xx[:3, :3])))))
 
     def set_estimate(self, msg):
         self.estimate = msg

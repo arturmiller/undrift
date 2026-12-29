@@ -138,9 +138,9 @@ For each measurement $`\mathbf{z}`$, with its $`h`$, $`\mathbf{H}`$ and $`\mathb
 
 ```math
 \begin{aligned}
-\mathbf{K} &= \mathbf{P} \mathbf{H}^\top \left(\mathbf{H} \mathbf{P} \mathbf{H}^\top + \mathbf{R}\right)^{-1} \\
+\mathbf{K} &= \mathbf{P}_{xx} \mathbf{H}^\top \left(\mathbf{H} \mathbf{P}_{xx} \mathbf{H}^\top + \mathbf{R}\right)^{-1} \\
 \mathbf{x} &\leftarrow \mathbf{x} \boxplus \mathbf{K} \left(\mathbf{z} - h(\mathbf{x})\right) \\
-\mathbf{P} &\leftarrow \left(\mathbf{I} - \mathbf{K} \mathbf{H}\right) \mathbf{P}
+\mathbf{P}_{xx} &\leftarrow \left(\mathbf{I} - \mathbf{K} \mathbf{H}\right) \mathbf{P}_{xx}
 \end{aligned}
 ```
 

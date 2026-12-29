@@ -132,7 +132,7 @@ class Robot:
         track = _run(estimator, messages)
         times, track.estimates = [e.t for e in track.estimates], []
         if times:
-            end = estimator.t, estimator.x, estimator.P
+            end = estimator.t, estimator.x, estimator.P_xx
             for estimate in smooth(estimator.filter, estimator.recording, *end, estimator.report):
                 if times and estimate[0] == times[-1]:
                     track.estimates.append(Estimate(*estimate))

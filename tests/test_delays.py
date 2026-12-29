@@ -26,7 +26,7 @@ def test_late_corrections_give_the_same_result(imus):
     assert late.events == on_time.events
     assert late.t == on_time.t
     np.testing.assert_allclose(late.x.position_w(), on_time.x.position_w(), atol=1e-7)
-    np.testing.assert_allclose(late.P, on_time.P, atol=1e-7)
+    np.testing.assert_allclose(late.P_xx, on_time.P_xx, atol=1e-7)
 
 
 def test_delay_matters_in_motion():

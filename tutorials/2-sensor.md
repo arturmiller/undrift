@@ -215,7 +215,7 @@ The physics is in `h`, the statistics are above it in the class:
 |---|---|
 | $`\mathbf{z} = h(\mathbf{x}, \mathbf{b}) + \mathbf{n}`$ | `h`, with $`\mathbf{x}`$ and the errors $`\mathbf{b}`$ as arguments |
 | $`\mathbf{n} \sim N(\mathbf{0}, \mathbf{R})`$ | `noise = ...`, as standard deviation, and `dim = ...`, the number of values |
-| $`\mathbf{b}_0 \sim N(\mathbf{0}, \mathbf{P}_0)`$ | `Vector(..., start=...)` in the class, or when the sensor is made |
+| $`\mathbf{b}_0 \sim N(\mathbf{0}, \mathbf{P}_{xx,0})`$ | `Vector(..., start=...)` in the class, or when the sensor is made |
 | $`\dot{\mathbf{b}} = \mathbf{n}_b`$ | `Vector(..., drift=...)` in the class |
 
 The noise $`\mathbf{n}`$ is drawn anew for each reading. An error that is still there in the next one, such as a bias, is

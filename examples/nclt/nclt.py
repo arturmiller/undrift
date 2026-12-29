@@ -127,7 +127,7 @@ def consistency(track, drive) -> float:
     for e in track.estimates[200::200]:
         true = [np.interp(e.t, drive.t, drive.position_w[:, i]) for i in (0, 1)]
         d = e.x.position_w()[:2] - true
-        values.append(d @ np.linalg.solve(e.P[6:8, 6:8], d) / 2)
+        values.append(d @ np.linalg.solve(e.P_xx[6:8, 6:8], d) / 2)
     return float(np.mean(values))
 
 
