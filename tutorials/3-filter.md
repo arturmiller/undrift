@@ -8,6 +8,66 @@ The [tutorial about sensors](2-sensor.md#box-plus-and-box-minus) explains $`\box
 first part is copied from [src/undrift/filters](../src/undrift/filters), without its docstrings. `...` marks
 what is left out.
 
+## The underlying dynamic system model
+
+Every filter assumes a story of how the measurements came about. In the textbook it has two lines, one for how the
+state moves and one for what the sensors see:
+
+```math
+\begin{aligned}
+\mathbf{x}_k &= \mathbf{F} \, \mathbf{x}_{k-1} + \mathbf{B} \, \mathbf{u}_k + \mathbf{w}_k \\
+\mathbf{z}_k &= \mathbf{H} \, \mathbf{x}_k + \mathbf{n}_k
+\end{aligned}
+```
+
+A robot that turns does not fit into matrices, so undrift has functions in their place. And the state has an orientation,
+so the noise is added to it with $`\boxplus`$:
+
+```math
+\begin{aligned}
+\mathbf{x}_k &= f\left(\mathbf{x}_{k-1}, \mathbf{u}_k\right) \boxplus \mathbf{w}_k & \mathbf{w}_k &\sim N\left(\mathbf{0}, \mathbf{Q}_k\right) \\
+\mathbf{z}_k &= h\left(\mathbf{x}_k\right) + \mathbf{n}_k & \mathbf{n}_k &\sim N\left(\mathbf{0}, \mathbf{R}_k\right)
+\end{aligned}
+```
+
+```mermaid
+flowchart LR
+    x0(["x₀"]) -- f --> x1(["x₁"]) -- f --> x2(["x₂"]) -- f --> x3(["..."])
+    u1["u₁"] --> x1
+    u2["u₂"] --> x2
+    x1 -- h --> z1["z₁"]
+    x2 -- h --> z2["z₂"]
+```
+
+The round ones are the true states, which nobody ever sees. The square ones are known: $`\mathbf{u}`$ and
+$`\mathbf{z}`$ are all that the filter gets, and from them it works its way back to $`\mathbf{x}`$.
+
+| Symbol | What it is | Where it comes from in undrift |
+|---|---|---|
+| $`\mathbf{x}_k`$ | the true state after step $`k`$, with the errors $`\mathbf{b}`$ in it | orientation, velocity and position, and each `Vector` that is switched on |
+| $`\mathbf{u}_k`$ | the input: what is known about the motion | the reading of the [IMU](2-sensor.md#imu), turn rate and acceleration |
+| $`f`$ | the motion | the class `StrapdownMotion`, [shown with the IMU](2-sensor.md#imu) |
+| $`\mathbf{w}_k`$, $`\mathbf{Q}_k`$ | what $`f`$ does not know | `gyro_noise` and `accel_noise` of the IMU, and `drift` of each `Vector` |
+| $`\mathbf{z}_k`$ | the measurement | a message of any other sensor |
+| $`h`$ | what the sensor should measure | `h` in the class of the sensor |
+| $`\mathbf{n}_k`$, $`\mathbf{R}_k`$ | what $`h`$ does not know | `noise` of the sensor, or the covariance in the message |
+
+Three things are worth a second look:
+
+- **The IMU is an input, not a measurement.** It is a sensor, but it stands in the first line, as $`\mathbf{u}`$. So it needs
+  no $`h`$, and its noise is part of $`\mathbf{Q}`$ and not of $`\mathbf{R}`$. Without an IMU there is no
+  $`\mathbf{u}`$. Then $`f`$ lets the robot carry on with the same speed and turn rate, and $`\mathbf{Q}`$ says how
+  well that holds. This is `Coasting`.
+- **Noise has no memory.** The model says that each $`\mathbf{w}_k`$ and each $`\mathbf{n}_k`$ is drawn anew and has nothing to
+  do with the one before. A bias is not like that: it is still there in the next reading. So it must not be in
+  $`\mathbf{n}`$. It belongs in the state, as a part of $`\mathbf{b}`$ with a very simple motion of its own:
+  $`\mathbf{b}_k = \mathbf{b}_{k-1} + \mathbf{w}_{b,k}`$. That is what a `Vector` with a `drift` is.
+- **Each sensor has its own second line.** They do not have to measure at the same time or equally often. Between
+  two measurements only the first line is at work, and the uncertainty grows.
+
+So the filter needs to know very little about a robot: $`f`$ and $`\mathbf{Q}`$, and an $`h`$ and an $`\mathbf{R}`$ for each
+sensor.
+
 ## What a filter does
 
 It keeps two things: the state $`\mathbf{x}`$, its best guess, and the covariance $`\mathbf{P}`$, how wrong the guess may
@@ -28,7 +88,8 @@ That also says what $`\mathbf{P}`$ is: the covariance of the small vector
 $`\mathbf{x}_{\mathrm{true}} \boxminus \mathbf{x}`$. It has three rows for the orientation, not nine for a matrix or
 four for a quaternion.
 
-A filter gets two functions, and never learns which robot or sensor is behind them:
+Of the [model](#the-underlying-dynamic-system-model) a filter gets the two functions, and never learns which robot or
+sensor is behind them. The input $`\mathbf{u}`$ is already in `motion`, so only $`\mathbf{x}`$ is left as an argument:
 
 | In the code | Formula | What it is |
 |---|---|---|
