@@ -32,6 +32,9 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     names = run(page)
     printed = capsys.readouterr().out
+    if name(page) == "README.md":
+        shown = re.search(r"```\n(Distance: /beacon\n.*?)```", page.read_text("utf-8"), re.S)
+        assert shown.group(1) in str(names["rover"].explain())
     if page.name == "1-install.md":
         assert "Error: 0.20 m" in printed
     if page.name == "2-sensor.md":
