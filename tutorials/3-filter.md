@@ -86,7 +86,17 @@ the filter from the textbook and replace these signs:
 | Change a state | $`\mathbf{x} + \boldsymbol{\delta}`$ | $`\mathbf{x} \boxplus \boldsymbol{\delta}`$ | `x.plus(d)` |
 | Compare two states | $`\mathbf{x}_2 - \mathbf{x}_1`$ | $`\mathbf{x}_2 \boxminus \mathbf{x}_1`$ | `x2.minus(x1)` |
 
-That also says what $`\mathbf{P}_{xx}`$ is: the covariance of the small vector
+This is what the two operators are for. Without them, every filter would have to know for every robot which values of
+the state belong to an orientation, and how to change those. With them, the state takes care of that, and the filter just
+calls `plus` and `minus`:
+
+![Left: three filters and three robots, each filter connected with each robot, nine versions to write. Right: the same filters and robots, all connected only with box plus and box minus in the middle](../docs/boxplus.png)
+
+So each filter is written only once. A new robot needs no change in any filter, however many values its sensors add to the
+state. A new filter works with every robot right away. And because undrift has only one kind of state,
+$`\boxplus`$ and $`\boxminus`$ are [written only once](2-sensor.md#box-plus-and-box-minus) as well.
+
+The table also says what $`\mathbf{P}_{xx}`$ is: the covariance of the small vector
 $`\mathbf{x}_{\mathrm{true}} \boxminus \mathbf{x}`$. It has three rows for the orientation, not nine for a matrix or
 four for a quaternion.
 
