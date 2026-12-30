@@ -22,7 +22,7 @@ def row(day) -> str:
     drive, robot, cells = nclt.load(nclt.download(day)), nclt.segway(), [day]
     for run in (robot.run, robot.smooth):
         track = run(drive.messages, drive.start)
-        error = drive.error(track.t, track.position)[track.t > 20]
+        error = drive.error(track.t, track.position_w)[track.t > 20]
         cells += [f"{nclt.rms(error):.1f} m", f"{nclt.consistency(track, drive):.1f}"]
     return "| " + " | ".join(cells) + " |"
 
@@ -39,7 +39,7 @@ def figure(day, path):
         ("Smoothed", robot.smooth, COLORS[0]),
     ):
         track = run(drive.messages, drive.start)
-        error = drive.error(track.t, track.position)
+        error = drive.error(track.t, track.position_w)
         label = f"{name} ({nclt.rms(error[track.t > 20]):.1f} m RMS)"
         axes.plot(track.t / 60, error, color=color, lw=1.4, label=label)
     for i in np.flatnonzero(np.diff(t) > 10):

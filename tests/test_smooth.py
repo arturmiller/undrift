@@ -45,22 +45,22 @@ def test_equals_least_squares(filter):
     """For a linear problem the smoother gives the solution of one large least squares fit."""
     n, F, Q, R = 12, np.array([[1.0, 0.5], [0.0, 1.0]]), np.diag([0.01, 0.2]), np.array([[0.3]])
     z = np.random.default_rng(0).normal(size=(n, 1)).cumsum(axis=0)
-    x, P, recording = np.zeros(2).view(Vector), np.diag([4.0, 9.0]), Recording(every=5)
+    x, P_xx, recording = np.zeros(2).view(Vector), np.diag([4.0, 9.0]), Recording(every=5)
     A, b = np.zeros((2 * n, 2 * n)), np.zeros(2 * n)
-    A[:2, :2] = np.linalg.inv(P)
+    A[:2, :2] = np.linalg.inv(P_xx)
     for k in range(n):
         if k:
-            recording.add(x, P, Predicted(k - 1, Linear(F), lambda x: Q, None))
-            x, P = filter.predict(x, P, Linear(F), Q)
+            recording.add(x, P_xx, Predicted(k - 1, Linear(F), lambda x: Q, None))
+            x, P_xx = filter.predict(x, P_xx, Linear(F), Q)
             J = np.hstack([-F, np.eye(2)])
             A[2 * k - 2 : 2 * k + 2, 2 * k - 2 : 2 * k + 2] += J.T @ np.linalg.inv(Q) @ J
-        correction = Corrected(filter.expect(x, P, Position()), z[k], R)
-        recording.add(x, P, correction)
-        x, P = filter.correct(x, P, *correction)
+        correction = Corrected(filter.expect(x, P_xx, Position()), z[k], R)
+        recording.add(x, P_xx, correction)
+        x, P_xx = filter.correct(x, P_xx, *correction)
         A[2 * k, 2 * k] += 1 / R[0, 0]
         b[2 * k] += z[k, 0] / R[0, 0]
     exact, covariance = np.linalg.solve(A, b).reshape(n, 2), np.linalg.inv(A)
-    for t, mean, spread in smooth(filter, recording, n - 1, x, P):
+    for t, mean, spread in smooth(filter, recording, n - 1, x, P_xx):
         part = slice(2 * t, 2 * t + 2)
         np.testing.assert_allclose(mean, exact[t], atol=1e-9)
         np.testing.assert_allclose(spread, covariance[part, part], atol=1e-9)
@@ -99,7 +99,7 @@ def test_gap_without_gps(imus, filter):
         truth, messages, start = drive(robot, seed)
         track, smoothed = (f(messages, start, filter) for f in (robot.run, robot.smooth))
         np.testing.assert_array_equal(track.t, smoothed.t)
-        np.testing.assert_allclose(track.position[-1], smoothed.position[-1], atol=1e-9)
+        np.testing.assert_allclose(track.position_w[-1], smoothed.position_w[-1], atol=1e-9)
         before.append(sim.rms(track, truth, after=0))
         after.append(sim.rms(smoothed, truth, after=0))
         honest.append(sim.consistency(smoothed, truth, np.arange(5, 70, 5)))
@@ -116,7 +116,7 @@ def test_late_messages_change_nothing():
     end = messages[-1].t - 1
     expected, track = robot.smooth(messages, start), robot.smooth(late, start)
     same = track.t < end
-    np.testing.assert_allclose(track.position[same], expected.position[same], atol=0.02)
+    np.testing.assert_allclose(track.position_w[same], expected.position_w[same], atol=0.02)
 
 
 def test_an_imu_fails():

@@ -6,7 +6,7 @@ The robot looks along the phone: forward is the top edge, up comes out of the sc
 import numpy as np
 from marker import BACK, DELAY, FOCAL, LENS, TURNS, Eye, Marker
 
-from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Start, fading, sensor
+from undrift import GPS, IMU, Compass, LocalFrame, Message, Robot, Sensor, Start, Vector
 from undrift.state import rotation_from_rpy
 
 # ---------------------------------------------------------------- what undrift is told
@@ -15,22 +15,38 @@ MIDDLE = (0.0, 0.0, 0.0)
 SLOW = 0.4  # m/s
 
 
-@sensor(dim=6, noise=0.01)
-def standing_still(x):
+class StandingStill(Sensor):
     """Not a device but knowledge: a phone on a table neither moves nor turns."""
-    return np.concatenate([x.velocity, x.angular_velocity])
+
+    dim = 6
+    noise = 0.01
+
+    @staticmethod
+    def h(x):
+        return np.concatenate([x.velocity_w(), x.angular_velocity_b])
 
 
-@sensor(dim=3, noise=SLOW)
-def in_a_hand(x):
+class InAHand(Sensor):
     """Without GPS the phone is probably in a room. Then it moves, but not fast and not for long."""
-    return x.velocity
+
+    dim = 3
+    noise = SLOW
+
+    @staticmethod
+    def h(x):
+        return x.velocity_w()
 
 
-@sensor(dim=2, noise=0.3, learns={"error": fading(0.2, 20)})
-def walking_speed(x, error):
+class WalkingSpeed(Sensor):
     """GPS also tells how fast the phone moves to the east and to the north."""
-    return x.velocity[:2] + error
+
+    dim = 2
+    noise = 0.3
+    error = Vector(1, start=0.2, lasts=20)
+
+    @staticmethod
+    def h(x, error):
+        return x.velocity_w()[:2] + error
 
 
 SENSORS = {  # name in the page: topics
@@ -46,12 +62,12 @@ def robot():
         # Browsers round to 0.1 m/s² and 0.1 degrees/s, so that nobody can recognize a phone
         # by its sensors. The noise has to cover that. x of the phone is to its right.
         IMU("/imu", at=MIDDLE, rpy_deg=(0, 0, -90), gyro_noise=1e-2, accel_noise=1e-2,
-            gyro_bias=0.02, accel_bias=0.1, accel_bias_walk=1e-3),
+            gyro_bias=0.02, accel_bias=Vector(3, start=0.1, drift=1e-3)),
         GPS("/fix", at=MIDDLE, offset=1.5),
         Compass("/compass", bias_deg=10.0, bias_walk=0.01),
-        standing_still("/still"),
-        in_a_hand("/hand"),
-        walking_speed("/speed"),
+        StandingStill("/still"),
+        InAHand("/hand"),
+        WalkingSpeed("/speed"),
         Marker("/marker"),
         max_delay=3.0,  # GPS takes a while
     )  # fmt: skip
@@ -177,7 +193,7 @@ class Phone:
             return []  # east is not known, so GPS does not help
         z = self.frame.from_latlon(lat, lon, height or 0.0)
         if self.origin is None:  # the first fix is where undrift thinks the phone is now
-            self.origin = self.estimator.x.position - z
+            self.origin = self.estimator.x.position_w() - z
         z = z + self.origin
         self.fix = [*z, accuracy]
         # The accuracy is a radius that holds 95 % of the fixes, says the standard
@@ -214,18 +230,18 @@ class Phone:
         # The browser turns pictures, and one square can be seen in two ways. All possible
         # directions of the marker, as columns: right, up and out of the screen
         choices = [
-            (place, turn, pixels, k, e.x.rotation @ BACK @ TURNS[k] @ turn)
+            (place, turn, pixels, k, e.x.C_wb @ BACK @ TURNS[k] @ turn)
             for place, turn, pixels in found
             for k in range(4)
         ]
-        if marker.rotation is None:  # a screen stands upright
+        if marker.C_wm is None:  # a screen stands upright
             best = max(choices[:4], key=lambda c: c[4][2, 1])
         else:
             best = max(choices, key=lambda c: np.sum(c[4] * marker.pose(e.x)[1]))
         place, turn, pixels, k, world = best
         middle, right, up = TURNS[k] @ place, *(TURNS[k] @ turn).T[:2]
-        if marker.rotation is None:
-            here = e.x.position_at(LENS) + e.x.rotation @ BACK @ middle
+        if marker.C_wm is None:
+            here = e.x.position_w(LENS) + e.x.C_wb @ BACK @ middle
             looks = [look for look in self.first_looks if t - look[0] < 1.0] + [(t, here, world)]
             self.first_looks = looks
             places = np.array([look[1] for look in looks])
@@ -237,7 +253,7 @@ class Phone:
         self.seen = t
         # How wrong a picture is: by a pixel, and because the phone moves meanwhile
         away = np.linalg.norm(middle)
-        moves = away * np.linalg.norm(e.x.angular_velocity) + np.linalg.norm(e.x.velocity)
+        moves = away * np.linalg.norm(e.x.angular_velocity_b) + np.linalg.norm(e.x.velocity_w())
         across = 0.003 + 0.002 * away + 0.015 * moves
         ahead = across + 1.5 * away / pixels
         slant = 0.05 + 4 / pixels
@@ -249,7 +265,7 @@ class Phone:
         """The marker is ``size`` metres wide, or None if none is shown."""
         if size and (self.size is None or abs(size / self.size - 1) > 0.01):
             self.size = size
-            if self.estimator is not None and self.robot.sensors["/marker"].rotation is not None:
+            if self.estimator is not None and self.robot.sensors["/marker"].C_wm is not None:
                 self.restart(self.axes)
 
     def _begin(self, mean):
@@ -292,16 +308,16 @@ class Phone:
     def _marker(self):
         """Where the marker is, and what was learned about the camera."""
         marker, x = self.robot.sensors["/marker"], self.estimator.x
-        if marker.rotation is None:
+        if marker.C_wm is None:
             return None
-        position, rotation = marker.pose(x)
+        position_w, C_wm = marker.pose(x)
         return {
-            "position": position,
-            "rotation": rotation,
+            "position": position_w,
+            "rotation": C_wm,
             "size": self.size,
             "seen": self.t - self.seen < 0.5,
-            "lens": FOCAL / (1 - marker.own(x, "lens")[0]),
-            "delay": DELAY + marker.own(x, "delay")[0],
+            "lens": FOCAL / (1 - x[marker.lens][0]),
+            "delay": DELAY + x[marker.delay][0],
         }
 
     def state(self):
@@ -312,9 +328,9 @@ class Phone:
         return {
             "t": e.t,
             "session": self.session,
-            "estimate": {"position": e.x.position, "rotation": e.x.rotation},
-            "unsure": np.sqrt(np.trace(e.P[6:8, 6:8])),  # to the sides
-            "speed": np.linalg.norm(e.x.velocity),
+            "estimate": {"position": e.x.position_w(), "rotation": e.x.C_wb},
+            "unsure": np.sqrt(np.trace(e.P_xx[6:8, 6:8])),  # to the sides
+            "speed": np.linalg.norm(e.x.velocity_w()),
             "fix": self.fix,
             "accuracy": self.accuracy,
             "coarse": self.accuracy is not None and self.accuracy > COARSE,

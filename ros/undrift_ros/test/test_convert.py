@@ -98,7 +98,7 @@ def test_magnetic_field():
     msg.magnetic_field.y, msg.magnetic_field.z = field[1:]
     s = Magnetometer("/m", at=(0, 0, 0), field=field)
     m = to_message("/m", "sensor_msgs/msg/MagneticField", msg, s)
-    np.testing.assert_allclose(s.read(m.value, m.covariance)[0], s.field)
+    np.testing.assert_allclose(s.read(m.value, m.covariance)[0], s.field_w)
 
 
 def test_heading_from_an_imu_with_its_own_filter():
@@ -127,11 +127,11 @@ def test_odometry_is_that_of_base_link():
     e = robot.estimator(start)
     from undrift import Estimate
 
-    msg = to_odometry(Estimate(0.0, e.x, e.P), Imu().header.stamp)
+    msg = to_odometry(Estimate(0.0, e.x, e.P_xx), Imu().header.stamp)
     p, v = msg.pose.pose.position, msg.twist.twist.linear
     np.testing.assert_allclose([p.x, p.y, p.z], [5, 6, 7], atol=1e-9)
     np.testing.assert_allclose([v.x, v.y, v.z], [2, 0, 0], atol=1e-9)  # it drives forward
-    P = np.reshape(msg.pose.covariance, (6, 6))
-    np.testing.assert_allclose(P[:3, :3], np.eye(3), atol=1e-9)
-    assert np.degrees(np.sqrt(P[5, 5])) == pytest.approx(10)
-    np.testing.assert_allclose(P, P.T, atol=1e-12)
+    P_xx = np.reshape(msg.pose.covariance, (6, 6))
+    np.testing.assert_allclose(P_xx[:3, :3], np.eye(3), atol=1e-9)
+    assert np.degrees(np.sqrt(P_xx[5, 5])) == pytest.approx(10)
+    np.testing.assert_allclose(P_xx, P_xx.T, atol=1e-12)

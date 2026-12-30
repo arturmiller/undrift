@@ -15,36 +15,45 @@ from pathlib import Path
 import numpy as np
 
 from . import symbolic
-from .estimator import CoastingEstimator, Estimator, add_learned
-from .motion import GRAVITY
+from .motion import GRAVITY_W
+from .parts import CORE, layout_of, values_of
 from .sensors.virtual_imu import VirtualIMU
-from .symbolic import Expr, constant, expand, is_identity, is_zero, mat, neg, value_of
+from .symbolic import Expr, add, constant, expand, is_identity, is_zero, mat, neg, value_of
 
-NAMES = {  # LaTeX, plain text
-    "rotation": (r"\mathbf{C}", "C"),
-    "velocity": (r"\mathbf{v}", "v"),
-    "position": (r"\mathbf{p}", "p"),
+NAMES = {  # LaTeX, plain text. The end of an index is a coordinate system, see state.py
+    "C_wb": (r"\mathbf{C}_{wb}", "C_wb"),
+    "velocity_w": (r"\mathbf{v}_w", "v_w"),
+    "position_w": (r"\mathbf{p}_w", "p_w"),
     "gyro_bias": (r"\mathbf{b}_\omega", "b_ω"),
+    "gyro_scale": (r"\mathbf{s}_\omega", "s_ω"),
+    "gyro_tilt": (r"\boldsymbol{\theta}_\omega", "θ_ω"),
     "accel_bias": (r"\mathbf{b}_a", "b_a"),
-    "angular_velocity": (r"\boldsymbol{\omega}", "ω"),
-    "gyro": (r"\boldsymbol{\omega}_m", "ω_m"),
-    "origin": (r"\mathbf{c}", "c"),
+    "accel_scale": (r"\mathbf{s}_a", "s_a"),
+    "angular_velocity_b": (r"\boldsymbol{\omega}_b", "ω_b"),
+    "gyro_b": (r"\boldsymbol{\omega}_{m,b}", "ω_m_b"),
+    "accel_b": (r"\mathbf{a}_{m,b}", "a_m_b"),
+    "origin_b": (r"\mathbf{c}_b", "c_b"),
     "yaw": (r"\psi", "ψ"),
-    "at": (r"\mathbf{r}", "r"),
-    "R_mount": (r"\mathbf{M}", "M"),
-    "field": (r"\mathbf{m}", "m"),
+    "at": (r"\mathbf{r}_b", "r_b"),
+    "C_bs": (r"\mathbf{C}_{bs}", "C_bs"),
+    "field_w": (r"\mathbf{m}_w", "m_w"),
 }
-GRAVITY_NAME = (r"\mathbf{g}", "g")
+COMPARISONS = {"<": ("<", "<"), "<=": (r"\le", "≤"), ">": (">", ">"), ">=": (r"\ge", "≥"),
+               "==": ("=", "="), "!=": (r"\ne", "≠")}  # fmt: skip
+GRAVITY_NAME = (r"\mathbf{g}_w", "g_w")
 MEANING = {
-    "rotation": "rotation from the robot to the world",
-    "velocity": "velocity in the world",
-    "position": "position in the world",
+    "C_wb": "rotation from the robot to the world",
+    "velocity_w": "velocity in the world",
+    "position_w": "position in the world",
     "gyro_bias": "bias of the gyro",
     "accel_bias": "bias of the accelerometer",
-    "angular_velocity": "turn rate of the robot",
+    "gyro_scale": "wrong scale of the gyro",
+    "accel_scale": "wrong scale of the accelerometer",
+    "gyro_tilt": "how the gyro is turned against the accelerometer",
+    "angular_velocity_b": "turn rate of the robot",
 }
-UNITS = {"rotation": "rad", "velocity": "m/s", "position": "m", "gyro_bias": "rad/s",
-         "accel_bias": "m/s²", "angular_velocity": "rad/s"}  # fmt: skip
+UNITS = {"C_wb": "rad", "velocity_w": "m/s", "position_w": "m", "gyro_bias": "rad/s",
+         "accel_bias": "m/s²", "angular_velocity_b": "rad/s"}  # fmt: skip
 
 
 # ---------------------------------------------------------------- formulas
@@ -248,6 +257,14 @@ class _Writer:
         inner = self(e.args[0])
         return f"[{inner}]×" if self.plain else rf"\left[{inner}\right]_\times"
 
+    def _turn(self, e, wanted):
+        inner = self._skew(e, 0)
+        return f"exp({inner})" if self.plain else rf"\exp\left({inner}\right)"
+
+    def _turn_jacobian(self, e, wanted):
+        inner = self(e.args[0])
+        return f"J({inner})" if self.plain else rf"\mathbf{{J}}\left({inner}\right)"
+
     def _norm(self, e, wanted):
         inner = self(e.args[0])
         return f"‖{inner}‖" if self.plain else rf"\left\lVert {inner} \right\rVert"
@@ -257,10 +274,22 @@ class _Writer:
         top, bottom = self(a, self.POWER), self._norm(e, 0)
         return f"{top}ᵀ/{bottom}" if self.plain else rf"\frac{{{top}^\top}}{{{bottom}}}"
 
+    def condition(self, e) -> str:
+        """A comparison as it stands between brackets, or after an "if"."""
+        sign = COMPARISONS[e.data][self.plain]
+        return f"{self(e.args[0])} {sign} {self(e.args[1])}"
+
+    def _compare(self, e, wanted):
+        inner = self.condition(e)
+        return f"[{inner}]" if self.plain else rf"\left[{inner}\right]"
+
     def _call(self, e, wanted):
-        name = {"arctan2": "atan2"}.get(e.data, e.data)
+        name = {"arctan2": "atan2", "maximum": "max", "minimum": "min"}.get(e.data, e.data)
         inner = ", ".join(self(a) for a in e.args)
-        known = name in ("sin", "cos", "tan", "arcsin", "arccos", "arctan", "exp", "log")
+        if name == "abs":
+            return f"|{inner}|" if self.plain else rf"\left\lvert {inner} \right\rvert"
+        known = name in ("sin", "cos", "tan", "arcsin", "arccos", "arctan", "exp", "log", "tanh",
+                         "max", "min")  # fmt: skip
         head = name if self.plain else "\\" + name if known else rf"\operatorname{{{name}}}"
         return f"{head}({inner})" if self.plain else rf"{head}\left({inner}\right)"
 
@@ -300,7 +329,7 @@ class _Writer:
     _blocks = _stack
 
     def _yaw_row(self, e, wanted):
-        return "∂ψ/∂θ" if self.plain else r"\frac{\partial \psi}{\partial \boldsymbol{\theta}}"
+        return "∂ψ/∂θ_w" if self.plain else r"\frac{\partial \psi}{\partial \boldsymbol{\theta}_w}"
 
 
 LATEX, PLAIN = _Writer(), _Writer(plain=True)
@@ -422,7 +451,7 @@ class Explanation:
 def _aligned(lines) -> str:
     lines = [line for line in lines if line[0]]  # some are for the terminal only
     if len(lines) == 1:
-        return lines[0][0].replace("&", "") if "matrix" not in lines[0][0] else lines[0][0]
+        return lines[0][0].replace("&", "") if r"\begin" not in lines[0][0] else lines[0][0]
     return "\\begin{aligned}\n" + " \\\\\n".join(tex for tex, _ in lines) + "\n\\end{aligned}"
 
 
@@ -512,25 +541,33 @@ BODY
 # ---------------------------------------------------------------- the robot
 
 
-def error_dynamics(with_imu) -> dict:
+def error_dynamics(layout) -> dict:
     """The blocks of A in F = I + A dt, as {(row, column): expression}."""
-
-    def sym(name, shape=(3,)):
-        return Expr("sym", data=(name,), shape=shape)
-
-    C, v = sym("rotation", (3, 3)), sym("velocity")
-    A = {("position", "rotation"): neg(v.skew()), ("position", "velocity"): constant(np.eye(3))}
-    if with_imu:
-        g = constant(GRAVITY, GRAVITY_NAME)
-        A["rotation", "gyro_bias"] = neg(C)
-        A["velocity", "rotation"] = g.skew()
-        A["velocity", "gyro_bias"] = neg(mat(v.skew(), C))
-        A["velocity", "accel_bias"] = neg(C)
+    x = symbolic.SymbolicState(layout)
+    C_wb, v_w = x.C_wb, x["velocity_w"]
+    A = {("position_w", "C_wb"): neg(v_w.skew()), ("position_w", "velocity_w"): constant(np.eye(3))}
+    if layout.imu:
+        A["velocity_w", "C_wb"] = constant(GRAVITY_W, GRAVITY_NAME).skew()
+        turn_rate_b, accel_b = _corrected(layout)
+        for error, M in symbolic.derivative(turn_rate_b).items():
+            A["C_wb", error] = expand(mat(C_wb, M))
+            A["velocity_w", error] = expand(mat(v_w.skew(), mat(C_wb, M)))
+        for error, M in symbolic.derivative(accel_b).items():
+            M = expand(mat(C_wb, M))
+            both = A.get(("velocity_w", error))
+            A["velocity_w", error] = M if both is None else add(both, M)
     else:
-        A["rotation", "angular_velocity"] = C
-        turn = Expr("skew", (sym("angular_velocity"),), shape=(3, 3))
-        A["velocity", "velocity"] = mat(C, mat(turn, C.T))
+        A["C_wb", "angular_velocity_b"] = C_wb
+        turn = Expr("skew", (x["angular_velocity_b"],), shape=(3, 3))
+        A["velocity_w", "velocity_w"] = mat(C_wb, mat(turn, C_wb.T))
     return A
+
+
+def _corrected(layout):
+    """Turn rate and acceleration as the IMU gets them from its reading."""
+    x, imu = symbolic.SymbolicState(layout), layout.imu
+    accel_b = Expr("sym", data=("accel_b",), shape=(3,))
+    return [symbolic.wrap(r) for r in imu.without_errors(x.gyro_b, accel_b, **imu.errors(x))]
 
 
 def explain(robot, start=None) -> Explanation:
@@ -544,13 +581,13 @@ def explain(robot, start=None) -> Explanation:
         sensors[short].topic = short
     robot.sensors = sensors
     with_imu = bool(robot.imus)
-    base = Estimator.LAYOUT if with_imu else CoastingEstimator.LAYOUT
     imu = VirtualIMU([_placed(i)[0] for i in robot.imus.values()]).setup if with_imu else None
-    layout, learned, walks, robot.fades = add_learned(
-        base, max(s.stop for s in base.values()), robot
-    )
-    _state(out, robot, layout, start, imu, learned)
-    (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu, walks)
+    owners = [imu or robot.coasting, *robot.sensors.values()]
+    layout = layout_of(owners)
+    std, drift, fades = values_of(layout, owners)
+    _state(out, robot, layout, start, imu, std)
+    core = (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu)
+    _noise(out, core, drift, layout, fades)
     for s in robot.sensors.values():
         _correction(out, s, layout, robot.topics[s.topic])
     _update(out, robot)
@@ -569,7 +606,7 @@ def _placed(sensor):
 _MATH_NUMBER = re.compile(r"\d[\d.]*( \\cdot 10\^\{-?\d+\}|\^\{-?\d+\})?")
 
 
-def _state(out, robot, layout, start, imu, learned):
+def _state(out, robot, layout, start, imu, brought):
     size = max(s.stop for s in layout.values())
     out.heading(f"State: {size} values")
     names = [symbol(n, size=s.stop - s.start) for n, s in layout.items()]
@@ -579,25 +616,28 @@ def _state(out, robot, layout, start, imu, learned):
     std = {}
     if start is not None:
         tilt, yaw = number(np.radians(start.tilt_std_deg)), number(np.radians(start.yaw_std_deg))
-        std = {"rotation": f"{tilt} (tilt), {yaw} (yaw)", "velocity": number(start.velocity_std),
-               "position": number(start.position_std)}  # fmt: skip
-    if imu is not None:
-        std["gyro_bias"], std["accel_bias"] = map(number, imu.bias)
-    else:
-        std["angular_velocity"] = number(robot.coasting.turn_std)
-    for name, sigma in zip([n for n in layout if " " in n], learned[1:], strict=True):
-        std[name] = ", ".join(dict.fromkeys(map(number, sigma)))
+        std = {"C_wb": f"{tilt} (tilt), {yaw} (yaw)", "velocity_w": number(start.velocity_std),
+               "position_w": number(start.position_std)}  # fmt: skip
+    for name, part in layout.items():
+        if name not in CORE:
+            std[name] = _each(brought[part])
     rows = []
     for name, part in layout.items():
         topic, _, what = name.rpartition(" ")
         n = part.stop - part.start
-        meaning = MEANING.get(name, f"{what} of `{robot.topics.get(topic)}`, learned")
+        owner = f"`{robot.topics[topic]}`" if topic else "the IMU"
+        meaning = MEANING.get(name, f"{what} of {owner}")
         value = std.get(name, "from `Start`")
         if name in std:
             value = _MATH_NUMBER.sub(r"$\g<0>$", value)
             value += f" {UNITS[name]}" if name in UNITS else ""
         rows.append([f"${symbol(name, size=n)}$", meaning, str(n), value])
     out.table(["Symbol", "Meaning", "Size", r"Uncertainty at the start ($\sigma$)"], rows)
+    out.text(
+        "The end of an index says in which axes a vector is given: $w$ for the world (east, north, "
+        "up), $b$ for the robot (forward, left, up), $s$ for the sensor. "
+        r"$\mathbf{C}_{wb}$ turns from $b$ to $w$, and its transpose from $w$ to $b$."
+    )
     if imu is not None:
         out.text(
             "Positions and velocities are those of `base_link`. Inside, the filter uses the centre "
@@ -605,18 +645,25 @@ def _state(out, robot, layout, start, imu, learned):
         )
     out.text(
         "The filter works with small errors instead of differences. A turn "
-        r"$\boldsymbol{\theta}$ in the world takes the velocity along:"
+        r"$\boldsymbol{\theta}_w$ takes the velocity along:"
     )
     rest = r"\text{everything else: } \mathbf{a} &\to \mathbf{a} + \delta\mathbf{a}"
     out.math(
         [
-            (r"\mathbf{C} &\to \exp\left(\left[\boldsymbol{\theta}\right]_\times\right) \mathbf{C}",
-             "C → exp([θ]×) C"),
-            (r"\mathbf{v} &\to \exp\left(\left[\boldsymbol{\theta}\right]_\times\right) \mathbf{v}"
-             r" + \delta\mathbf{v}", "v → exp([θ]×) v + δv"),
+            (r"\mathbf{C}_{wb} &\to "
+             r"\exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \mathbf{C}_{wb}",
+             "C_wb → exp([θ_w]×) C_wb"),
+            (r"\mathbf{v}_w &\to "
+             r"\exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \mathbf{v}_w"
+             r" + \delta\mathbf{v}_w", "v_w → exp([θ_w]×) v_w + δv_w"),
             (rest, "everything else: a → a + δa"),
         ]
     )  # fmt: skip
+
+
+def _each(values) -> str:
+    """One number if all are the same, otherwise the different ones."""
+    return ", ".join(dict.fromkeys(map(number, values)))
 
 
 def _matrix(out, layout, A):
@@ -640,11 +687,13 @@ def _matrix(out, layout, A):
     )  # fmt: skip
 
 
-def _noise(out, rows, walks, layout, fades):
+def _noise(out, core, drift, layout, fades):
+    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in core]
     for name, part in layout.items():
-        walk = walks[part.start] if part.start < len(walks) else 0.0
-        if " " in name:
-            rows.append([f"${symbol(name, size=part.stop - part.start)}$", f"${number(walk)}$"])
+        if name not in CORE:
+            value = _MATH_NUMBER.sub(r"$\g<0>$", _each(drift[part]))
+            tex = symbol(name, size=part.stop - part.start)
+            rows.append([f"${tex}$", f"{value} {UNITS.get(name, '')}".strip()])
     out.text(r"Noise $\mathbf{Q}$, as standard deviation after one second:")
     out.table(["Part", r"$\sigma$"], rows)
     for name, part in layout.items():
@@ -654,48 +703,50 @@ def _noise(out, rows, walks, layout, fades):
                      f"after ${number(1 / fades[part.start])}$ s.")  # fmt: skip
 
 
-def _imu_motion(out, robot, layout, imu, walks):
+def _imu_motion(out, robot, layout, imu):
     topics = ", ".join(f"`{t}`" for t in robot.imus)
     out.heading(f"Motion: driven by {_untex(topics)}")
     if len(robot.imus) > 1:
         out.text("The IMUs are averaged into one at their weighted centre.")
-    out.text(r"With the turn rate $\boldsymbol{\omega}_m$ and the acceleration $\mathbf{a}_m$ "
-             "that the IMU measures:")  # fmt: skip
+    out.text(r"With the turn rate $\boldsymbol{\omega}_{m,b}$ and the acceleration "
+             r"$\mathbf{a}_{m,b}$ that the IMU measures, in the axes of the robot:")  # fmt: skip
+    try:
+        turn_rate_b, accel_b = _corrected(layout)
+        blocks = error_dynamics(layout)
+    except symbolic.TraceError as e:
+        out.text(f"The formula of the IMU cannot be shown: {_prose(e)}.")
+        return [("C_wb", imu.noise[0]), ("velocity_w", imu.noise[1])]
+    turn, turn_plain = LATEX(turn_rate_b), PLAIN(turn_rate_b)
+    accel, accel_plain = (_Writer(plain)(accel_b, _Writer.POWER) for plain in (False, True))
     out.math(
         [
-            (r"\dot{\mathbf{C}} &= \mathbf{C} \left[\boldsymbol{\omega}_m - "
-             r"\mathbf{b}_\omega\right]_\times", "dC/dt = C [ω_m - b_ω]×"),
-            (r"\dot{\mathbf{v}} &= \mathbf{C} \left(\mathbf{a}_m - \mathbf{b}_a\right) "
-             r"+ \mathbf{g}",
-             "dv/dt = C (a_m - b_a) + g"),
-            (r"\dot{\mathbf{p}} &= \mathbf{v}", "dp/dt = v"),
+            (rf"\dot{{\mathbf{{C}}}}_{{wb}} &= \mathbf{{C}}_{{wb}} \left[{turn}\right]_\times",
+             f"dC_wb/dt = C_wb [{turn_plain}]×"),
+            (rf"\dot{{\mathbf{{v}}}}_w &= \mathbf{{C}}_{{wb}} {accel} + \mathbf{{g}}_w",
+             f"dv_w/dt = C_wb {accel_plain} + g_w"),
+            (r"\dot{\mathbf{p}}_w &= \mathbf{v}_w", "dp_w/dt = v_w"),
         ]
     )  # fmt: skip
-    _matrix(out, layout, error_dynamics(True))
-    values = [("rotation", imu.noise[0]), ("velocity", imu.noise[1]),
-              ("gyro_bias", imu.bias_walk[0]), ("accel_bias", imu.bias_walk[1])]  # fmt: skip
-    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
-    _noise(out, rows, walks, layout, robot.fades)
+    _matrix(out, layout, blocks)
+    _say_what_J_is(out, blocks.values())
+    return [("C_wb", imu.noise[0]), ("velocity_w", imu.noise[1])]
 
 
-def _coasting_motion(out, robot, layout, imu, walks):
+def _coasting_motion(out, robot, layout, imu):
     out.heading("Motion: carries on as before")
     out.text("There is no IMU, so the robot is assumed to keep its speed and turn rate:")
     out.math(
         [
-            (r"\dot{\mathbf{C}} &= \mathbf{C} \left[\boldsymbol{\omega}\right]_\times",
-             "dC/dt = C [ω]×"),
-            (r"\dot{\mathbf{v}} &= \mathbf{C} \left[\boldsymbol{\omega}\right]_\times "
-             r"\mathbf{C}^\top \mathbf{v}", "dv/dt = C [ω]× Cᵀ v"),
-            (r"\dot{\mathbf{p}} &= \mathbf{v}", "dp/dt = v"),
-            (r"\dot{\boldsymbol{\omega}} &= \mathbf{0}", "dω/dt = 0"),
+            (r"\dot{\mathbf{C}}_{wb} &= \mathbf{C}_{wb} \left[\boldsymbol{\omega}_b\right]_\times",
+             "dC_wb/dt = C_wb [ω_b]×"),
+            (r"\dot{\mathbf{v}}_w &= \mathbf{C}_{wb} \left[\boldsymbol{\omega}_b\right]_\times "
+             r"\mathbf{C}_{wb}^\top \mathbf{v}_w", "dv_w/dt = C_wb [ω_b]× C_wbᵀ v_w"),
+            (r"\dot{\mathbf{p}}_w &= \mathbf{v}_w", "dp_w/dt = v_w"),
+            (r"\dot{\boldsymbol{\omega}}_b &= \mathbf{0}", "dω_b/dt = 0"),
         ]
     )  # fmt: skip
-    _matrix(out, layout, error_dynamics(False))
-    c = robot.coasting
-    values = [("velocity", c.accel_noise), ("angular_velocity", c.turn_noise)]
-    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in values]
-    _noise(out, rows, walks, layout, robot.fades)
+    _matrix(out, layout, error_dynamics(layout))
+    return [("velocity_w", robot.coasting.accel_noise)]
 
 
 def _angles(R) -> str:
@@ -714,6 +765,18 @@ def _angles(R) -> str:
     return ", ".join(f"{a + 0.0:g}°" for a in best)
 
 
+def _contains(e, op) -> bool:
+    return e.op == op or any(_contains(a, op) for a in e.args)
+
+
+def _say_what_J_is(out, matrices):
+    if any(_contains(M, "compare") for M in matrices):
+        out.text("A comparison in brackets is 1 where it is true, and 0 otherwise.")
+    if any(_contains(M, "turn_jacobian") for M in matrices):
+        out.text(r"$\mathbf{J}(\boldsymbol{\theta})$ is the left Jacobian of the turn "
+                 r"$\boldsymbol{\theta}$. For small turns it is about $\mathbf{I}$.")  # fmt: skip
+
+
 def _parameters(e, found=None) -> dict:
     found = {} if found is None else found
     if e.op == "param" or e.op == "const" and isinstance(e.data, tuple):
@@ -721,6 +784,28 @@ def _parameters(e, found=None) -> dict:
     for a in e.args:
         _parameters(a, found)
     return found
+
+
+def _blocks(h) -> dict:
+    """The parts of H. TooLong if nobody wants to read them."""
+    blocks = {k: expand(M) for k, M in symbolic.derivative(h).items()}
+    if max(symbolic.length(e) for e in (h, *blocks.values())) > 1000:
+        raise symbolic.TooLong("it is very long")
+    return blocks
+
+
+def _formulas(h, blocks, layout) -> list:
+    aliases = _aliases(h)
+    lines = [(f"{tex} &= {LATEX(e)}", f"{plain} = {PLAIN(e)}") for e, (tex, plain) in aliases]
+    aliases = {e.key: names for e, names in aliases}
+    latex, text = _Writer(aliases=aliases), _Writer(True, aliases)
+    lines.append((rf"h(\mathbf{{x}}) &= {latex(h)}", f"h(x) = {text(h)}"))
+    for name in sorted(blocks, key=lambda n: layout[n].start):
+        size = layout[name].stop - layout[name].start
+        M = blocks[name]
+        lines.append((rf"\mathbf{{H}}_{{{symbol(name, size=size)}}} &= {latex(M)}",
+                      f"H[{symbol(name, True)}] = {text(M)}"))  # fmt: skip
+    return lines if blocks else [*lines, (r"\mathbf{H} &= \mathbf{0}", "H = 0")]
 
 
 def _correction(out, sensor, layout, topic):
@@ -734,40 +819,51 @@ def _correction(out, sensor, layout, topic):
         out.text(f"This is knowledge without a message, applied every {every:g} s.")
     placed, from_tf = _placed(sensor)
     try:
-        h = symbolic.record(placed, layout, origin=np.zeros(3))
-        blocks = {k: expand(M) for k, M in symbolic.derivative(h).items()}
-    except symbolic.TraceError as e:
-        out.text(f"The formula cannot be shown: {_prose(e)}.")
-        out.text("The sensor works, with a numeric derivative.")
+        cases = symbolic.cases(placed, layout, origin_b=np.zeros(3))
+        cases = [(decisions, h, _blocks(h)) for decisions, h in cases]
+    except symbolic.TooLong as e:
+        out.text(f"The formula is not shown, because {e}. The sensor works all the same.")
         out.math([_measurement_noise(sensor)])
         return
-    aliases = _aliases(h)
-    lines = [(f"{tex} &= {LATEX(e)}", f"{plain} = {PLAIN(e)}") for e, (tex, plain) in aliases]
-    aliases = {e.key: names for e, names in aliases}
-    latex, text = _Writer(aliases=aliases), _Writer(True, aliases)
-    lines.append((rf"h(\mathbf{{x}}) &= {latex(h)}", f"h(x) = {text(h)}"))
-    for name in sorted(blocks, key=lambda n: layout[n].start):
-        size = layout[name].stop - layout[name].start
-        M = blocks[name]
-        lines.append((rf"\mathbf{{H}}_{{{symbol(name, size=size)}}} &= {latex(M)}",
-                      f"H[{symbol(name, True)}] = {text(M)}"))  # fmt: skip
-    out.math([*lines, _measurement_noise(sensor)])
-    unseen = [f"${symbol(n)}$" for n, M in blocks.items() if is_zero(M)]
+    except symbolic.TraceError as e:
+        out.text(f"The formula cannot be shown: {_prose(e)}.")
+        out.text("The sensor works, with a numeric derivative where this happens.")
+        out.math([_measurement_noise(sensor)])
+        return
+    if len(cases) > 1:
+        out.text("The function decides from the state, so there is a formula for each case.")
+    for decisions, h, blocks in cases:
+        lines = _formulas(h, blocks, layout)
+        if decisions:
+            true = [c if so else symbolic.opposite(c) for c, so in decisions]
+            tex = r" \text{ and } ".join(map(LATEX.condition, true))
+            plain = " and ".join(map(PLAIN.condition, true))
+            lines.insert(0, (rf"&\text{{If }} {tex}\text{{:}}", f"If {plain}:"))
+        out.math(lines if decisions else [*lines, _measurement_noise(sensor)])
+    if len(cases) > 1:
+        out.math([_measurement_noise(sensor)])
+    _say_what_J_is(out, [M for *_, blocks in cases for M in blocks.values()])
+    unseen = [n for n in layout if any(n in blocks for *_, blocks in cases)
+              and all(is_zero(blocks[n]) for *_, blocks in cases if n in blocks)]  # fmt: skip
     if unseen:
-        out.text(f"It says nothing about {' and '.join(unseen)}: that block is exactly zero.")
-    rows = []
-    for (op, name), value in _parameters(h).items():
+        names = " and ".join(f"${symbol(n)}$" for n in unseen)
+        out.text(f"It says nothing about {names}: that block is exactly zero.")
+    rows, parameters = [], {}
+    for decisions, h, _ in cases:
+        for e in (h, *(c for c, _ in decisions)):
+            _parameters(e, parameters)
+    for (op, name), value in parameters.items():
         if op == "const":
             rows.append([f"${_word(name)}$", "constant", _numbers(value)])
         elif name == "at":
             text = "from TF" if from_tf else f"({', '.join(f'{v:g}' for v in value)}) m"
             rows.append([f"${symbol(name)}$", "mounting position", text])
-        elif name == "R_mount":
+        elif name == "C_bs":
             text = "from TF" if from_tf else _angles(value)
             rows.append([f"${symbol(name)}$", "mounting orientation, as roll, pitch, yaw", text])
         else:
             field = "direction of the earth's field: east, north, up"
-            meaning = field if name == "field" else "parameter"
+            meaning = field if name == "field_w" else "parameter"
             rows.append([f"${symbol(name)}$", meaning, _numbers(value)])
     if rows:
         out.table(["Symbol", "Meaning", "Value"], rows)
@@ -819,12 +915,13 @@ def _update(out, robot):
              "from above:")  # fmt: skip
     out.math(
         [
-            (r"\mathbf{K} &= \mathbf{P} \mathbf{H}^\top \left(\mathbf{H} \mathbf{P} \mathbf{H}^\top"
-             r" + \mathbf{R}\right)^{-1}", "K = P Hᵀ (H P Hᵀ + R)^-1"),
+            (r"\mathbf{K} &= \mathbf{P}_{xx} \mathbf{H}^\top \left("
+             r"\mathbf{H} \mathbf{P}_{xx} \mathbf{H}^\top + \mathbf{R}\right)^{-1}",
+             "K = P_xx Hᵀ (H P_xx Hᵀ + R)^-1"),
             (r"\mathbf{x} &\leftarrow \mathbf{x} \boxplus \mathbf{K} \left(\mathbf{z} - "
              r"h(\mathbf{x})\right)", "x ← x ⊞ K (z - h(x))"),
-            (r"\mathbf{P} &\leftarrow \left(\mathbf{I} - \mathbf{K} \mathbf{H}\right) \mathbf{P}",
-             "P ← (I - K H) P"),
+            (r"\mathbf{P}_{xx} &\leftarrow \left(\mathbf{I} - \mathbf{K} \mathbf{H}\right) "
+             r"\mathbf{P}_{xx}", "P_xx ← (I - K H) P_xx"),
         ]
     )  # fmt: skip
     out.text(r"Here $\boxplus$ applies the errors as defined at the top. The UKF uses $h$ directly "

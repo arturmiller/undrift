@@ -27,7 +27,7 @@ def rexrov(magnetometer=True):
         GPS(f"{NAME}/fix", at=(0, 0, 0.8), frame=LocalFrame(*ZERO)),
     )
     if magnetometer:
-        robot.add(Magnetometer(f"{NAME}/magnetometer", at=(0, 0, 0), field=FIELD))
+        robot.add(Magnetometer(f"{NAME}/magnetometer", at=(0, 0, 0), field=FIELD, bias=0.05))
     return robot
 
 
@@ -60,7 +60,7 @@ if __name__ == "__main__":
         for magnetometer in (True, False):
             track = replay(rexrov(magnetometer), bag, start, filter)
             path = np.array([np.interp(track.t, true[:, 0], true[:, i]) for i in (1, 2, 3)]).T
-            error = np.linalg.norm(track.position - path, axis=1)[track.t > 20]
+            error = np.linalg.norm(track.position_w - path, axis=1)[track.t > 20]
             print(
                 f"{filter}, {'with' if magnetometer else 'without'} magnetometer: "
                 f"{np.sqrt(np.mean(error**2)):.2f} m RMS after 20 s, {error.max():.2f} m at most"

@@ -24,14 +24,91 @@ rover = Robot(
 track = rover.run(messages, start)  # position, orientation, velocity, and how sure they are
 ```
 
-- **Any robot, any sensor.** Cars, boats, underwater vehicles. A sensor of your own is a function of one line.
-- **No matrices to fill in.** undrift derives the equations and [shows them to you](docs/guide.md#the-equations). It can
-  even [find the noise](docs/guide.md#let-undrift-find-the-noise) of your sensors in a recording.
+- **Any robot, any sensor.** Cars, boats, underwater vehicles. A sensor of your own is
+  [one formula](#a-sensor-of-your-own-is-one-formula).
+- **Any filter.** EKF, UKF and particles are built in, and [your own](#a-filter-of-your-own-is-a-small-class) is a small class.
+- **No matrices to fill in.** undrift derives the equations and
+  [shows them to you](docs/guide.md#the-equations).
 - **It notices trouble.** Outliers, stuck sensors and GPS that jumps are left out, and undrift tells you.
+- **Late messages and constant errors.** A late reading goes where it belongs in time, and the filter can
+  estimate errors that stay, such as a bias.
 - **Easy to install.** Python and NumPy, nothing else. [ROS 2](ros/undrift_ros/README.md) if you like.
 
 On 42 km of real drives across a campus, a cheap GPS was off by 10 m on average, and undrift by
 5 to 6 m. [All results](docs/results.md)
+
+## A sensor of your own is one formula
+
+undrift does not know your sensor? Say what it should measure. This is a radio beacon that tells how far away it is:
+
+```python
+import numpy as np
+
+from undrift import Sensor
+
+
+class Distance(Sensor):
+    dim = 1  # one value
+    noise = 0.1  # metres
+
+    @staticmethod
+    def h(x, at, beacon_w=(20.0, 5.0, 1.0)):
+        return np.linalg.norm(x.position_w(at) - beacon_w)
+
+
+rover.add(Distance("/beacon", at=(0.5, 0.0, 1.2)))
+```
+
+That is all. The derivative, the mounting position, late messages, outliers, all filters and ROS 2 work as they do for the
+built-in sensors. `print(rover.explain())` shows what undrift has made of it, with the derivative **H**:
+
+```
+Distance: /beacon
+-----------------
+    d = p_w + C_wb r_b - beacon_w
+    h(x) = ‖d‖
+    H[C_wb] = -dᵀ/‖d‖ [C_wb r_b]×
+    H[p_w] = dᵀ/‖d‖
+    R = 0.1²
+```
+
+## A filter of your own is a small class
+
+A filter never sees a sensor type, so each one works with all sensors. Write `predict` and `expect`, or change only
+what you do not like. This EKF trusts a reading less, the more surprising it is:
+
+```python
+from undrift import EKF
+
+
+class Careful(EKF):
+    def correct(self, x, P_xx, expected, z, R):
+        error = z - expected.z
+        surprise = error @ np.linalg.solve(expected.P_zz + R, error) / len(z)  # about 1 is normal
+        return super().correct(x, P_xx, expected, z, R * max(1.0, surprise))
+
+
+track = rover.run(messages, start, filter=Careful())
+```
+
+[Tutorial 3](tutorials/3-filter.md#make-your-own) shows when that helps, and what it costs.
+
+## Why not something else?
+
+Others can do parts of this, some of them better. We found none that has all of it:
+
+| | A sensor of your own | A filter of your own | Ready for a robot |
+|---|---|---|---|
+| **undrift** | one formula in Python | a class in Python | yes, with ROS 2 |
+| robot_localization | no, four message types | no | yes, with ROS 2 |
+| FusionCore | not documented | no | yes, with ROS 2 |
+| fuse | a plugin in C++ | a plugin in C++ | yes, with ROS 2 |
+| navlie | one formula in Python | a class in Python | made for prototypes |
+| MATLAB `insEKF` | one formula in MATLAB | no, but a motion model | generates C code, paid |
+
+*Ready for a robot* means that it runs live, with real sensors and their messages. undrift is slower than C++ and much
+younger than robot_localization. [The whole comparison](docs/comparison.md) has more libraries, sources, and
+when to take which.
 
 ## Install
 
@@ -52,8 +129,9 @@ pip install git+https://github.com/arturmiller/undrift
 
 ## Read more
 
-- **[Papers](papers/README.md)**: the idea behind undrift, and an experiment on real drives. Both are drafts.
 - **[Guide](docs/guide.md)**: everything undrift can do, and its [limits](docs/guide.md#known-limits).
+- **[Coordinate systems](docs/coordinate_systems.md)**: world, robot and sensor, the signs of all angles, and how to convert from NED.
+- **[Comparison](docs/comparison.md)**: undrift next to other libraries, and when to take which.
 - **[Glossary](docs/glossary.md)**: all symbols and terms, from *bias* to *yaw*.
 
 undrift is young. It was tested in simulation and on recordings of one real robot, and

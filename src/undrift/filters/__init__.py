@@ -1,4 +1,4 @@
-"""Interchangeable filters. They see plus, minus and functions, never a sensor type.
+"""Interchangeable filters. They see plus, minus and functions, never which sensor it is.
 
 There is one file for each, and ``base`` holds what they share.
 
@@ -10,6 +10,9 @@ that can be. It gets four functions to work with, which take one state or many a
 
 ``x.plus(d)`` adds a small change, ``x.minus(y)`` is the difference. ``x.plus(D)`` with a matrix
 gives many states, one for each row of D.
+
+The types say the shapes for one state, see :mod:`undrift.arrays`. The particle filter gives an EKF
+all particles at once, and then each array has one more axis in front.
 """
 
 from .base import Expected, Filter

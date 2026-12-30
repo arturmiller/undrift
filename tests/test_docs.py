@@ -11,8 +11,9 @@ import undrift
 from undrift import Start, sim
 
 ROOT = Path(__file__).parent.parent
-PAGES = [ROOT / "README.md", ROOT / "docs/guide.md", *sorted((ROOT / "tutorials").glob("*.md"))]
-ALL = [p for folder in ("", "docs", "tutorials", "papers", "papers/*", "examples/*", "examples/*/*",
+PAGES = [ROOT / "README.md", ROOT / "docs/guide.md", ROOT / "docs/coordinate_systems.md",
+         *sorted((ROOT / "tutorials").glob("*.md"))]  # fmt: skip
+ALL = [p for folder in ("", "docs", "tutorials", "examples/*", "examples/*/*",
                         "ros/*") for p in ROOT.glob(f"{folder}/*.md".lstrip("/"))]  # fmt: skip
 
 
@@ -32,14 +33,20 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     names = run(page)
     printed = capsys.readouterr().out
+    if name(page) == "README.md":
+        shown = re.search(r"```\n(Distance: /beacon\n.*?)```", page.read_text("utf-8"), re.S)
+        assert shown.group(1) in str(names["rover"].explain())
+    if page.name == "coordinate_systems.md":
+        shown = re.findall(r"```\n((?:v_w|yaw).*?)```", page.read_text("utf-8"), re.S)
+        assert printed == "".join(shown)
     if page.name == "1-install.md":
         assert "Error: 0.20 m" in printed
     if page.name == "2-sensor.md":
-        assert "yaw: 20 degrees\ndifference: 30 degrees\nTrue\n" in printed
+        assert "yaw: 20 degrees\ndifference: 30 degrees\n[ 5.  5. 10.]\n" in printed
         errors = [float(e) for e in re.findall(r": +([\d.]+) m\n", printed)]
         np.testing.assert_allclose(errors, [15.1, 3.7, 0.7], atol=0.11)
-        assert "H[p] = dᵀ/‖d‖" in printed
-        assert names["direction"]("/x").dim == 2
+        assert "H[p_w] = dᵀ/‖d‖" in printed
+        assert names["Direction"]("/x").dim == 2
     if page.name == "3-filter.md":
         errors = [float(e) for e in re.findall(r"([\d.]+) m\n", printed)]
         assert errors[3] > 10  # the EKF starts in the wrong direction and stays lost
@@ -56,13 +63,16 @@ def test_tutorial_covers_all(kind, page):
     bases = (undrift.sensors.Mounted, undrift.Filter)
     built_in = [n for n, c in vars(getattr(undrift, kind)).items()
                 if isinstance(c, type) and issubclass(c, bases)
-                and n not in ("Mounted", "Sensor", "Filter")]  # fmt: skip
+                and n not in ("Mounted", "Sensor", "InertialUnit", "Filter")]  # fmt: skip
     text = (ROOT / "tutorials" / page).read_text(encoding="utf-8")
     missing = [n for n in built_in if f"\n## {n}\n" not in text]
     assert built_in and not missing
 
 
-@pytest.mark.parametrize("page", [*PAGES, ROOT / "docs/rexrov_equations.md"], ids=name)
+FORMULAS = [*PAGES, ROOT / "docs/glossary.md", ROOT / "docs/rexrov_equations.md"]
+
+
+@pytest.mark.parametrize("page", FORMULAS, ids=name)
 def test_github_can_show_the_formulas(page):
     """It reads the inside of plain dollars as Markdown, but not that of ```math and $`...`$."""
     text = page.read_text(encoding="utf-8")
@@ -100,6 +110,34 @@ def test_quoted_code_is_the_real_one(page, source, quote):
         at = lines.index(line, at) if skipping else at
         assert lines[at] == line
         at, skipping = at + 1, False
+
+
+def functions_without_types(code):
+    """Names of the functions that do not say what goes in and what comes out."""
+    for f in ast.walk(ast.parse(code)):
+        if isinstance(f, ast.FunctionDef):
+            a = f.args
+            given = [*a.posonlyargs, *a.args, *a.kwonlyargs, *filter(None, (a.vararg, a.kwarg))]
+            untyped = [p for p in given if p.annotation is None and p.arg not in ("self", "cls")]
+            if untyped or f.returns is None:
+                yield f.name
+
+
+PACKAGE = ROOT / "src/undrift"
+TYPED = [*PACKAGE.glob("sensors/*.py"), *PACKAGE.glob("filters/*.py")]
+TYPED += [PACKAGE / f"{n}.py" for n in ("state", "motion", "parts")]
+
+
+@pytest.mark.parametrize("path", TYPED, ids=name)
+def test_functions_say_their_types(path):
+    assert not list(functions_without_types(path.read_text(encoding="utf-8")))
+
+
+@pytest.mark.parametrize("page", ["2-sensor.md", "3-filter.md"])
+def test_functions_in_tutorials_say_their_types(page):
+    text = (ROOT / "tutorials" / page).read_text(encoding="utf-8")
+    blocks = re.findall(r"```py(?:thon)?\n(.*?)```", text, re.S)
+    assert not [f for block in blocks for f in functions_without_types(block)]
 
 
 def anchors(text):

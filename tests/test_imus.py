@@ -28,8 +28,8 @@ def test_average_is_an_imu_at_the_weighted_centre():
         IMU("/c", at=(0.0, -1.0, -0.4), accel_noise=1e-3, gyro_noise=1e-3),
     ]
     virtual = VirtualIMU(imus)
-    clean = [truth.imu(imu.at, imu.R_mount) for imu in imus]
-    expected = truth.imu(virtual.setup.center, np.eye(3))
+    clean = [truth.imu(imu.at, imu.C_bs) for imu in imus]
+    expected = truth.imu(virtual.setup.at, np.eye(3))
     checked = 0
     for i in range(100, len(truth.t) - 100, 10):
         for imu, z in zip(imus, clean, strict=True):
@@ -52,18 +52,18 @@ def test_different_rates_and_offsets():
     assert all(isinstance(r, Reading) for r in readings)
     np.testing.assert_allclose(np.diff([r.t for r in readings]), 0.005)
     gyro = np.array([r.value[:3] for r in readings])
-    true = truth.gyro[truth.index([r.t for r in readings])]
+    true = truth.gyro_b[truth.index([r.t for r in readings])]
     assert np.abs(np.mean(gyro - true, axis=0)).max() < 5e-3  # only the bias is left
 
 
 def test_move_origin_there_and_back():
     x = rover().estimator(Start(velocity=(1, 2, 3))).x
     x = x.plus(np.random.default_rng(0).normal(size=15) * 0.3)
-    x.gyro = np.array([0.2, -0.4, 0.6])
+    x.gyro_b = np.array([0.2, -0.4, 0.6])
     point = np.array([1.0, -2.0, 0.5])
     y, *_ = move_origin(x, np.eye(15), point)
-    np.testing.assert_allclose(y.position, x.position)
-    np.testing.assert_allclose(y.velocity, x.velocity)
+    np.testing.assert_allclose(y.position_w(), x.position_w())
+    np.testing.assert_allclose(y.velocity_w(), x.velocity_w())
     # The covariance follows the same map as the state.
     T = np.empty((15, 15))
     for i, d in enumerate(np.eye(15) * 1e-5):
@@ -110,5 +110,5 @@ def test_imu_that_never_starts():
     truth = sim.rover_drive(10)
     robot = rover(IMU_FRONT, IMU_REAR)
     track = drive(robot, truth, ROVER_RATES, 0, available={FRONT: lambda t, x: False})
-    np.testing.assert_allclose(track.estimates[-1].x.origin, IMU_REAR.at)
+    np.testing.assert_allclose(track.estimates[-1].x.origin_b, IMU_REAR.at)
     assert track.t[0] < 0.2

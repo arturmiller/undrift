@@ -11,9 +11,10 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .arrays import ArrayM, ArrayMxM, ArrayNxN
 from .filters import EKF, UKF, Particles
 from .motion import CoastingMotion, StrapdownMotion
-from .sensors import Learned
+from .parts import layout_of, values_of
 from .sensors.virtual_imu import Change, VirtualIMU
 from .smoother import Corrected, Predicted, Replaced
 from .state import State, move_origin, rotation_from_rpy, skew, so3_exp  # noqa: F401
@@ -25,19 +26,19 @@ FILTERS = {"ekf": EKF, "ukf": UKF, "particles": Particles}
 
 
 class Estimate(NamedTuple):
-    """The state at one time. ``P`` belongs to ``x.minus``, which refers to ``x.origin``."""
+    """The state at one time. ``P_xx`` belongs to ``x.minus``, which refers to ``x.origin_b``."""
 
     t: float
     x: State
-    P: np.ndarray
+    P_xx: ArrayNxN
 
 
 class _Correction(NamedTuple):
     t: float
     order: int  # of arrival, decides between corrections at the same time
     topic: str
-    z: np.ndarray
-    R: np.ndarray
+    z: ArrayM
+    R: ArrayMxM
 
 
 def _covariance(x, variances):
@@ -47,28 +48,8 @@ def _covariance(x, variances):
     of both plus a velocity error.
     """
     T = np.eye(x.dim)
-    T[x.layout["velocity"], 0:3] = skew(x["velocity"])
+    T[x.layout["velocity_w"], 0:3] = skew(x["velocity_w"])
     return T * variances @ T.T
-
-
-def add_learned(layout, n, robot):
-    """Append what the sensors learn.
-
-    Returns the new layout, the standard deviations, and for the whole state the
-    random walks and the rates at which errors fade.
-    """
-    layout = dict(layout)
-    learned, walks, fades = [np.zeros(0)], [np.zeros(n)], [np.zeros(n)]
-    for sensor in robot.sensors.values():
-        for name, values in sensor.learns.items():
-            values = Learned(*values)
-            sigma = np.atleast_1d(np.asarray(values.std, dtype=float))
-            layout[f"{sensor.topic} {name}"] = slice(n, n + len(sigma))
-            learned.append(sigma)
-            walks.append(np.broadcast_to(np.asarray(values.walk, dtype=float), len(sigma)))
-            fades.append(np.full(len(sigma), 1.0 / values.lasts))
-            n += len(sigma)
-    return layout, learned, np.concatenate(walks), np.concatenate(fades)
 
 
 class _Estimator:
@@ -76,9 +57,12 @@ class _Estimator:
 
     Both keep the last ``max_delay`` seconds. If a correction arrives late, they
     go back to the state before it and repeat everything since then.
+
+    ``motion`` is what predicts, the IMUs or :class:`~undrift.Coasting`. Like the sensors
+    it brings parts of the state.
     """
 
-    def __init__(self, robot, start, filter, max_delay):
+    def __init__(self, robot, motion, start, filter, max_delay):
         self.robot = robot
         self.filter = FILTERS[filter]() if isinstance(filter, str) else filter
         self.start = start
@@ -87,29 +71,29 @@ class _Estimator:
         self.late_messages = 0  # those that came too late to be used
         self.events = []
         self.recording = None  # a smoother.Recording if the track is to be smoothed later
+        self.layout = layout_of([motion, *robot.sensors.values()])
+        self._use(motion)
         self._order = count()
         self._watch = Watch(robot.sensors, robot.patience, self.report)
         self._next = {s.topic: -np.inf for s in robot.sensors.values() if hasattr(s, "every")}
 
-    def _start(self, layout, extra_std, gyro=None):
+    def _use(self, motion):
+        """Take over the uncertainties of what motion and sensors bring."""
+        owners = [motion, *self.robot.sensors.values()]
+        self._brought_std, self._drift, fades = values_of(self.layout, owners)
+        self._fades = fades if np.any(fades) else None
+
+    def _start(self, gyro_b=None):
         """State and covariance at ``base_link`` for the start guess."""
         s = self.start
-        layout, learned, self._walk, fades = add_learned(layout, 9 + 3 * len(extra_std), self.robot)
-        n = max(part.stop for part in layout.values())
-        self._fades = fades if np.any(fades) else None  # of the errors that the sensors learn
-        std = np.concatenate(
-            [
-                np.radians([s.tilt_std_deg, s.tilt_std_deg, s.yaw_std_deg]),
-                np.repeat([s.velocity_std, s.position_std, *extra_std], 3),
-                *learned,
-            ]
-        )
-        vector = np.concatenate([s.velocity, s.position, np.zeros(n - 9)])
+        std = self._brought_std.copy()
+        std[0:3] = np.radians([s.tilt_std_deg, s.tilt_std_deg, s.yaw_std_deg])
+        std[3:6], std[6:9] = s.velocity_std, s.position_std
         x = State(
             rotation_from_rpy(*np.radians([s.roll_deg, s.pitch_deg, s.yaw_deg])),
-            vector,
-            layout,
-            gyro,
+            np.concatenate([s.velocity, s.position, np.zeros(len(std) - 9)]),
+            self.layout,
+            gyro_b,
         )
         return x, _covariance(x, std**2)
 
@@ -122,29 +106,29 @@ class _Estimator:
         return _Correction(message.t, next(self._order), message.topic, *reading)
 
     def _correct(self, sensor, z, R):
-        judged = self._watch.judge(self.t, sensor, self.x, self.P, z, R, self.filter.expect)
+        judged = self._watch.judge(self.t, sensor, self.x, self.P_xx, z, R, self.filter.expect)
         if judged is not None:
-            P, expected = judged
-            if P is not self.P:  # less sure than before, but the same state
-                self._record(Replaced(self.t, self.P, self.x, P))
-            self.P = P
+            P_xx, expected = judged
+            if P_xx is not self.P_xx:  # less sure than before, but the same state
+                self._record(Replaced(self.t, self.P_xx, self.x, P_xx))
+            self.P_xx = P_xx
             self._record(Corrected(expected, z, R))
-            self.x, self.P = self.filter.correct(self.x, P, expected, z, R)
+            self.x, self.P_xx = self.filter.correct(self.x, P_xx, expected, z, R)
 
     def _record(self, what):
         if self.recording is not None and self.t is not None:
-            self.recording.add(self.x, self.P, what)
+            self.recording.add(self.x, self.P_xx, what)
 
-    def _predict(self, motion, noise, t, gyro=None):
-        self._record(Predicted(self.t, motion, noise, gyro))
-        self.x, self.P = self.filter.predict(self.x, self.P, motion, noise(self.x))
+    def _predict(self, motion, noise, t, gyro_b=None):
+        self._record(Predicted(self.t, motion, noise, gyro_b))
+        self.x, self.P_xx = self.filter.predict(self.x, self.P_xx, motion, noise(self.x))
         self.t = t
 
     def _estimate(self) -> Estimate:
         x = self.x
         if x.cloud is not None:  # too large to keep for each estimate
-            x = State(x.rotation, x.vector, x.layout, x.gyro, x.origin)
-        return Estimate(self.t, x, self.P)
+            x = State(x.C_wb, x.vector, x.layout, x.gyro_b, x.origin_b)
+        return Estimate(self.t, x, self.P_xx)
 
     def _apply_knowledge(self):
         """Things like no side slip, which come from no message."""
@@ -184,17 +168,9 @@ class Estimator(_Estimator):
     in time if they are late.
     """
 
-    LAYOUT = {
-        "rotation": slice(0, 3),
-        "velocity": slice(3, 6),
-        "position": slice(6, 9),
-        "gyro_bias": slice(9, 12),
-        "accel_bias": slice(12, 15),
-    }
-
     def __init__(self, robot, start, filter="ekf", max_delay=1.0):
-        super().__init__(robot, start, filter, max_delay)
         self.imus = VirtualIMU(robot.imus.values())
+        super().__init__(robot, self.imus.setup, start, filter, max_delay)
         self._reading = self._previous = None  # of the virtual IMU
         self._now = -np.inf
         self._silent = False
@@ -203,10 +179,14 @@ class Estimator(_Estimator):
         self._history = deque()  # (IMU item, what the state was before it)
         self._begin(np.zeros(3))
 
-    def _begin(self, gyro):
-        self._imu = self.imus.setup
-        x, P = self._start(self.LAYOUT, self._imu.bias, gyro)
-        self.x, self.P, _ = move_origin(x, P, self._imu.center)
+    def _begin(self, gyro_b):
+        self._use(self.imus.setup)
+        x, P_xx = self._start(gyro_b)
+        self.x, self.P_xx, _ = move_origin(x, P_xx, self._imu.at)
+
+    def _use(self, imu):
+        self._imu = imu
+        super()._use(imu)
 
     def process(self, message) -> list[Estimate]:
         """Take one message. Returns the new estimates, usually one per IMU reading."""
@@ -253,7 +233,9 @@ class Estimator(_Estimator):
             items.append(item)
             if before[0] <= correction.t + SAME_TIME:
                 break
-        self.t, self.x, self.P, self._previous, self._reading, known, self._imu = before
+        self.t, self.x, self.P_xx, self._previous, self._reading, known, imu = before
+        if imu is not self._imu:
+            self._use(imu)
         self._recall(known)
         while self._done and self._done[-1].t > self.t + SAME_TIME:
             heapq.heappush(self._waiting, self._done.pop())
@@ -264,7 +246,7 @@ class Estimator(_Estimator):
         """Process an IMU reading, or a change of the IMUs, and remember how to undo it."""
         if self.t is not None:
             self._correct_until(self.t)
-            before = (self.t, self.x, self.P, self._previous, self._reading, self._memory())
+            before = (self.t, self.x, self.P_xx, self._previous, self._reading, self._memory())
             self._history.append((item, (*before, self._imu)))
             oldest = self.t - self.max_delay
             while len(self._history) > 1 and self._history[1][1][0] <= oldest:
@@ -315,44 +297,39 @@ class Estimator(_Estimator):
     def _advance(self, t):
         dt = t - self.t
         if dt > 0:
-            q = self._walk**2 * dt
+            q = self._drift**2 * dt
             q[0:3], q[3:6] = (self._imu.noise**2 + self._shock()) * dt
-            q[9:12], q[12:15] = self._imu.bias_walk**2 * dt
             motion = StrapdownMotion(self._imu_at(0.5 * (self.t + t)), dt, self._fades)
             self._predict(motion, partial(_covariance, variances=q), t, self._imu_at(t)[:3])
         self.x = self.x.with_gyro(self._imu_at(t)[:3])
 
     def _change_imus(self, change):
         """Express the same estimate for the new set of IMUs."""
-        self._imu = change.setup
-        x, P, T = move_origin(self.x, self.P, self._imu.center)
+        self._use(change.setup)
+        x, P_xx, T = move_origin(self.x, self.P_xx, self._imu.at)
         vector = x.vector.copy()
-        vector[6:12] += change.bias_step
-        P[range(9, 15), range(9, 15)] += change.bias_variance
-        x = State(x.rotation, vector, x.layout, change.value[:3], x.origin)
-        self._record(Replaced(self.t, self.P @ T.T, x, P))
-        self.x, self.P = x, P
+        for name, (step, variance) in change.steps.items():
+            if name in x.layout:
+                where = np.r_[x.layout[name]]
+                vector[where - 3] += step
+                P_xx[where, where] += variance
+        x = State(x.C_wb, vector, x.layout, change.value[:3], x.origin_b)
+        self._record(Replaced(self.t, self.P_xx @ T.T, x, P_xx))
+        self.x, self.P_xx = x, P_xx
         self._reading = (change.t, change.value)
 
 
 class CoastingEstimator(_Estimator):
     """For robots without an IMU: between messages the robot carries on as before."""
 
-    LAYOUT = {
-        "rotation": slice(0, 3),
-        "velocity": slice(3, 6),
-        "position": slice(6, 9),
-        "angular_velocity": slice(9, 12),
-    }
-
     def __init__(self, robot, start, filter="ekf", max_delay=1.0):
-        super().__init__(robot, start, filter, max_delay)
+        super().__init__(robot, robot.coasting, start, filter, max_delay)
         if not any(s.gives_level for s in robot.sensors.values()):
             raise ValueError(
                 "Without an IMU nothing tells roll and pitch. Add an IMU, FlatGround(), "
                 "or your own sensor with gives_level=True."
             )
-        self.x, self.P = self._start(self.LAYOUT, [robot.coasting.turn_std])
+        self.x, self.P_xx = self._start()
         self._history = deque()  # (correction, what the state was before it)
 
     def process(self, message) -> list[Estimate]:
@@ -365,7 +342,7 @@ class CoastingEstimator(_Estimator):
         elif self._history[0][0].t <= correction.t + SAME_TIME:
             repeat = [correction]
             while self._history[-1][0].t > correction.t + SAME_TIME:
-                item, (self.t, self.x, self.P, known) = self._history.pop()
+                item, (self.t, self.x, self.P_xx, known) = self._history.pop()
                 self._recall(known)
                 repeat.append(item)
             for c in sorted(repeat):
@@ -376,7 +353,7 @@ class CoastingEstimator(_Estimator):
         return [self._estimate()]
 
     def _take(self, correction):
-        self._history.append((correction, (self.t, self.x, self.P, self._memory())))
+        self._history.append((correction, (self.t, self.x, self.P_xx, self._memory())))
         while self._history[0][0].t < correction.t - self.max_delay:
             self._history.popleft()
         if self.t is None:
@@ -390,18 +367,19 @@ class CoastingEstimator(_Estimator):
         if dt <= 0:
             return
         motion = CoastingMotion(dt, self._fades)
-        self._predict(motion, lambda x: self._noise(motion(x).rotation, dt), t)
+        self._predict(motion, lambda x: self._noise(motion(x).C_wb, dt), t)
 
-    def _noise(self, R, dt):
+    def _noise(self, C_wb, dt):
         """Random changes of speed and turn rate, and what they do to position and rotation."""
         c, eye = self.robot.coasting, np.eye(3)
-        rot, vel, pos, omega = (slice(i, i + 3) for i in (0, 3, 6, 9))
-        Q = np.diag(self._walk**2 * dt)
+        rot, vel, pos, omega = (
+            self.layout[k] for k in ("C_wb", "velocity_w", "position_w", c.angular_velocity_b.key)
+        )
+        Q = np.diag(self._drift**2 * dt)
         Q[vel, vel] = c.accel_noise**2 * dt * eye
         Q[pos, pos] = c.accel_noise**2 * dt**3 / 3 * eye
         Q[pos, vel] = Q[vel, pos] = c.accel_noise**2 * dt**2 / 2 * eye
-        Q[omega, omega] = c.turn_noise**2 * dt * eye
         Q[rot, rot] = c.turn_noise**2 * dt**3 / 3 * eye
-        Q[rot, omega] = c.turn_noise**2 * dt**2 / 2 * R
+        Q[rot, omega] = c.turn_noise**2 * dt**2 / 2 * C_wb
         Q[omega, rot] = Q[rot, omega].T
         return Q

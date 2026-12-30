@@ -37,4 +37,4 @@ def test_replay(tmp_path):
     start = sim.uncertain_start(truth)
     a, b = robot.run(messages, start), replay(robot, tmp_path / "bag", start)
     assert len(a.estimates) == len(b.estimates)
-    np.testing.assert_allclose(a.position, b.position, atol=1e-6)
+    np.testing.assert_allclose(a.position_w, b.position_w, atol=1e-6)

@@ -50,7 +50,7 @@ SENSORS = {
     "GPS": GPS("/fix", at=(0.0, 0.0, 0.3)),
     "DVL": DVL("/dvl", at=(0.0, 0.0, -0.2), rpy_deg=(180, 0, 0)),
     "Depth": Depth("/depth", at=(-0.3, 0.0, 0.1)),
-    "Magnetometer": Magnetometer("/mag", at=(0.2, 0.0, 0.1), field=FIELD),
+    "Magnetometer": Magnetometer("/mag", at=(0.2, 0.0, 0.1), field=FIELD, bias=0.05),
 }
 ```
 

@@ -6,23 +6,20 @@ from typing import NamedTuple
 
 import numpy as np
 
-from ..state import rotate
+from ..arrays import ArrayK, ArrayKxN, ArrayM, ArrayMxM, ArrayNxM, ArrayNxN
+from ..motion import Motion
+from ..state import State, flip, times
 
 
 class Expected(NamedTuple):
     """What a sensor should measure in the current state, and how sure that is."""
 
-    z: np.ndarray
-    spread: np.ndarray  # covariance of z, without the noise of the sensor
-    cross: np.ndarray  # covariance between the state and z
+    z: ArrayM
+    P_zz: ArrayMxM  # covariance of z, without the noise of the sensor
+    P_xz: ArrayNxM  # covariance between the state and z
 
 
-def flip(M):
-    """The transpose of a matrix, or of each of many."""
-    return M.T if M.ndim == 2 else np.swapaxes(M, -1, -2)
-
-
-def mean(states, weights, guess):
+def mean(states: State, weights: ArrayK | float, guess: State) -> tuple[State, ArrayKxN]:
     """The mean of many states, and how much each one differs from it."""
     D = states.minus(guess)
     weights = np.broadcast_to(weights, len(D))
@@ -35,8 +32,8 @@ def mean(states, weights, guess):
 class Filter:
     """Subclasses provide two methods.
 
-    - ``predict(x, P, motion, Q)`` returns state and covariance after the motion.
-    - ``expect(x, P, sensor)`` returns an :class:`Expected`.
+    - ``predict(x, P_xx, motion, Q)`` returns state and covariance after the motion.
+    - ``expect(x, P_xx, sensor)`` returns an :class:`Expected`.
 
     The rest follows from that. ``correct`` can be replaced as well. What else a filter
     wants to remember belongs in ``x.cloud`` and not in the filter itself, because
@@ -45,12 +42,14 @@ class Filter:
 
     smooths = True  # gives the same result if repeated, which the smoother needs
 
-    def correct(self, x, P, expected, z, R):
-        S = expected.spread + R
-        K = flip(np.linalg.solve(S, flip(expected.cross)))
-        P_new = P - K @ S @ flip(K)
-        return x.plus(rotate(K, z - expected.z)), 0.5 * (P_new + flip(P_new))
+    def correct(
+        self, x: State, P_xx: ArrayNxN, expected: Expected, z: ArrayM, R: ArrayMxM
+    ) -> tuple[State, ArrayNxN]:
+        S = expected.P_zz + R
+        K = flip(np.linalg.solve(S, flip(expected.P_xz)))
+        P_xx_new = P_xx - K @ S @ flip(K)
+        return x.plus(times(K, z - expected.z)), 0.5 * (P_xx_new + flip(P_xx_new))
 
-    def cross(self, x, P, motion, after):
+    def cross(self, x: State, P_xx: ArrayNxN, motion: Motion, after: State) -> ArrayNxN:
         """Covariance between the state before and after ``motion``, only for smoothing."""
-        return P @ motion.jacobian(x).T
+        return P_xx @ motion.jacobian(x).T

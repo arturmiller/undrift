@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import numpy as np
-
+from ..arrays import Array2
+from ..state import State
 from .base import Sensor
 
 
@@ -16,13 +16,9 @@ class FlatGround(Sensor):
 
     dim = 2
     noise = 0.04
-    needs_mount = False
+    every = 0.5
     gives_level = True
 
-    def __init__(self, noise=None, every=0.5):
-        super().__init__("flat_ground", noise=noise)
-        self.every = every
-        self.value = np.zeros(self.dim)
-
-    def expected(self, x):
-        return x.rotation[2, :2]  # the forward and left axes point neither up nor down
+    @staticmethod
+    def h(x: State) -> Array2:
+        return x.C_wb[2, :2]  # the forward and left axes point neither up nor down

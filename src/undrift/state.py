@@ -5,8 +5,16 @@ near singularities. The filters therefore only use ``plus`` (state + small
 vector) and ``minus`` (difference of two states as a small vector). See
 Hertzberg et al., https://arxiv.org/abs/1107.1119.
 
-World frame: x east, y north, z up. Body frame: x forward, y left, z up, with
-its zero point at ``base_link``.
+The end of a name says in which axes a vector is given:
+
+- ``_w``, world: x east, y north, z up.
+- ``_b``, body, which is the robot: x forward, y left, z up, zero point at ``base_link``.
+- ``_s``, sensor: the axes of the device itself.
+
+A rotation has two of them. ``C_wb`` turns a vector from b to w, so equal letters meet:
+``v_w = C_wb @ v_b``. Its transpose goes the other way: ``v_b = C_wb.T @ v_w``. The same holds for
+``C_bs``, how a sensor is mounted. Positions such as ``at`` are those of a point on the robot, in b.
+
 Units: metres, seconds, radians.
 """
 
@@ -15,9 +23,13 @@ from __future__ import annotations
 from math import atan2, cos, sin, sqrt
 
 import numpy as np
+from numpy.typing import ArrayLike
+
+from .arrays import Array3, Array3x3, ArrayMxN, ArrayNxN
+from .parts import Vector
 
 
-def skew(w) -> np.ndarray:
+def skew(w: np.ndarray) -> np.ndarray:
     """Matrix K such that ``K @ r == cross(w, r)``."""
     if hasattr(w, "skew"):  # a symbol instead of numbers, see symbolic.py
         return w.skew()
@@ -27,25 +39,30 @@ def skew(w) -> np.ndarray:
     return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
 
 
-def rotate(R, v) -> np.ndarray:
-    """``R @ v``, also for many rotations, many vectors, or both."""
-    return R @ v if v.ndim == 1 else (R @ v[..., None])[..., 0]
+def times(M: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """``M @ v``, also for many matrices, many vectors, or both."""
+    return M @ v if v.ndim == 1 else (M @ v[..., None])[..., 0]
 
 
-def _skew_many(w) -> np.ndarray:
+def flip(M: np.ndarray) -> np.ndarray:
+    """The transpose of a matrix, or of each of many."""
+    return M.T if M.ndim == 2 else np.swapaxes(M, -1, -2)
+
+
+def _skew_many(w: np.ndarray) -> np.ndarray:
     K = np.zeros((*w.shape, 3))
     K[..., 2, 1], K[..., 0, 2], K[..., 1, 0] = w[..., 0], w[..., 1], w[..., 2]
     return K - np.swapaxes(K, -1, -2)
 
 
-def _exp_many(w) -> np.ndarray:
+def _exp_many(w: np.ndarray) -> np.ndarray:
     angle = np.sqrt(np.sum(w * w, axis=-1))[..., None, None]
     K = _skew_many(w)
     # sinc(a / pi) is sin(a) / a, without the trouble at zero
     return np.eye(3) + np.sinc(angle / np.pi) * K + 0.5 * np.sinc(angle / 2 / np.pi) ** 2 * K @ K
 
 
-def _log_many(R) -> np.ndarray:
+def _log_many(R: np.ndarray) -> np.ndarray:
     c = 0.5 * (np.trace(R, axis1=-2, axis2=-1) - 1.0)
     v = 0.5 * (R[:, [2, 0, 1], [1, 2, 0]] - R[:, [1, 2, 0], [2, 0, 1]])
     s = np.sqrt(np.sum(v * v, axis=-1))
@@ -56,18 +73,31 @@ def _log_many(R) -> np.ndarray:
     return w
 
 
-def so3_exp(w) -> np.ndarray:
-    """Rotation matrix for a rotation vector."""
+def so3_exp(w: np.ndarray) -> np.ndarray:
+    """Rotation matrix for a rotation vector, a turn around it by its length in radians."""
+    if hasattr(w, "turn"):  # a symbol instead of numbers, see symbolic.py
+        return w.turn()
     if w.ndim > 1:
         return _exp_many(w)
     angle = sqrt(float(w @ w))
+    if angle == 0.0:
+        return np.eye(3)
     K = skew(w)
     if angle < 1e-6:
         return np.eye(3) + K + 0.5 * K @ K
     return np.eye(3) + sin(angle) / angle * K + (1.0 - cos(angle)) / angle**2 * (K @ K)
 
 
-def so3_log(R) -> np.ndarray:
+def turn_jacobian(w: np.ndarray) -> np.ndarray:
+    """J such that ``so3_exp(w + d)`` is about ``so3_exp(J @ d) @ so3_exp(w)``."""
+    angle = np.sqrt(np.sum(w * w, axis=-1))[..., None, None]
+    K, small = skew(w), angle < 1e-3
+    second = (1 - np.sinc(angle / np.pi)) / np.where(small, 1.0, angle) ** 2
+    second = np.where(small, 1 / 6, second)
+    return np.eye(3) + 0.5 * np.sinc(angle / 2 / np.pi) ** 2 * K + second * K @ K
+
+
+def so3_log(R: np.ndarray) -> np.ndarray:
     """Rotation vector for a rotation matrix, inverse of :func:`so3_exp`."""
     if R.ndim > 2:
         return _log_many(R)
@@ -85,7 +115,7 @@ def so3_log(R) -> np.ndarray:
     return angle / s * v
 
 
-def rotation_from_rpy(roll, pitch, yaw) -> np.ndarray:
+def rotation_from_rpy(roll: float, pitch: float, yaw: float) -> Array3x3:
     """Body-to-world rotation from roll, pitch and yaw in radians."""
     cr, sr, cp, sp, cy, sy = cos(roll), sin(roll), cos(pitch), sin(pitch), cos(yaw), sin(yaw)
     return np.array(
@@ -97,16 +127,14 @@ def rotation_from_rpy(roll, pitch, yaw) -> np.ndarray:
     )
 
 
-class State:
-    """Orientation, velocity and position, plus whatever the sensors add.
+class BaseState:
+    """What is estimated, and nothing else: the x of the formulas, with its two operators.
 
-    From the outside, position and velocity are those of ``base_link``. Inside,
-    ``vector`` holds them for ``origin``, a point fixed to the body that suits
-    the filter better (with IMUs: their weighted centre).
+    ``vector`` holds everything except the orientation: velocity, position, then what else
+    there is, such as biases.
 
-    The error vector used by ``plus`` and ``minus`` is ordered: rotation (world
-    frame), velocity, position, then the extra blocks. ``layout`` maps names to
-    slices of that vector.
+    The error vector used by ``plus`` and ``minus`` is ordered: rotation, velocity,
+    position, all three in the world frame, then the rest of ``vector``.
 
     Turning the state also turns its velocity. A velocity sensor on the robot
     cannot see that joint turn, so its Jacobian for the rotation is exactly zero
@@ -118,100 +146,136 @@ class State:
     that work with samples need this, because one by one would be slow.
     """
 
-    __slots__ = ("rotation", "vector", "layout", "gyro", "origin", "cloud")
+    __slots__ = ("C_wb", "vector")
 
-    def __init__(self, rotation, vector, layout, gyro=None, origin=None):
-        self.rotation = rotation  # from the body to the world frame
+    def __init__(self, C_wb: np.ndarray, vector: np.ndarray) -> None:
+        self.C_wb = C_wb  # from the body to the world frame
         self.vector = vector  # everything except the rotation
-        self.layout = layout
-        self.gyro = np.zeros(3) if gyro is None else gyro  # last raw gyro reading
-        self.origin = np.zeros(3) if origin is None else origin
-        self.cloud = None  # what a filter wants to keep besides x and P
 
     @property
     def dim(self) -> int:
         return 3 + self.vector.shape[-1]
 
-    def with_gyro(self, gyro) -> State:
-        x = State(self.rotation, self.vector, self.layout, gyro, self.origin)
+    def plus(self, d: np.ndarray) -> BaseState:
+        E = so3_exp(d[..., :3])
+        vector = self.vector + d[..., 3:]
+        vector[..., 0:3] = times(E, self.vector[..., 0:3]) + d[..., 3:6]
+        return BaseState(E @ self.C_wb, vector)
+
+    def minus(self, other: BaseState) -> np.ndarray:
+        E = self.C_wb @ flip(other.C_wb)
+        d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
+        d[..., 3:6] = self.vector[..., 0:3] - times(E, other.vector[..., 0:3])
+        return d
+
+
+class State(BaseState):
+    """What sensors and users see as ``x``: a ``BaseState`` and what is known besides it.
+
+    None of the following is estimated, so ``plus`` only passes it on:
+
+    - ``layout`` maps names to slices of the error vector, see :mod:`undrift.parts`.
+    - ``gyro_b`` is the last raw gyro reading.
+    - ``origin_b`` is the point fixed to the body whose velocity and position are in ``vector``.
+      It is one that suits the filter (with IMUs: their weighted centre). From the outside,
+      position and velocity are those of ``base_link``.
+    """
+
+    __slots__ = ("layout", "gyro_b", "origin_b", "cloud")
+
+    def __init__(
+        self,
+        C_wb: np.ndarray,
+        vector: np.ndarray,
+        layout: dict[str, slice],
+        gyro_b: Array3 | None = None,
+        origin_b: Array3 | None = None,
+    ) -> None:
+        super().__init__(C_wb, vector)
+        self.layout = layout
+        self.gyro_b = np.zeros(3) if gyro_b is None else gyro_b
+        self.origin_b = np.zeros(3) if origin_b is None else origin_b
+        self.cloud = None  # what a filter wants to keep besides x and P_xx
+
+    def with_gyro(self, gyro_b: Array3) -> State:
+        x = State(self.C_wb, self.vector, self.layout, gyro_b, self.origin_b)
         x.cloud = self.cloud
         return x
 
-    def pick(self, i) -> State:
+    def pick(self, i: int | np.ndarray) -> State:
         """One of many states, or several of them."""
-        return State(self.rotation[i], self.vector[i], self.layout, self.gyro, self.origin)
+        return State(self.C_wb[i], self.vector[i], self.layout, self.gyro_b, self.origin_b)
 
-    def __getitem__(self, name) -> np.ndarray:
+    def __getitem__(self, part: str | Vector) -> np.ndarray:
+        """A part of the state, by its name or as the ``Vector`` that a sensor brings.
+
+        The latter is zero if it is switched off or its sensor is not on this robot.
+        """
+        name = getattr(part, "key", part)
+        if name is not part and name not in self.layout:
+            return np.zeros(part.size)
         s = self.layout[name]
         return self.vector[..., s.start - 3 : s.stop - 3]
 
     @property
-    def velocity(self) -> np.ndarray:
-        """Velocity of ``base_link`` in the world frame."""
-        return self.rotation @ self.velocity_at(np.zeros(3))
-
-    @property
-    def position(self) -> np.ndarray:
-        """Position of ``base_link`` in the world frame."""
-        return self.position_at(np.zeros(3))
-
-    @property
     def yaw(self) -> float:
-        return float(np.arctan2(self.rotation[1, 0], self.rotation[0, 0]))
+        return float(np.arctan2(self.C_wb[1, 0], self.C_wb[0, 0]))
 
     @property
-    def angular_velocity(self) -> np.ndarray:
-        """Angular velocity in the body frame, estimated or from the gyro without its bias."""
-        if "angular_velocity" in self.layout:
-            return self["angular_velocity"]
-        return self.gyro - self["gyro_bias"] if "gyro_bias" in self.layout else self.gyro
+    def angular_velocity_b(self) -> Array3:
+        """Angular velocity in the body frame, estimated or from the gyro without its errors."""
+        if "angular_velocity_b" in self.layout:
+            return self["angular_velocity_b"]
+        imu = getattr(self.layout, "imu", None)
+        return self.gyro_b if imu is None else imu.turn_rate_b(self)
 
-    def angular_velocity_jacobian(self) -> np.ndarray:
+    def angular_velocity_b_jacobian(self) -> ArrayMxN:
         J = np.zeros((3, self.dim))
-        if "angular_velocity" in self.layout:
-            J[:, self.layout["angular_velocity"]] = np.eye(3)
-        elif "gyro_bias" in self.layout:
-            J[:, self.layout["gyro_bias"]] = -np.eye(3)
+        imu = getattr(self.layout, "imu", None)
+        if "angular_velocity_b" in self.layout:
+            J[:, self.layout["angular_velocity_b"]] = np.eye(3)
+        elif imu is not None:
+            J = imu.derivative(self, self.gyro_b, np.zeros(3))[:3]
         return J
 
-    def position_at(self, point) -> np.ndarray:
-        """World position of a point fixed to the body, given relative to ``base_link``."""
-        return self["position"] + self.rotation @ (point - self.origin)
+    def position_w(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> Array3:
+        """Position in the world frame of a point fixed to the body, or of ``base_link``.
 
-    def velocity_at(self, point) -> np.ndarray:
-        """Body-frame velocity of a point fixed to the body."""
-        return self.rotation.T @ self["velocity"] + skew(self.angular_velocity) @ (
-            point - self.origin
-        )
+        ``at`` is the point in the body frame, relative to ``base_link``.
+        """
+        return self["position_w"] + self.C_wb @ (at - self.origin_b)
 
-    def plus(self, d) -> State:
-        turn = so3_exp(d[..., :3])
-        vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = rotate(turn, self.vector[..., 0:3]) + d[..., 3:6]
-        return State(turn @ self.rotation, vector, self.layout, self.gyro, self.origin)
+    def velocity_w(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> Array3:
+        """Velocity in the world frame of a point fixed to the body, or of ``base_link``."""
+        return self.C_wb @ self.velocity_b(at)
 
-    def minus(self, other) -> np.ndarray:
-        turn = self.rotation @ np.swapaxes(other.rotation, -1, -2)
-        d = np.concatenate([so3_log(turn), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self.vector[..., 0:3] - rotate(turn, other.vector[..., 0:3])
-        return d
+    def velocity_b(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> Array3:
+        """Velocity in the body frame of a point fixed to the body, or of ``base_link``."""
+        lever_b = at - self.origin_b
+        return self.C_wb.T @ self["velocity_w"] + skew(self.angular_velocity_b) @ lever_b
+
+    def plus(self, d: np.ndarray) -> State:
+        x = super().plus(d)
+        return State(x.C_wb, x.vector, self.layout, self.gyro_b, self.origin_b)
 
 
-def eyes(x) -> np.ndarray:
+def eyes(x: BaseState) -> np.ndarray:
     """An identity matrix as large as the state, or one for each of many states."""
     if x.vector.ndim == 1:
         return np.eye(x.dim)
     return np.tile(np.eye(x.dim), (len(x.vector), 1, 1))
 
 
-def move_origin(x, P, origin):
+def move_origin(
+    x: State, P_xx: ArrayNxN, origin_b: ArrayLike
+) -> tuple[State, ArrayNxN, ArrayNxN]:
     """The same estimate for another point of the body, and the Jacobian of this change."""
-    origin = np.asarray(origin, dtype=float)
-    offset = origin - x.origin
+    origin_b = np.asarray(origin_b, dtype=float)
+    offset_b = origin_b - x.origin_b
     vector = x.vector.copy()
-    vector[0:3] = x.rotation @ x.velocity_at(origin)
-    vector[3:6] = x.position_at(origin)
+    vector[0:3] = x.C_wb @ x.velocity_b(origin_b)
+    vector[3:6] = x.position_w(origin_b)
     T = np.eye(x.dim)
-    T[3:6] -= x.rotation @ skew(offset) @ x.angular_velocity_jacobian()
-    T[6:9, 0:3] = -skew(x.rotation @ offset)
-    return State(x.rotation, vector, x.layout, x.gyro, origin), T @ P @ T.T, T
+    T[3:6] -= x.C_wb @ skew(offset_b) @ x.angular_velocity_b_jacobian()
+    T[6:9, 0:3] = -skew(x.C_wb @ offset_b)
+    return State(x.C_wb, vector, x.layout, x.gyro_b, origin_b), T @ P_xx @ T.T, T

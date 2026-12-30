@@ -13,20 +13,21 @@ import matplotlib.pyplot as plt
 import numpy as np
 from plotting import COLORS, GRID, INK, MUTED
 
-from undrift import GPS, IMU, Depth, NoSideSlip, Robot, Start, Wheels, sensor, sim
+from undrift import GPS, IMU, Depth, NoSideSlip, Robot, Sensor, Start, Wheels, sim
 
-BEACONS = np.array([[20.0, 5.0, 1.0], [-30.0, 60.0, 2.0], [40.0, 80.0, 1.0]])
+BEACONS_W = np.array([[20.0, 5.0, 1.0], [-30.0, 60.0, 2.0], [40.0, 80.0, 1.0]])
 RATES = {"/fix": 1, "/odom": 20, "/height": 1, "/beacon0": 1, "/beacon1": 1, "/beacon2": 1}
 
 
-def beacon(i):
-    place = BEACONS[i]
+class Beacon(Sensor):
+    """How far away it is."""
 
-    @sensor(dim=1, noise=0.3)
-    def distance(x):
-        return np.linalg.norm(x.position - place)
+    dim = 1
+    noise = 0.3
 
-    return distance(f"/beacon{i}")
+    @staticmethod
+    def h(x, place_w=(0.0, 0.0, 0.0)):
+        return np.linalg.norm(x.position_w() - place_w)
 
 
 def rover(*others):
@@ -35,15 +36,18 @@ def rover(*others):
 
 
 with_gps = rover(GPS("/fix", at=(0.6, 0.0, 0.8)))
-with_beacons = rover(Depth("/height", at=(0, 0, 0)), *(beacon(i) for i in range(3)))
+beacons = (Beacon(f"/beacon{i}", place_w=place_w) for i, place_w in enumerate(BEACONS_W))
+with_beacons = rover(Depth("/height", at=(0, 0, 0)), *beacons)
 
 
 def lost(truth, seed, place):
     """A start with any heading, and with an error of ``place`` metres."""
     random = np.random.default_rng([seed, 1])
-    position = truth.position[0] + random.normal(size=3) * [place, place, 1.0]
+    position_w = truth.position_w[0] + random.normal(size=3) * [place, place, 1.0]
     heading = float(random.uniform(-180, 180))
-    return Start(tuple(position), heading, position_std=place, yaw_std_deg=100.0, velocity_std=2.0)
+    return Start(
+        tuple(position_w), heading, position_std=place, yaw_std_deg=100.0, velocity_std=2.0
+    )
 
 
 CASES = {
@@ -71,16 +75,16 @@ def figure(path, seed=1000):
     estimator = with_beacons.estimator(lost(truth, seed, 30.0), "particles")
     clouds, filter, seen = [], estimator.filter, []
 
-    def expect(x, P, sensor):
+    def expect(x, P_xx, sensor):
         seen.append(sensor.topic)
-        return type(filter).expect(filter, x, P, sensor)
+        return type(filter).expect(filter, x, P_xx, sensor)
 
-    def correct(x, P, *others):
-        x, P = type(filter).correct(filter, x, P, *others)
+    def correct(x, P_xx, *others):
+        x, P_xx = type(filter).correct(filter, x, P_xx, *others)
         if "beacon" in seen[-1] and x.cloud:
             particles = x.cloud.x
-            clouds.append((particles.position_at(np.zeros(3)), particles.rotation[:, :, 0]))
-        return x, P
+            clouds.append((particles.position_w(), particles.C_wb[:, :, 0]))
+        return x, P_xx
 
     filter.expect, filter.correct = expect, correct
     for message in messages:
@@ -92,8 +96,8 @@ def figure(path, seed=1000):
     titles = ("First beacon", "Second beacon", "Third beacon")
     for k, (axes, (p, d)) in enumerate(zip(all_axes, clouds[:3], strict=True)):
         axes.quiver(*p.T[:2], *d.T[:2], color=COLORS[0], scale=18, width=0.006, label="Particles")
-        axes.plot(*BEACONS[: k + 1].T[:2], "^", color=INK, ms=7, label="Beacons")
-        axes.plot(*truth.position[0][:2], "x", color=COLORS[1], ms=10, mew=2.5, label="Robot")
+        axes.plot(*BEACONS_W[: k + 1].T[:2], "^", color=INK, ms=7, label="Beacons")
+        axes.plot(*truth.position_w[0][:2], "x", color=COLORS[1], ms=10, mew=2.5, label="Robot")
         axes.set(aspect="equal", xlabel="East (m)", xlim=(-50, 65), ylim=(-40, 90))
         axes.set_title(titles[k], loc="left", fontsize=10)
         axes.grid(color=GRID, lw=0.8)

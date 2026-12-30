@@ -119,7 +119,7 @@ def test_gps_that_stays_elsewhere_is_followed_in_the_end():
         "/fix is ignored, it jumped",
         "/fix has disagreed for 24 s, following it now",
     ]
-    assert np.linalg.norm(track.position[-1] - TRUTH.position[-1] - offset) < 1.5
+    assert np.linalg.norm(track.position_w[-1] - TRUTH.position_w[-1] - offset) < 1.5
 
 
 def test_hard_manoeuvres_without_imu_are_no_faults():
@@ -155,7 +155,7 @@ def test_going_back_in_time_gives_the_same_verdicts():
         late.process(b)
     assert late.events == on_time.events
     assert len(late.events) == 2
-    np.testing.assert_allclose(late.x.position, on_time.x.position, atol=1e-7)
+    np.testing.assert_allclose(late.x.position_w(), on_time.x.position_w(), atol=1e-7)
 
 
 def test_values_that_are_no_numbers_are_skipped():
@@ -168,4 +168,4 @@ def test_values_that_are_no_numbers_are_skipped():
         messages = sim.with_fault(messages, topic, broken)
     messages.insert(500, Message(messages[500].t, "/fix", np.zeros(3), np.full((3, 3), np.nan)))
     track = rover().run(messages, sim.uncertain_start(truth))
-    assert np.all(np.isfinite(track.estimates[-1].P))
+    assert np.all(np.isfinite(track.estimates[-1].P_xx))

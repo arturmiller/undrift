@@ -2,22 +2,21 @@
 
 from __future__ import annotations
 
-import numpy as np
+from ..arrays import Array2, Array3
+from ..state import State
+from .base import Sensor
 
-from .body_velocity import _BodyVelocity
 
-
-class NoSideSlip(_BodyVelocity):
+class NoSideSlip(Sensor):
     """The robot moves neither sideways nor up at this point, usually the rear axle.
 
     This is knowledge rather than a device, so it is applied every ``every`` seconds.
     """
 
     dim = 2
-    axes = (1, 2)
     noise = 0.03
+    every = 0.1
 
-    def __init__(self, at=None, noise=None, every=0.1):
-        super().__init__("no_side_slip", at=at, noise=noise)
-        self.every = every
-        self.value = np.zeros(self.dim)
+    @staticmethod
+    def h(x: State, at: Array3) -> Array2:
+        return x.velocity_b(at)[1:]

@@ -48,7 +48,7 @@ class World(Node):
     def publish_mounts(self):
         imu = IMU("/imu", at=IMU_AT, rpy_deg=IMU_RPY)
         transforms = []
-        for frame, at, R in [("imu", IMU_AT, imu.R_mount), ("gps", (0.6, 0, 0.8), np.eye(3))]:
+        for frame, at, R in [("imu", IMU_AT, imu.C_bs), ("gps", (0.6, 0, 0.8), np.eye(3))]:
             t = TransformStamped()
             t.header.frame_id, t.child_frame_id = "base_link", frame
             v, q = t.transform.translation, t.transform.rotation
@@ -121,6 +121,6 @@ def test_node_follows_the_rover(ros):
     track = known.run(messages, start)
     i = np.searchsorted(track.t, t - 1e-3)
     assert t > 19.9
-    np.testing.assert_allclose([p.x, p.y, p.z], track.position[i], atol=0.1)
+    np.testing.assert_allclose([p.x, p.y, p.z], track.position_w[i], atol=0.1)
     tf = world.buffer.lookup_transform("map", "base_link", Time()).transform.translation
     np.testing.assert_allclose([tf.x, tf.y, tf.z], [p.x, p.y, p.z], atol=0.1)

@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
-from .base import Expected, Filter, flip
+from ..arrays import ArrayNxN
+from ..motion import Motion
+from ..sensors import Sensor
+from ..state import State, flip
+from .base import Expected, Filter
 
 
 class EKF(Filter):
     """Extended Kalman filter: linearize with Jacobians."""
 
-    def predict(self, x, P, motion, Q):
+    def predict(
+        self, x: State, P_xx: ArrayNxN, motion: Motion, Q: ArrayNxN
+    ) -> tuple[State, ArrayNxN]:
         F = motion.jacobian(x)
-        return motion(x), F @ P @ flip(F) + Q
+        return motion(x), F @ P_xx @ flip(F) + Q
 
-    def expect(self, x, P, sensor):
+    def expect(self, x: State, P_xx: ArrayNxN, sensor: Sensor) -> Expected:
         H = sensor.jacobian(x)
-        cross = P @ flip(H)
-        return Expected(sensor(x), H @ cross, cross)
+        P_xz = P_xx @ flip(H)
+        return Expected(sensor(x), H @ P_xz, P_xz)

@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
-from .body_velocity import _BodyVelocity
+from ..arrays import Array1, Array3, Array3x3
+from ..parts import Vector
+from ..state import State, so3_exp
+from .base import Sensor
 
 
-class DVL(_BodyVelocity):
+class DVL(Sensor):
     """Velocity over the sea floor in the sensor frame, from a Doppler velocity log.
 
-    With ``scale`` the filter learns a wrong scale, for example from a wrong speed
-    of sound. 0.02 means that it may be off by 2 percent.
+    The filter can estimate three errors of it. Each is given as how large it may be:
+    ``tilt`` if it is not mounted exactly as ``rpy_deg`` says, in radians, ``scale`` for
+    example for a wrong speed of sound, 0.02 for 2 percent, and ``bias`` in m/s. For all of
+    them it needs another sensor that tells the way, such as GPS.
     """
 
     dim = 3
-    axes = (0, 1, 2)
     noise = 0.02
+    tilt = Vector(3, drift=1e-6)
+    scale = Vector(1, drift=2e-5)
+    bias = Vector(3, drift=1e-4)
 
-    def __init__(self, topic, at=None, rpy_deg=(0.0, 0.0, 0.0), noise=None, scale=0.0):
-        super().__init__(topic, at, rpy_deg, noise)
-        self.learn_scale(scale)
+    @staticmethod
+    def h(
+        x: State, at: Array3, C_bs: Array3x3, tilt: Array3, scale: Array1, bias: Array3
+    ) -> Array3:
+        v_s = C_bs.T @ x.velocity_b(at)
+        return (1 + scale) * (so3_exp(tilt) @ v_s) + bias

@@ -9,9 +9,9 @@ import numpy as np
 
 from .estimator import CoastingEstimator, Estimate, Estimator
 from .explain import Explanation, explain
-from .sensors import IMU, MissingMountError, Sensor
+from .motion import Coasting
+from .sensors import InertialUnit, MissingMountError, Sensor
 from .smoother import Recording, smooth
-from .tune import Tuning, tune
 from .watch import diagnosis
 
 
@@ -30,7 +30,10 @@ class Message(NamedTuple):
 
 @dataclass
 class Start:
-    """Where ``base_link`` starts and how sure we are about it (standard deviations)."""
+    """Where ``base_link`` starts and how sure we are about it (standard deviations).
+
+    ``position`` and ``velocity`` are given in the world frame: east, north, up.
+    """
 
     position: tuple = (0.0, 0.0, 0.0)
     yaw_deg: float = 0.0
@@ -57,8 +60,9 @@ class Track:
         return np.array([e.t for e in self.estimates])
 
     @property
-    def position(self) -> np.ndarray:
-        return np.array([e.x.position for e in self.estimates])
+    def position_w(self) -> np.ndarray:
+        """Of ``base_link`` in the world frame, one row for each time."""
+        return np.array([e.x.position_w() for e in self.estimates])
 
     def diagnosis(self) -> str:
         """Do the assumptions about the sensors hold? Needs no true position."""
@@ -69,23 +73,9 @@ class Track:
         return np.array([e.x.yaw for e in self.estimates])
 
 
-@dataclass
-class Coasting:
-    """How a robot without an IMU moves between messages: on as before, more or less.
-
-    The two values say how fast its speed and turn rate may change, per square
-    root of hertz. Too small and the estimate lags behind quick manoeuvres, too
-    large and it follows the noise of the sensors. The defaults suit slow ground
-    robots.
-    """
-
-    accel_noise: float = 0.5  # m/s^2
-    turn_noise: float = 0.1  # rad/s^2
-    turn_std: float = 0.5  # rad/s, at the start
-
-
 class Robot:
-    """A robot is a list of its sensors. The filter state follows from them.
+    """A robot is a list of its sensors. The filter state follows from them, see
+    :mod:`undrift.parts`.
 
     ``coasting`` matters only without an IMU. Corrections that arrive up to
     ``max_delay`` seconds late are still used. Measurements that do not fit are
@@ -102,11 +92,11 @@ class Robot:
         for s in sensors:
             self.add(s)
 
-    def add(self, sensor: Sensor | IMU) -> Robot:
+    def add(self, sensor: Sensor | InertialUnit) -> Robot:
         sensor.check()
         if sensor.topic in self.sensors or sensor.topic in self.imus:
             raise ValueError(f"Topic '{sensor.topic}' is used twice.")
-        group = self.imus if isinstance(sensor, IMU) else self.sensors
+        group = self.imus if isinstance(sensor, InertialUnit) else self.sensors
         group[sensor.topic] = sensor
         return self
 
@@ -125,14 +115,6 @@ class Robot:
         """
         return explain(self, start)
 
-    def tune(self, messages, start: Start, filter="ekf", **options) -> Tuning:
-        """Find the noise of the sensors from a recording, without a true position.
-
-        ``print`` the result to see the settings, or go on with its ``robot``.
-        This takes some minutes, see :mod:`undrift.tune`.
-        """
-        return tune(self, messages, start, filter, **options)
-
     def run(self, messages, start: Start, filter="ekf") -> Track:
         """Process recorded messages and return the estimated track."""
         return _run(self.estimator(start, filter), messages)
@@ -150,7 +132,7 @@ class Robot:
         track = _run(estimator, messages)
         times, track.estimates = [e.t for e in track.estimates], []
         if times:
-            end = estimator.t, estimator.x, estimator.P
+            end = estimator.t, estimator.x, estimator.P_xx
             for estimate in smooth(estimator.filter, estimator.recording, *end, estimator.report):
                 if times and estimate[0] == times[-1]:
                     track.estimates.append(Estimate(*estimate))

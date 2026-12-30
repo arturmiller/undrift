@@ -3,7 +3,7 @@
 | | You will | Time |
 |---|---|---|
 | [1. Install undrift](1-install.md) | find a simulated rover with a few lines of Python | 5 minutes |
-| [2. Sensors](2-sensor.md) | see how ⊞ and ⊟ make a sensor one function, in the code of all ten, and make your own | 30 minutes |
+| [2. Sensors](2-sensor.md) | see how ⊞ and ⊟ make a sensor one formula, in the code of all ten, and make your own | 30 minutes |
 | [3. Filters](3-filter.md) | see the code and the formulas of EKF, UKF and particles, and change one | 30 minutes |
 | [4. Steer an underwater vehicle](4-underwater.md) | drive with the keyboard and see where undrift thinks you are | 5 minutes |
 | [5. Your phone as a robot](5-phone.md) | send its sensors to your computer and watch it move, live | 5 minutes |

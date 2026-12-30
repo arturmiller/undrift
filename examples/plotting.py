@@ -17,10 +17,10 @@ def figure(truth, tracks, fixes, no_gps, title, path, legend=(0.55, 0.5)):
     )
     fig.suptitle(title, x=0.02, ha="left", fontsize=13, fontweight="bold")
     top.plot(*fixes.T[:2], "o", ms=3.5, color="#b5b5b5", mew=0, label="GPS readings")
-    top.plot(*truth.position.T[:2], color=TRUTH, lw=4, alpha=0.25, label="True path")
+    top.plot(*truth.position_w.T[:2], color=TRUTH, lw=4, alpha=0.25, label="True path")
     for (name, track), color in zip(tracks.items(), COLORS, strict=False):
         label = f"{name} ({sim.rms(track, truth):.2f} m RMS)"
-        top.plot(*track.position.T[:2], color=color, lw=1.8, label=label)
+        top.plot(*track.position_w.T[:2], color=color, lw=1.8, label=label)
         err.plot(track.t, sim.position_error(track, truth), color=color, lw=1.8, label=name)
     top.set(aspect="equal", xlabel="East (m)", ylabel="North (m)")
     err.set(xlabel="Time (s)", ylabel="Position error (m)", xlim=(0, truth.t[-1]))

@@ -11,14 +11,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .motion import GRAVITY
+from .motion import GRAVITY_W
+from .parts import CORE, brought_by, declared_in, layout_of, values_of
 from .robot import Message, Start
-from .sensors import Learned
 from .state import State, move_origin, rotation_from_rpy, so3_log
 
 RATE = 2000  # Hz, truth
 IMU_RATE = 200  # Hz, unless given
-LAYOUT = {"rotation": slice(0, 3), "velocity": slice(3, 6), "position": slice(6, 9)}
 
 
 @dataclass
@@ -26,40 +25,41 @@ class Truth:
     """The true motion of ``base_link``, sampled at ``RATE``."""
 
     t: np.ndarray
-    R: np.ndarray
-    velocity: np.ndarray
-    position: np.ndarray
-    gyro: np.ndarray
+    C_wb: np.ndarray
+    velocity_w: np.ndarray
+    position_w: np.ndarray
+    gyro_b: np.ndarray
 
     def index(self, t):
         return np.rint(np.asarray(t) * RATE).astype(int)
 
-    def state(self, t, origin=(0.0, 0.0, 0.0)) -> State:
+    def state(self, t, origin_b=(0.0, 0.0, 0.0)) -> State:
         i = self.index(t)
-        vector = np.concatenate([self.velocity[i], self.position[i]])
-        x = State(self.R[i], vector, LAYOUT, self.gyro[i])
-        return move_origin(x, np.zeros((9, 9)), origin)[0]
+        vector = np.concatenate([self.velocity_w[i], self.position_w[i]])
+        x = State(self.C_wb[i], vector, CORE, self.gyro_b[i])
+        return move_origin(x, np.zeros((9, 9)), origin_b)[0]
 
-    def imu(self, at, R_mount):
+    def imu(self, at, C_bs):
         """What a perfect IMU would measure there, from the path of that very point."""
-        p = self.position + self.R @ at
-        a = np.gradient(np.gradient(p, 1 / RATE, axis=0), 1 / RATE, axis=0)
-        accel = np.einsum("nji,nj->ni", self.R, a - GRAVITY)
-        return np.hstack([self.gyro @ R_mount, accel @ R_mount])
+        p_w = self.position_w + self.C_wb @ at
+        a_w = np.gradient(np.gradient(p_w, 1 / RATE, axis=0), 1 / RATE, axis=0)
+        accel_b = np.einsum("nji,nj->ni", self.C_wb, a_w - GRAVITY_W)
+        return np.hstack([self.gyro_b @ C_bs, accel_b @ C_bs])
 
 
-def truth_from_motion(t, rpy, body_velocity, start=(0.0, 0.0, 0.0)):
-    """Integrate the attitude and body velocity of ``base_link``."""
+def truth_from_motion(t, rpy, velocity_b, start=(0.0, 0.0, 0.0)):
+    """Integrate the attitude and the velocity of ``base_link`` in the body frame."""
     dt = 1 / RATE
-    R = np.array([rotation_from_rpy(*a) for a in rpy])
-    v = np.einsum("nij,nj->ni", R, body_velocity)
-    p = np.zeros_like(v)
-    p[1:] = np.cumsum(0.5 * (v[1:] + v[:-1]) * dt, axis=0)
-    p = p + np.asarray(start)
-    gyro = np.zeros_like(v)
-    gyro[1:-1] = [so3_log(R[i - 1].T @ R[i + 1]) / (2 * dt) for i in range(1, len(t) - 1)]
-    gyro[0], gyro[-1] = gyro[1], gyro[-2]
-    return Truth(t, R, v, p, gyro)
+    C_wb = np.array([rotation_from_rpy(*a) for a in rpy])
+    v_w = np.einsum("nij,nj->ni", C_wb, velocity_b)
+    p_w = np.zeros_like(v_w)
+    p_w[1:] = np.cumsum(0.5 * (v_w[1:] + v_w[:-1]) * dt, axis=0)
+    p_w = p_w + np.asarray(start)
+    gyro_b = np.zeros_like(v_w)
+    turns_b = [so3_log(C_wb[i - 1].T @ C_wb[i + 1]) for i in range(1, len(t) - 1)]
+    gyro_b[1:-1] = np.array(turns_b) / (2 * dt)
+    gyro_b[0], gyro_b[-1] = gyro_b[1], gyro_b[-2]
+    return Truth(t, C_wb, v_w, p_w, gyro_b)
 
 
 def record(robot, truth, rates, seed=0, available=None, delays=None, latency=None) -> list[Message]:
@@ -76,10 +76,16 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
         rng = np.random.default_rng([seed, 2, number])
         rate = rates.get(topic, IMU_RATE)
         k = np.arange(round(delays.get(topic, 0) * RATE), len(truth.t), round(RATE / rate))
-        noise, start, walk = (np.repeat(v, 3) for v in (imu.noise, imu.bias, imu.bias_walk))
-        bias = rng.normal(size=6) * start
-        bias = bias + np.cumsum(rng.normal(size=(len(k), 6)) * walk / np.sqrt(rate), axis=0)
-        z = truth.imu(imu.at, imu.R_mount)[k] + bias
+        noise = np.repeat(imu.noise, 3)
+        errors = [part for part in brought_by(imu) if part.on]
+        start, drift = (
+            np.concatenate([np.zeros(0), *(getattr(p, what) for p in errors)])
+            for what in ("start", "drift")
+        )
+        values = rng.normal(size=len(start)) * start
+        steps = rng.normal(size=(len(k), len(start))) * drift / np.sqrt(rate)
+        values = values + np.cumsum(steps, axis=0)
+        z = with_errors(imu, truth.imu(imu.at, imu.C_bs)[k], errors, values)
         z += rng.normal(size=z.shape) * noise * np.sqrt(rate)
         works = available.get(topic, lambda t, x: True)
         messages += [
@@ -94,24 +100,43 @@ def record(robot, truth, rates, seed=0, available=None, delays=None, latency=Non
         works = available.get(topic, lambda t, x: True)
         std = np.sqrt(np.diag(sensor.R))
         first = round(delays.get(topic, 0) * RATE)
-        layout, errors, walks, kept = dict(LAYOUT), np.zeros(0), np.zeros(0), np.zeros(0)
-        for name, values in sensor.learns.items():
-            sigma, walk, lasts = Learned(*values)
-            n = np.size(sigma)
-            layout[f"{topic} {name}"] = slice(9 + len(errors), 9 + len(errors) + n)
-            errors = np.concatenate([errors, rng.normal(size=n) * sigma])
-            walks = np.concatenate([walks, np.ones(n) * walk / np.sqrt(rates[topic])])
-            kept = np.concatenate([kept, np.full(n, np.exp(-1 / rates[topic] / lasts))])
+        layout = layout_of([sensor])
+        start, drift, fades = (v[9:] for v in values_of(layout, [sensor]))
+        drift, kept = drift / np.sqrt(rates[topic]), np.exp(-fades / rates[topic])
+        errors = rng.normal(size=len(start)) * start
         for i in range(first, len(truth.t), round(RATE / rates[topic])):
             x = truth.state(truth.t[i])
             if len(errors):
-                errors = kept * errors + rng.normal(size=len(errors)) * walks
-                x = State(x.rotation, np.concatenate([x.vector, errors]), layout, x.gyro)
+                errors = kept * errors + rng.normal(size=len(errors)) * drift
+                x = State(x.C_wb, np.concatenate([x.vector, errors]), layout, x.gyro_b)
             if works(truth.t[i], x):
                 z = sensor.expected(x) + rng.normal(size=sensor.dim) * std
                 messages.append(Message(truth.t[i], topic, sensor.message_value(z)))
     latency = latency or {}
     return sorted(messages, key=lambda m: m.t + latency.get(m.topic, 0))  # stable: IMUs first
+
+
+def with_errors(imu, true, errors, values) -> np.ndarray:
+    """What an IMU shows, for each row of true readings and of the values of its errors.
+
+    ``without_errors`` says how to correct a reading. This is the way back, step by step.
+    """
+    if not errors:
+        return true
+    found = true.copy()
+    ends = np.cumsum([p.size for p in errors])[:-1]
+    names = [p.key.rpartition(" ")[2] for p in errors]
+    none = {name: np.zeros(p.size) for name, p in declared_in(type(imu)).items()}
+    for i, row in enumerate(values):
+        now = {**none, **dict(zip(names, np.split(row, ends), strict=True))}
+        for _ in range(20):
+            missing = true[i] - np.concatenate(
+                imu.without_errors(found[i, :3], found[i, 3:], **now)
+            )
+            found[i] += missing
+            if np.abs(missing).max() < 1e-12:
+                break
+    return found
 
 
 def with_fault(messages, topic, change, seed=0) -> list[Message]:
@@ -130,15 +155,15 @@ def uncertain_start(truth, seed=0, **std) -> Start:
     rng = np.random.default_rng([seed, 1])
     s = Start(**std)
     x = truth.state(0)
-    s.position = tuple(x.position + rng.normal(size=3) * s.position_std)
-    s.velocity = tuple(x.velocity + rng.normal(size=3) * s.velocity_std)
+    s.position = tuple(x.position_w() + rng.normal(size=3) * s.position_std)
+    s.velocity = tuple(x.velocity_w() + rng.normal(size=3) * s.velocity_std)
     s.yaw_deg = float(np.degrees(x.yaw) + rng.normal() * s.yaw_std_deg)
     return s
 
 
 def position_error(track, truth) -> np.ndarray:
     """Distance between the estimated and the true position, for every estimate."""
-    return np.linalg.norm(track.position - truth.position[truth.index(track.t)], axis=1)
+    return np.linalg.norm(track.position_w - truth.position_w[truth.index(track.t)], axis=1)
 
 
 def rms(track, truth, after=20.0) -> float:
@@ -150,8 +175,8 @@ def consistency(track, truth, times) -> float:
     values = []
     for i in np.searchsorted(track.t, times):
         e = track.estimates[i]
-        d = State(e.x.rotation, e.x.vector[:6], LAYOUT).minus(truth.state(e.t, e.x.origin))
-        values.append(d @ np.linalg.solve(e.P[:9, :9], d) / 9)
+        d = State(e.x.C_wb, e.x.vector[:6], CORE).minus(truth.state(e.t, e.x.origin_b))
+        values.append(d @ np.linalg.solve(e.P_xx[:9, :9], d) / 9)
     return float(np.mean(values))
 
 
@@ -168,8 +193,8 @@ def rover_drive(duration=180.0) -> Truth:
     pitch = np.radians(2.5) * np.sin(2 * np.pi * t / 17)
     roll = np.radians(2.0) * np.sin(2 * np.pi * t / 11 + 1)
     rpy = np.column_stack([roll, pitch, yaw])
-    body_velocity = np.column_stack([speed, 0 * t, 0 * t])
-    return truth_from_motion(t, rpy, body_velocity)
+    velocity_b = np.column_stack([speed, 0 * t, 0 * t])
+    return truth_from_motion(t, rpy, velocity_b)
 
 
 def auv_dive(duration=300.0) -> Truth:

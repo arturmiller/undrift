@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from undrift import GPS, Message, Robot, Start, Wheels, fading, sim
+from undrift import GPS, Message, Robot, Start, Vector, Wheels, sim
 from undrift.motion import CoastingMotion, StrapdownMotion
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "examples/nclt"))
@@ -30,7 +30,7 @@ def drive():
 
 def test_better_than_gps_and_honest(drive):
     track = nclt.segway().run(drive.messages, drive.start)
-    error = drive.error(track.t, track.position)
+    error = drive.error(track.t, track.position_w)
     fixes = [m for m in drive.messages if m.topic == "/fix" and m.t > 20]
     gps = nclt.rms(drive.error(np.array([m.t for m in fixes]), np.array([m.value for m in fixes])))
     assert nclt.rms(error[track.t > 20]) < 0.85 * gps
@@ -87,7 +87,7 @@ def rover_sensors(**gps):
     )
 
 
-def test_offset_and_scale_are_learned_honestly():
+def test_offset_and_scale_are_estimated_honestly():
     truth = sim.rover_drive(60)
     robot = Robot(*rover_sensors(offset=3.0, offset_lasts=30.0))
     values, scales = [], []
@@ -95,7 +95,7 @@ def test_offset_and_scale_are_learned_honestly():
         messages = sim.record(robot, truth, {"/fix": 1, "/odom": 20}, seed)
         track = robot.run(messages, sim.uncertain_start(truth, seed, velocity_std=0.05))
         values.append(sim.consistency(track, truth, [25, 58]))
-        scales.append(np.sqrt(track.estimates[-1].P[-1, -1]))
+        scales.append(np.sqrt(track.estimates[-1].P_xx[-1, -1]))
     assert 0.5 < np.mean(values) < 1.7
     assert max(scales) < 0.05  # known better than the 0.1 at the start
 
@@ -107,7 +107,7 @@ def test_fading_jacobian_matches_numeric(motion):
         from test_no_imu import rover
 
         robot = rover()
-        robot.sensors["/fix"].learns = {"offset": fading((3.0, 3.0, 6.0), 60.0)}
+        robot.sensors["/fix"].offset = Vector(3, start=(3.0, 3.0, 6.0), lasts=60.0)
     estimator = robot.estimator(Start(velocity=(1, 2, 3), yaw_deg=40))
     x = estimator.x.plus(np.random.default_rng(0).normal(size=estimator.x.dim) * 0.3)
     inputs = (np.array([0.3, -0.2, 0.9, 0.5, 1.0, 9.5]),) if motion is StrapdownMotion else ()

@@ -4,7 +4,7 @@ There is one file for each. ``base`` holds what they share. Several IMUs are com
 ``virtual_imu``.
 """
 
-from .base import Learned, MissingMountError, Mounted, Sensor, fading, sensor
+from .base import InertialUnit, MissingMountError, Mounted, Sensor
 from .compass import Compass
 from .depth import Depth
 from .dvl import DVL
@@ -23,7 +23,7 @@ __all__ = [
     "Compass",
     "Depth",
     "FlatGround",
-    "Learned",
+    "InertialUnit",
     "Magnetometer",
     "MissingMountError",
     "Mounted",
@@ -31,6 +31,4 @@ __all__ = [
     "Pressure",
     "Sensor",
     "Wheels",
-    "fading",
-    "sensor",
 ]

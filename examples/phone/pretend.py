@@ -5,7 +5,7 @@ import numpy as np
 from marker import BACK, CELLS, LENS, NUMBER
 
 from undrift import LocalFrame
-from undrift.motion import GRAVITY
+from undrift.motion import GRAVITY_W
 
 HERE = 48.137, 11.575, 520.0  # latitude, longitude, height
 
@@ -56,7 +56,7 @@ TILTED = np.array([[0, 0.34, -0.94], [-1, 0, 0], [0, 0.94, 0.34]])  # right, up,
 WIDTH = 0.155  # metres
 
 
-def picture(position, rotation, focal=0.82, size=(720, 960), noise=None):
+def picture(position_w, C_wb, focal=0.82, size=(720, 960), noise=None):
     """What the camera sees of the marker, as a JPEG file. Upright, ``size``: width, height."""
     book = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
     cell = 40
@@ -64,8 +64,8 @@ def picture(position, rotation, focal=0.82, size=(720, 960), noise=None):
     page[cell:-cell, cell:-cell] = cv2.aruco.generateImageMarker(book, NUMBER, CELLS * cell)
     n, half = len(page), WIDTH / 2 * (CELLS + 2) / CELLS
     corners = np.array([[-half, half], [half, half], [half, -half], [-half, -half]])
-    there = SCREEN + corners @ TILTED[:, :2].T
-    seen = (there - position - rotation @ LENS) @ rotation @ BACK
+    there_w = SCREEN + corners @ TILTED[:, :2].T
+    seen = (there_w - position_w - C_wb @ LENS) @ C_wb @ BACK
     image = np.full(size[::-1], 90, np.uint8)
     if np.all(seen[:, 2] > 0.05):
         f, middle = focal * max(size), (np.array(size) - 1) / 2
@@ -115,21 +115,21 @@ class Pretended:
     def __init__(self, path=table, seconds=30.0, iphone=False, alpha_is_z=False, gps=False, seed=0):
         rng = np.random.default_rng(seed)
         fine = np.arange(0, seconds, 0.002)
-        position, R = path(fine)  # columns of R: forward, left, up
-        a = np.gradient(np.gradient(position, fine, axis=0), fine, axis=0)
-        body = np.einsum("nji,nj->ni", R, a - GRAVITY)
-        change = np.einsum("nji,njk->nik", R[:-1], R[1:]) / 0.002
-        w = np.stack([change[:, 2, 1], change[:, 0, 2], change[:, 1, 0]], -1)
-        w = np.vstack([w, w[-1:]])
+        position_w, C_wb = path(fine)  # columns of C_wb: forward, left, up
+        a_w = np.gradient(np.gradient(position_w, fine, axis=0), fine, axis=0)
+        accel_b = np.einsum("nji,nj->ni", C_wb, a_w - GRAVITY_W)
+        change = np.einsum("nji,njk->nik", C_wb[:-1], C_wb[1:]) / 0.002
+        w_b = np.stack([change[:, 2, 1], change[:, 0, 2], change[:, 1, 0]], -1)
+        w_b = np.vstack([w_b, w_b[-1:]])
         k = np.arange(0, len(fine), 8)  # 62.5 Hz, like Android
-        self.t, self.position, self.rotation = fine[k], position[k], R[k]
+        self.t, self.position_w, self.C_wb = fine[k], position_w[k], C_wb[k]
 
         def device(v):  # x right, y top, z out of the screen
             return np.stack([-v[:, 1], v[:, 0], v[:, 2]], -1)
 
-        accel = device(body[k]) + rng.normal(0, 0.06, 3) + rng.normal(0, 0.03, (len(k), 3))
+        accel = device(accel_b[k]) + rng.normal(0, 0.06, 3) + rng.normal(0, 0.03, (len(k), 3))
         rates = np.degrees(
-            device(w[k]) + rng.normal(0, 0.003, 3) + rng.normal(0, 0.002, (len(k), 3))
+            device(w_b[k]) + rng.normal(0, 0.003, 3) + rng.normal(0, 0.002, (len(k), 3))
         )
         accel, rates = accel * rng.normal(1, 0.005, 3), rates * rng.normal(1, 0.01, 3)
         accel, rates = np.round(accel, 1), np.round(rates, 1)
@@ -140,7 +140,7 @@ class Pretended:
         self.motion = np.column_stack([self.t, accel, rates])
         self.angles = [
             [t, *_angles(D), not iphone, _compass(D) if iphone else None]
-            for t, D in zip(self.t, _device_rotation(self.rotation), strict=True)
+            for t, D in zip(self.t, _device_rotation(self.C_wb), strict=True)
         ]
         self.gps = self._fixes(rng, seconds) if gps else []
 
@@ -150,10 +150,10 @@ class Pretended:
         for t in np.arange(2.0, seconds - 1, 1.0):
             i = np.searchsorted(self.t, t)
             error = 0.98 * error + rng.normal(0, 0.4, 3)
-            v = (self.position[i + 5] - self.position[i - 5]) / (self.t[i + 5] - self.t[i - 5])
+            v = (self.position_w[i + 5] - self.position_w[i - 5]) / (self.t[i + 5] - self.t[i - 5])
             v = v[:2] + rng.normal(0, 0.15, 2)
             course = np.degrees(np.arctan2(v[0], v[1])) % 360
-            lat, lon, height = frame.to_latlon(self.position[i] + error)
+            lat, lon, height = frame.to_latlon(self.position_w[i] + error)
             rows.append([t, lat, lon, height, 5.0, 8.0, np.hypot(*v), course])
         return rows
 
@@ -162,7 +162,7 @@ class Pretended:
         rng = np.random.default_rng(round(t0 * 1000))
         for t in np.arange(np.ceil(t0 / every), np.ceil(t1 / every)) * every:
             i = np.searchsorted(self.t, t - late)
-            yield t, picture(self.position[i], self.rotation[i], noise=rng)
+            yield t, picture(self.position_w[i], self.C_wb[i], noise=rng)
 
     def news(self, t0, t1):
         """What the phone sends between two times. GPS arrives a second late."""
@@ -178,8 +178,8 @@ class Pretended:
         }
 
 
-def _device_rotation(R):
-    return np.stack([-R[:, :, 1], R[:, :, 0], R[:, :, 2]], -1)
+def _device_rotation(C_wb):
+    return np.stack([-C_wb[:, :, 1], C_wb[:, :, 0], C_wb[:, :, 2]], -1)
 
 
 def _angles(D):

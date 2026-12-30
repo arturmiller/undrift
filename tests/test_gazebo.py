@@ -33,7 +33,7 @@ def test_undrift_knows_where_the_sensors_are(robot):
     for topic, sensor in sensors.items():
         pose = VEHICLE.find(f"link/sensor[@name='{SENSORS[topic]}']/pose").text.split()
         np.testing.assert_allclose(sensor.at, np.array(pose[:3], dtype=float), err_msg=topic)
-        np.testing.assert_allclose(sensor.R_mount, np.eye(3), err_msg=topic)
+        np.testing.assert_allclose(sensor.C_bs, np.eye(3), err_msg=topic)
 
 
 def test_undrift_knows_where_on_earth_it_is(robot):

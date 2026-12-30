@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..arrays import Array1, Array3
+from ..state import State
 from .base import Sensor
 
 
@@ -11,5 +13,6 @@ class Depth(Sensor):
     dim = 1
     noise = 0.05
 
-    def expected(self, x):
-        return -x.position_at(self.at)[2:]
+    @staticmethod
+    def h(x: State, at: Array3) -> Array1:
+        return -x.position_w(at)[2:]
