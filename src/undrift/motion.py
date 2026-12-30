@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .arrays import Array6, ArrayN
 from .parts import Vector
 from .state import State, eyes, flip, skew, so3_exp, times
 
@@ -41,7 +42,7 @@ class Motion:
         """Its derivative, as differences of states before and after the motion."""
         raise NotImplementedError
 
-    def _fade(self, fades: np.ndarray | None) -> None:
+    def _fade(self, fades: ArrayN | None) -> None:
         """``fades`` are the rates per second at which parts of the state go to zero."""
         self.kept = None if fades is None else np.exp(-fades * self.dt)
 
@@ -55,7 +56,7 @@ class Motion:
 class StrapdownMotion(Motion):
     """Strapdown motion of the state's origin with constant IMU readings over ``dt``."""
 
-    def __init__(self, reading: np.ndarray, dt: float, fades: np.ndarray | None = None) -> None:
+    def __init__(self, reading: Array6, dt: float, fades: ArrayN | None = None) -> None:
         self.gyro_b, self.accel_b, self.dt = reading[:3], reading[3:], dt
         self._fade(fades)
 
@@ -93,7 +94,7 @@ class StrapdownMotion(Motion):
 class CoastingMotion(Motion):
     """Constant speed and turn rate, both as seen from the robot, over ``dt``."""
 
-    def __init__(self, dt: float, fades: np.ndarray | None = None) -> None:
+    def __init__(self, dt: float, fades: ArrayN | None = None) -> None:
         self.dt = dt
         self._fade(fades)
 

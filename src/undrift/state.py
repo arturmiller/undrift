@@ -25,6 +25,7 @@ from math import atan2, cos, sin, sqrt
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .arrays import Array3, Array3x3, ArrayMxN, ArrayNxN
 from .parts import Vector
 
 
@@ -114,7 +115,7 @@ def so3_log(R: np.ndarray) -> np.ndarray:
     return angle / s * v
 
 
-def rotation_from_rpy(roll: float, pitch: float, yaw: float) -> np.ndarray:
+def rotation_from_rpy(roll: float, pitch: float, yaw: float) -> Array3x3:
     """Body-to-world rotation from roll, pitch and yaw in radians."""
     cr, sr, cp, sp, cy, sy = cos(roll), sin(roll), cos(pitch), sin(pitch), cos(yaw), sin(yaw)
     return np.array(
@@ -187,8 +188,8 @@ class State(BaseState):
         C_wb: np.ndarray,
         vector: np.ndarray,
         layout: dict[str, slice],
-        gyro_b: np.ndarray | None = None,
-        origin_b: np.ndarray | None = None,
+        gyro_b: Array3 | None = None,
+        origin_b: Array3 | None = None,
     ) -> None:
         super().__init__(C_wb, vector)
         self.layout = layout
@@ -196,7 +197,7 @@ class State(BaseState):
         self.origin_b = np.zeros(3) if origin_b is None else origin_b
         self.cloud = None  # what a filter wants to keep besides x and P_xx
 
-    def with_gyro(self, gyro_b: np.ndarray) -> State:
+    def with_gyro(self, gyro_b: Array3) -> State:
         x = State(self.C_wb, self.vector, self.layout, gyro_b, self.origin_b)
         x.cloud = self.cloud
         return x
@@ -221,14 +222,14 @@ class State(BaseState):
         return float(np.arctan2(self.C_wb[1, 0], self.C_wb[0, 0]))
 
     @property
-    def angular_velocity_b(self) -> np.ndarray:
+    def angular_velocity_b(self) -> Array3:
         """Angular velocity in the body frame, estimated or from the gyro without its errors."""
         if "angular_velocity_b" in self.layout:
             return self["angular_velocity_b"]
         imu = getattr(self.layout, "imu", None)
         return self.gyro_b if imu is None else imu.turn_rate_b(self)
 
-    def angular_velocity_b_jacobian(self) -> np.ndarray:
+    def angular_velocity_b_jacobian(self) -> ArrayMxN:
         J = np.zeros((3, self.dim))
         imu = getattr(self.layout, "imu", None)
         if "angular_velocity_b" in self.layout:
@@ -237,18 +238,18 @@ class State(BaseState):
             J = imu.derivative(self, self.gyro_b, np.zeros(3))[:3]
         return J
 
-    def position_w(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> np.ndarray:
+    def position_w(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> Array3:
         """Position in the world frame of a point fixed to the body, or of ``base_link``.
 
         ``at`` is the point in the body frame, relative to ``base_link``.
         """
         return self["position_w"] + self.C_wb @ (at - self.origin_b)
 
-    def velocity_w(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> np.ndarray:
+    def velocity_w(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> Array3:
         """Velocity in the world frame of a point fixed to the body, or of ``base_link``."""
         return self.C_wb @ self.velocity_b(at)
 
-    def velocity_b(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> np.ndarray:
+    def velocity_b(self, at: ArrayLike = (0.0, 0.0, 0.0)) -> Array3:
         """Velocity in the body frame of a point fixed to the body, or of ``base_link``."""
         lever_b = at - self.origin_b
         return self.C_wb.T @ self["velocity_w"] + skew(self.angular_velocity_b) @ lever_b
@@ -266,8 +267,8 @@ def eyes(x: BaseState) -> np.ndarray:
 
 
 def move_origin(
-    x: State, P_xx: np.ndarray, origin_b: ArrayLike
-) -> tuple[State, np.ndarray, np.ndarray]:
+    x: State, P_xx: ArrayNxN, origin_b: ArrayLike
+) -> tuple[State, ArrayNxN, ArrayNxN]:
     """The same estimate for another point of the body, and the Jacobian of this change."""
     origin_b = np.asarray(origin_b, dtype=float)
     offset_b = origin_b - x.origin_b

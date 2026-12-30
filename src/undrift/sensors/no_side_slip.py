@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import numpy as np
-
+from ..arrays import Array2, Array3
 from ..state import State
 from .base import Sensor
 
@@ -19,5 +18,5 @@ class NoSideSlip(Sensor):
     every = 0.1
 
     @staticmethod
-    def h(x: State, at: np.ndarray) -> np.ndarray:
+    def h(x: State, at: Array3) -> Array2:
         return x.velocity_b(at)[1:]

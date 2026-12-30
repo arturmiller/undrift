@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..arrays import ArrayK, ArrayKxNxN, ArrayM, ArrayMxM, ArrayNxM, ArrayNxN
 from ..motion import Motion
 from ..sensors import Sensor
 from ..state import State, flip, times
@@ -27,18 +28,18 @@ from .ekf import EKF
 class Cloud(NamedTuple):
     """All particles. ``total`` is the covariance of all together, for which they stand."""
 
-    weights: np.ndarray
+    weights: ArrayK
     x: State  # many
-    P_xx: np.ndarray  # one covariance for each
-    total: np.ndarray
+    P_xx: ArrayKxNxN  # one covariance for each
+    total: ArrayNxN
 
 
 class ExpectedByEach(NamedTuple):
     """Like :class:`Expected`, and what each particle expects."""
 
-    z: np.ndarray
-    P_zz: np.ndarray
-    P_xz: np.ndarray
+    z: ArrayM
+    P_zz: ArrayMxM
+    P_xz: ArrayNxM
     each: Expected
     cloud: Cloud
 
@@ -62,8 +63,8 @@ class Particles(EKF):
         self.random = np.random.default_rng(seed)
 
     def predict(
-        self, x: State, P_xx: np.ndarray, motion: Motion, Q: np.ndarray
-    ) -> tuple[State, np.ndarray]:
+        self, x: State, P_xx: ArrayNxN, motion: Motion, Q: ArrayNxN
+    ) -> tuple[State, ArrayNxN]:
         cloud = self._cloud(x, P_xx)
         if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "C_wb"):
             return super().predict(x, P_xx, motion, Q)
@@ -72,7 +73,7 @@ class Particles(EKF):
         return self._together(w, states, covariances, motion(x))
 
     def expect(
-        self, x: State, P_xx: np.ndarray, sensor: Sensor
+        self, x: State, P_xx: ArrayNxN, sensor: Sensor
     ) -> Expected | ExpectedByEach:
         cloud = self._cloud(x, P_xx)
         if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "position_w"):
@@ -98,11 +99,11 @@ class Particles(EKF):
     def correct(
         self,
         x: State,
-        P_xx: np.ndarray,
+        P_xx: ArrayNxN,
         expected: Expected | ExpectedByEach,
-        z: np.ndarray,
-        R: np.ndarray,
-    ) -> tuple[State, np.ndarray]:
+        z: ArrayM,
+        R: ArrayMxM,
+    ) -> tuple[State, ArrayNxN]:
         if not isinstance(expected, ExpectedByEach):  # no particles, an ordinary EKF
             return super().correct(x, P_xx, expected, z, R)
         cloud, each = expected.cloud, expected.each
@@ -117,7 +118,7 @@ class Particles(EKF):
         weights = weights[alive] / weights[alive].sum()
         return self._together(weights, states.pick(alive), covariances[alive], x)
 
-    def _cloud(self, x: State, P_xx: np.ndarray) -> Cloud:
+    def _cloud(self, x: State, P_xx: ArrayNxN) -> Cloud:
         """The particles, or a single one if there are none.
 
         Also if the estimator has changed the covariance, because the filter was wrong or
@@ -128,8 +129,8 @@ class Particles(EKF):
         return Cloud(np.ones(1), x.plus(np.zeros((1, x.dim))), P_xx[None], P_xx)
 
     def _together(
-        self, weights: np.ndarray, states: State, covariances: np.ndarray, guess: State
-    ) -> tuple[State, np.ndarray]:
+        self, weights: ArrayK, states: State, covariances: ArrayKxNxN, guess: State
+    ) -> tuple[State, ArrayNxN]:
         """The one estimate that goes on, with the particles attached unless they agree."""
         x, D = mean(states, weights, guess)
         apart = (weights * D.T) @ D
@@ -151,7 +152,8 @@ class Particles(EKF):
         """How each particle is uncertain in some parts of the state.
 
         Independent moves of the whole state, one standard deviation long, and their variances
-        compared with the limits. What depends on these parts moves along.
+        compared with the limits. What depends on these parts moves along. They are the columns
+        of a matrix for each particle.
         """
         where = np.concatenate([np.r_[cloud.x.layout[part]] for part in parts])
         limits = np.repeat([self.limits[part] for part in parts], 3)
@@ -162,7 +164,7 @@ class Particles(EKF):
         return moves, size
 
     def _bends(self, cloud: Cloud, sensor: Sensor, *parts: str) -> np.ndarray:
-        """How far the measurement is from a straight line, for each move and particle."""
+        """How far the measurement is from a straight line, by move, particle and value."""
         moves, _ = self._moves(cloud, *parts)
         middle = sensor(cloud.x)
         return np.array([
@@ -170,7 +172,7 @@ class Particles(EKF):
             for move in np.moveaxis(moves, -1, 0)
         ])  # fmt: skip
 
-    def _split(self, cloud: Cloud, part: str) -> tuple[np.ndarray, State, np.ndarray]:
+    def _split(self, cloud: Cloud, part: str) -> tuple[ArrayK, State, ArrayKxNxN]:
         """Replace particles that are too uncertain by several more certain ones.
 
         The covariance becomes a sum: one part stays inside each particle, the other one says

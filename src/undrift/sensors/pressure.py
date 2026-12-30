@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ..arrays import Array1, ArrayM, ArrayMxM
 from .depth import Depth
 
 
@@ -30,11 +31,11 @@ class Pressure(Depth):
 
     def read(
         self, value: ArrayLike, covariance: ArrayLike | None = None
-    ) -> tuple[np.ndarray, np.ndarray] | None:
+    ) -> tuple[ArrayM, ArrayMxM] | None:
         if covariance is not None:
             covariance = np.asarray(covariance, dtype=float) / self.per_metre**2
         depth = (np.asarray(value, dtype=float) - self.surface) / self.per_metre
         return super().read(depth, covariance)
 
-    def message_value(self, z: np.ndarray) -> np.ndarray:
+    def message_value(self, z: Array1) -> Array1:
         return z * self.per_metre + self.surface

@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ..arrays import Array1, Array3, Array3x3, ArrayM
 from ..parts import Vector
 from ..state import State
 from .base import Sensor
@@ -24,8 +25,8 @@ class Wheels(Sensor):
 
     @staticmethod
     def h(
-        x: State, at: np.ndarray, C_bs: np.ndarray, scale: np.ndarray, yaw_rate: bool = False
-    ) -> np.ndarray:
+        x: State, at: Array3, C_bs: Array3x3, scale: Array1, yaw_rate: bool = False
+    ) -> ArrayM:
         speed = (1 + scale) * (C_bs.T @ x.velocity_b(at))[:1]
         if not yaw_rate:
             return speed

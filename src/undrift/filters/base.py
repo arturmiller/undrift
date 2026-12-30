@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..arrays import ArrayK, ArrayKxN, ArrayM, ArrayMxM, ArrayNxM, ArrayNxN
 from ..motion import Motion
 from ..state import State, flip, times
 
@@ -13,12 +14,12 @@ from ..state import State, flip, times
 class Expected(NamedTuple):
     """What a sensor should measure in the current state, and how sure that is."""
 
-    z: np.ndarray
-    P_zz: np.ndarray  # covariance of z, without the noise of the sensor
-    P_xz: np.ndarray  # covariance between the state and z
+    z: ArrayM
+    P_zz: ArrayMxM  # covariance of z, without the noise of the sensor
+    P_xz: ArrayNxM  # covariance between the state and z
 
 
-def mean(states: State, weights: np.ndarray | float, guess: State) -> tuple[State, np.ndarray]:
+def mean(states: State, weights: ArrayK | float, guess: State) -> tuple[State, ArrayKxN]:
     """The mean of many states, and how much each one differs from it."""
     D = states.minus(guess)
     weights = np.broadcast_to(weights, len(D))
@@ -42,13 +43,13 @@ class Filter:
     smooths = True  # gives the same result if repeated, which the smoother needs
 
     def correct(
-        self, x: State, P_xx: np.ndarray, expected: Expected, z: np.ndarray, R: np.ndarray
-    ) -> tuple[State, np.ndarray]:
+        self, x: State, P_xx: ArrayNxN, expected: Expected, z: ArrayM, R: ArrayMxM
+    ) -> tuple[State, ArrayNxN]:
         S = expected.P_zz + R
         K = flip(np.linalg.solve(S, flip(expected.P_xz)))
         P_xx_new = P_xx - K @ S @ flip(K)
         return x.plus(times(K, z - expected.z)), 0.5 * (P_xx_new + flip(P_xx_new))
 
-    def cross(self, x: State, P_xx: np.ndarray, motion: Motion, after: State) -> np.ndarray:
+    def cross(self, x: State, P_xx: ArrayNxN, motion: Motion, after: State) -> ArrayNxN:
         """Covariance between the state before and after ``motion``, only for smoothing."""
         return P_xx @ motion.jacobian(x).T

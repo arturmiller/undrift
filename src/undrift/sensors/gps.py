@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ..arrays import Array3, ArrayM, ArrayMxM
 from ..geo import LocalFrame
 from ..parts import Vector
 from ..state import State
@@ -26,7 +27,7 @@ class GPS(Sensor):
     offset = Vector(3, lasts=60)
 
     @staticmethod
-    def h(x: State, at: np.ndarray, offset: np.ndarray) -> np.ndarray:
+    def h(x: State, at: Array3, offset: Array3) -> Array3:
         return x.position_w(at) + offset
 
     def __init__(
@@ -45,10 +46,10 @@ class GPS(Sensor):
 
     def read(
         self, value: ArrayLike, covariance: ArrayLike | None = None
-    ) -> tuple[np.ndarray, np.ndarray] | None:
+    ) -> tuple[ArrayM, ArrayMxM] | None:
         if self.frame is None or not np.all(np.isfinite(value)):
             return super().read(value, covariance)
         return super().read(self.frame.from_latlon(*value), covariance)
 
-    def message_value(self, z: np.ndarray) -> np.ndarray:
+    def message_value(self, z: Array3) -> Array3:
         return z if self.frame is None else np.array(self.frame.to_latlon(z))

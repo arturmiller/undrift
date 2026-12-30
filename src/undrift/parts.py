@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .arrays import ArrayN
+
 CORE = {"C_wb": slice(0, 3), "velocity_w": slice(3, 6), "position_w": slice(6, 9)}
 
 
@@ -27,7 +29,7 @@ class Vector:
             bias = Vector(3, drift=1e-4)
 
             @staticmethod
-            def h(x: State, at: np.ndarray, bias: np.ndarray) -> np.ndarray:
+            def h(x: State, at: Array3, bias: Array3) -> Array3:
                 return x.velocity_b(at) + bias
 
         MyDVL("/dvl", at=(0, 0, -0.2), bias=0.05)
@@ -124,7 +126,7 @@ def layout_of(owners: Iterable[Any]) -> Layout:
 
 def values_of(
     layout: Layout, owners: Iterable[Any]
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[ArrayN, ArrayN, ArrayN]:
     """For the whole state: standard deviation at the start, drift, and rate of fading.
 
     They are zero for the core.

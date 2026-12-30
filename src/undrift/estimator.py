@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .arrays import ArrayM, ArrayMxM, ArrayNxN
 from .filters import EKF, UKF, Particles
 from .motion import CoastingMotion, StrapdownMotion
 from .parts import layout_of, values_of
@@ -29,15 +30,15 @@ class Estimate(NamedTuple):
 
     t: float
     x: State
-    P_xx: np.ndarray
+    P_xx: ArrayNxN
 
 
 class _Correction(NamedTuple):
     t: float
     order: int  # of arrival, decides between corrections at the same time
     topic: str
-    z: np.ndarray
-    R: np.ndarray
+    z: ArrayM
+    R: ArrayMxM
 
 
 def _covariance(x, variances):

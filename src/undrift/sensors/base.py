@@ -10,6 +10,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .. import symbolic
+from ..arrays import Array3, Array6, ArrayM, ArrayMxM, ArrayMxN
 from ..parts import Vector, declared_in
 from ..state import State, rotation_from_rpy
 
@@ -66,7 +67,7 @@ class Mounted:
                 "Add at=(x, y, z) in metres, relative to base_link."
             )
 
-    def expected(self, x: State) -> np.ndarray:
+    def expected(self, x: State) -> ArrayM:
         """The noise-free measurement in state ``x``."""
         raise NotImplementedError
 
@@ -85,7 +86,7 @@ class Mounted:
         H = symbolic.jacobian(self, x)
         return self.numeric_jacobian(x) if H is None else H
 
-    def numeric_jacobian(self, x: State) -> np.ndarray:
+    def numeric_jacobian(self, x: State) -> ArrayMxN:
         step = 1e-6
         H = np.empty((self.dim, x.dim))
         d = np.zeros(x.dim)
@@ -127,8 +128,8 @@ class Sensor(Mounted):
 
             @staticmethod
             def h(
-                x: State, at: np.ndarray, offset: np.ndarray, surface: float = 0.0
-            ) -> np.ndarray:
+                x: State, at: Array3, offset: Array1, surface: float = 0.0
+            ) -> Array1:
                 return surface - x.position_w(at)[2] + offset
 
         robot.add(MyDepth("/my_depth", at=(0, 0, 0.1), offset=0.5, surface=12.0))
@@ -186,7 +187,7 @@ class Sensor(Mounted):
         self.fixed_noise = noise is not None
         self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
 
-    def expected(self, x: State) -> np.ndarray:
+    def expected(self, x: State) -> ArrayM:
         """The noise-free measurement in state ``x``: calls ``h`` with all that it asks for."""
         given = {name: getattr(self, name) for name in self.arguments}
         errors = {name: x[part] for name, part in given.items() if isinstance(part, Vector)}
@@ -194,7 +195,7 @@ class Sensor(Mounted):
 
     def read(
         self, value: ArrayLike, covariance: ArrayLike | None = None
-    ) -> tuple[np.ndarray, np.ndarray] | None:
+    ) -> tuple[ArrayM, ArrayMxM] | None:
         """Measurement and covariance from a message, or None if it holds no measurement."""
         z = np.atleast_1d(np.asarray(value, dtype=float))
         if not np.all(np.isfinite(z)):
@@ -204,7 +205,7 @@ class Sensor(Mounted):
         R = np.atleast_2d(np.asarray(covariance, dtype=float))
         return z, R if np.all(np.isfinite(R)) else self.R
 
-    def message_value(self, z: np.ndarray) -> np.ndarray:
+    def message_value(self, z: ArrayM) -> ArrayM:
         """What a message would hold for measurement ``z``. The simulator needs it."""
         return z
 
@@ -223,8 +224,8 @@ class InertialUnit(Mounted):
 
             @staticmethod
             def without_errors(
-                gyro_b: np.ndarray, accel_b: np.ndarray, gyro_bias: np.ndarray
-            ) -> tuple[np.ndarray, np.ndarray]:
+                gyro_b: Array3, accel_b: Array3, gyro_bias: Array3
+            ) -> tuple[Array3, Array3]:
                 return gyro_b - gyro_bias, accel_b
 
         robot.add(MyIMU("/imu", at=(0, 0, 0)))
@@ -274,23 +275,23 @@ class InertialUnit(Mounted):
         """The errors in state ``x``, by the names of the arguments."""
         return {name: x[getattr(self, name)] for name in self.concerns}
 
-    def expected(self, x: State) -> np.ndarray:
+    def expected(self, x: State) -> Array6:
         """The true turn rate and acceleration, for the last reading."""
         return np.concatenate(self.without_errors(self.gyro_b, self.accel_b, **self.errors(x)))
 
-    def turn_rate_b(self, x: State) -> np.ndarray:
+    def turn_rate_b(self, x: State) -> Array3:
         """That of the robot, from the last reading of the gyro in the state."""
         return self.without_errors(x.gyro_b, _UNKNOWN, **self.errors(x))[0]
 
     def corrected(
-        self, x: State, gyro_b: np.ndarray, accel_b: np.ndarray
+        self, x: State, gyro_b: Array3, accel_b: Array3
     ) -> tuple[np.ndarray, np.ndarray]:
         """Turn rate and acceleration in one state, or in many with a row for each."""
         self.gyro_b[:], self.accel_b[:] = gyro_b, accel_b
         both = self(x)
         return both[..., :3], both[..., 3:]
 
-    def derivative(self, x: State, gyro_b: np.ndarray, accel_b: np.ndarray) -> np.ndarray:
+    def derivative(self, x: State, gyro_b: Array3, accel_b: Array3) -> np.ndarray:
         """That of both by the state, one below the other."""
         self.gyro_b[:], self.accel_b[:] = gyro_b, accel_b
         return self.jacobian(x)

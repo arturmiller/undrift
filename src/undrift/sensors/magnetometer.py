@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ..arrays import Array3, Array3x3, ArrayM, ArrayMxM
 from ..parts import Vector
 from ..state import State
 from .base import Sensor
@@ -26,8 +27,8 @@ class Magnetometer(Sensor):
 
     @staticmethod
     def h(
-        x: State, C_bs: np.ndarray, bias: np.ndarray, field_w: ArrayLike = (0.0, 1.0, 0.0)
-    ) -> np.ndarray:
+        x: State, C_bs: Array3x3, bias: Array3, field_w: ArrayLike = (0.0, 1.0, 0.0)
+    ) -> Array3:
         return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
 
     def __init__(
@@ -48,10 +49,10 @@ class Magnetometer(Sensor):
 
     def read(
         self, value: ArrayLike, covariance: ArrayLike | None = None
-    ) -> tuple[np.ndarray, np.ndarray] | None:
+    ) -> tuple[ArrayM, ArrayMxM] | None:
         if covariance is not None:
             covariance = np.asarray(covariance, dtype=float) / self.strength**2
         return super().read(np.asarray(value, dtype=float) / self.strength, covariance)
 
-    def message_value(self, z: np.ndarray) -> np.ndarray:
+    def message_value(self, z: Array3) -> Array3:
         return z * self.strength
