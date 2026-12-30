@@ -654,8 +654,8 @@ def _state(out, robot, layout, start, imu, brought):
              r"\exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \mathbf{C}_{wb}",
              "C_wb → exp([θ_w]×) C_wb"),
             (r"\mathbf{v}_w &\to "
-             r"\exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \mathbf{v}_w"
-             r" + \delta\mathbf{v}_w", "v_w → exp([θ_w]×) v_w + δv_w"),
+             r"\exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right)"
+             r" \left(\mathbf{v}_w + \delta\mathbf{v}_w\right)", "v_w → exp([θ_w]×) (v_w + δv_w)"),
             (rest, "everything else: a → a + δa"),
         ]
     )  # fmt: skip

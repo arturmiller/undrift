@@ -74,13 +74,13 @@ class BaseState:
     def plus(self, d: np.ndarray) -> BaseState:
         E = so3_exp(d[..., :3])
         vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = times(E, self.vector[..., 0:3]) + d[..., 3:6]
+        vector[..., 0:3] = times(E, self.vector[..., 0:3] + d[..., 3:6])
         return BaseState(E @ self.C_wb, vector)
 
     def minus(self, other: BaseState) -> np.ndarray:
         E = self.C_wb @ flip(other.C_wb)
         d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self.vector[..., 0:3] - times(E, other.vector[..., 0:3])
+        d[..., 3:6] = times(flip(E), self.vector[..., 0:3]) - other.vector[..., 0:3]
         return d
 ```
 
@@ -88,9 +88,9 @@ As a formula, with $`\mathbf{E} = \exp\left(\left[\boldsymbol{\theta}_w\right]_\
 $`\boldsymbol{\theta}_w`$ by its length:
 
 ```math
-\mathbf{x} \boxplus \boldsymbol{\delta} = \begin{pmatrix} \mathbf{E} \, \mathbf{C}_{wb} \\ \mathbf{E} \, \mathbf{v}_w + \delta\mathbf{v}_w \\ \mathbf{p}_w + \delta\mathbf{p}_w \\ \mathbf{b} + \delta\mathbf{b} \end{pmatrix}
+\mathbf{x} \boxplus \boldsymbol{\delta} = \begin{pmatrix} \mathbf{E} \, \mathbf{C}_{wb} \\ \mathbf{E} \left(\mathbf{v}_w + \delta\mathbf{v}_w\right) \\ \mathbf{p}_w + \delta\mathbf{p}_w \\ \mathbf{b} + \delta\mathbf{b} \end{pmatrix}
 \qquad
-\mathbf{x}_2 \boxminus \mathbf{x}_1 = \begin{pmatrix} \log\left(\mathbf{C}_{wb,2} \mathbf{C}_{wb,1}^\top\right) \\ \mathbf{v}_{w,2} - \mathbf{C}_{wb,2} \mathbf{C}_{wb,1}^\top \mathbf{v}_{w,1} \\ \mathbf{p}_{w,2} - \mathbf{p}_{w,1} \\ \mathbf{b}_2 - \mathbf{b}_1 \end{pmatrix}
+\mathbf{x}_2 \boxminus \mathbf{x}_1 = \begin{pmatrix} \log\left(\mathbf{C}_{wb,2} \mathbf{C}_{wb,1}^\top\right) \\ \mathbf{C}_{wb,1} \mathbf{C}_{wb,2}^\top \mathbf{v}_{w,2} - \mathbf{v}_{w,1} \\ \mathbf{p}_{w,2} - \mathbf{p}_{w,1} \\ \mathbf{b}_2 - \mathbf{b}_1 \end{pmatrix}
 ```
 
 - `E` is $`\mathbf{E}`$, and `C_wb` is $`\mathbf{C}_{wb}`$. They are multiplied, not added, so the result is always a
@@ -100,7 +100,8 @@ $`\boldsymbol{\theta}_w`$ by its length:
   the velocity, `vector[..., 0:3]`, because that is turned as well.
 - `times(E, v)` is $`\mathbf{E} \, \mathbf{v}_w`$, and `flip` is the transpose. They are there because a state can also
   hold many states at once, for the filters that need that. For one state they are `E @ v` and `C.T`.
-- The velocity is turned along with the robot. That looks like a detail, and [pays off with the DVL](#dvl).
+- The velocity is turned along with the robot, and so is its change $`\delta\mathbf{v}_w`$: first add, then turn. Both
+  look like details, and [pay off with the DVL](#dvl).
 
 A `BaseState` is exactly the $`\mathbf{x}`$ of the formula. What a sensor gets as `x` is a `State`. It is a `BaseState`
 that also carries what is known and not estimated, so that `x.velocity_b(at)` and the like can be computed:
@@ -431,17 +432,23 @@ Read it from the inside:
 3. $`\mathbf{C}_{bs}^\top`$, in code `C_bs.T`, turns the result from b into the axes of the sensor, which usually hangs upside
    down (`rpy_deg=(180, 0, 0)`).
 
-And here the choice of $`\boxplus`$ pays off. What happens to $`h`$ if the robot is turned by $`\boldsymbol{\theta}_w`$?
+And here the choice of $`\boxplus`$ pays off. What happens to $`h`$ if the robot is turned by $`\boldsymbol{\theta}_w`$
+and its velocity changes by $`\delta\mathbf{v}_w`$?
 
 ```math
-\left(\mathbf{E} \, \mathbf{C}_{wb}\right)^\top \left(\mathbf{E} \, \mathbf{v}_w\right) = \mathbf{C}_{wb}^\top \mathbf{E}^\top \mathbf{E} \, \mathbf{v}_w = \mathbf{C}_{wb}^\top \mathbf{v}_w
+\left(\mathbf{E} \, \mathbf{C}_{wb}\right)^\top \mathbf{E} \left(\mathbf{v}_w + \delta\mathbf{v}_w\right) = \mathbf{C}_{wb}^\top \mathbf{E}^\top \mathbf{E} \left(\mathbf{v}_w + \delta\mathbf{v}_w\right) = \mathbf{C}_{wb}^\top \left(\mathbf{v}_w + \delta\mathbf{v}_w\right)
 \qquad \Rightarrow \qquad
 \mathbf{H}_{\mathbf{C}_{wb}} = \mathbf{0}
 ```
 
-Nothing, because the velocity turns along. That is right: a DVL cannot know which way is north. With separate errors
-for orientation and velocity, $`\mathbf{H}_{\mathbf{C}_{wb}}`$ would not be zero, and an EKF would slowly become sure of a
-heading that nobody has measured.
+The turn does nothing, because the velocity turns along. That is right: a DVL cannot know which way is north. With
+separate errors for orientation and velocity, $`\mathbf{H}_{\mathbf{C}_{wb}}`$ would not be zero, and an EKF would slowly
+become sure of a heading that nobody has measured.
+
+The order matters, too. In $`\mathbf{E} \left(\mathbf{v}_w + \delta\mathbf{v}_w\right)`$ the turn cancels completely, however
+large it is. With $`\mathbf{E} \, \mathbf{v}_w + \delta\mathbf{v}_w`$ it would only cancel for small turns. After a large
+correction, as with a start heading that is far off, the state would not fit the very reading it was corrected with, and
+the next good reading would look like an outlier.
 
 The last line has the errors that a DVL can bring, in the order in which they arise:
 
@@ -821,8 +828,8 @@ print(f"with a beacon:  {largest_error(with_beacon):.1f} m")
 `Distance("/beacon")` makes a sensor that listens to the topic `/beacon`. The result:
 
 ```
-IMU and GPS:    15.1 m
-with a beacon:  3.7 m
+IMU and GPS:    16.7 m
+with a beacon:  3.4 m
 ```
 
 One distance puts the robot on a circle, but not on a point. A second beacon helps. An argument with a default is a

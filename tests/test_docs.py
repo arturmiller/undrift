@@ -44,7 +44,7 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
     if page.name == "2-sensor.md":
         assert "yaw: 20 degrees\ndifference: 30 degrees\n[ 5.  5. 10.]\n" in printed
         errors = [float(e) for e in re.findall(r": +([\d.]+) m\n", printed)]
-        np.testing.assert_allclose(errors, [15.1, 3.7, 0.7], atol=0.11)
+        np.testing.assert_allclose(errors, [16.7, 3.4, 0.7], atol=0.11)
         assert "H[p_w] = dᵀ/‖d‖" in printed
         assert names["Direction"]("/x").dim == 2
     if page.name == "3-filter.md":

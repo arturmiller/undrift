@@ -141,6 +141,10 @@ class BaseState:
     and the filter does not gain confidence in a yaw it never measured. With
     separate errors an EKF does, and ends up far too sure of itself.
 
+    The velocity error is added before the turn, not after it. For small errors that is the
+    same. But only so does a correction that turns the robot by a lot, as after a wrong start,
+    still lead to the very velocity that the sensor has measured.
+
     A state can also hold many at once, one per row of ``vector``. ``x.plus(D)`` with a matrix
     makes them, one per row of D, and ``minus`` of them gives such a matrix. Filters
     that work with samples need this, because one by one would be slow.
@@ -159,13 +163,13 @@ class BaseState:
     def plus(self, d: np.ndarray) -> BaseState:
         E = so3_exp(d[..., :3])
         vector = self.vector + d[..., 3:]
-        vector[..., 0:3] = times(E, self.vector[..., 0:3]) + d[..., 3:6]
+        vector[..., 0:3] = times(E, self.vector[..., 0:3] + d[..., 3:6])
         return BaseState(E @ self.C_wb, vector)
 
     def minus(self, other: BaseState) -> np.ndarray:
         E = self.C_wb @ flip(other.C_wb)
         d = np.concatenate([so3_log(E), self.vector - other.vector], axis=-1)
-        d[..., 3:6] = self.vector[..., 0:3] - times(E, other.vector[..., 0:3])
+        d[..., 3:6] = times(flip(E), self.vector[..., 0:3]) - other.vector[..., 0:3]
         return d
 
 
