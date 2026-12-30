@@ -445,7 +445,7 @@ for filter in ("ekf", "particles"):
 
 ```
 ekf: 72.19 m
-particles: 0.18 m
+particles: 0.20 m
 ```
 
 180 degrees is not close to the guess, so the straight line of the EKF is of no use. Among the particles there were
