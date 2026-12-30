@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ..arrays import Array1, Array2, ArrayM, ArrayMxM
 from ..parts import Vector
 from ..state import State
 from .base import Sensor
@@ -22,7 +23,7 @@ class Compass(Sensor):
     bias = Vector(1, drift=1e-5)
 
     @staticmethod
-    def h(x: State, bias: np.ndarray) -> np.ndarray:
+    def h(x: State, bias: Array1) -> Array2:
         angle = x.yaw + bias[0]
         return np.array([np.cos(angle), np.sin(angle)])  # so there is no jump at 180 degrees
 
@@ -38,11 +39,11 @@ class Compass(Sensor):
 
     def read(
         self, value: ArrayLike, covariance: ArrayLike | None = None
-    ) -> tuple[np.ndarray, np.ndarray] | None:
+    ) -> tuple[ArrayM, ArrayMxM] | None:
         if covariance is not None:
             covariance = np.eye(2) * float(np.ravel(covariance)[0])
         angle = float(np.ravel(value)[0])
         return super().read([np.cos(angle), np.sin(angle)], covariance)
 
-    def message_value(self, z: np.ndarray) -> np.ndarray:
+    def message_value(self, z: Array2) -> Array1:
         return np.array([np.arctan2(z[1], z[0])])

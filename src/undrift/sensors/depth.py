@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import numpy as np
-
+from ..arrays import Array1, Array3
 from ..state import State
 from .base import Sensor
 
@@ -15,5 +14,5 @@ class Depth(Sensor):
     noise = 0.05
 
     @staticmethod
-    def h(x: State, at: np.ndarray) -> np.ndarray:
+    def h(x: State, at: Array3) -> Array1:
         return -x.position_w(at)[2:]

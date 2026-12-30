@@ -7,8 +7,20 @@ through the code of all ten sensors that undrift has, with the formulas behind i
 [make your own](#make-your-own).
 
 All code in the first part is copied from [src/undrift](../src/undrift), only without its docstrings. `...`
-marks what is left out. Each function says what goes in and what comes out: `State` is the $`\mathbf{x}`$ of the formulas,
-`np.ndarray` a vector or a matrix, and `ArrayLike` whatever can become one, such as a number, a tuple or a list.
+marks what is left out.
+
+Each function says what goes in and what comes out:
+
+| Type | Meaning |
+|---|---|
+| `State` | the $`\mathbf{x}`$ of the formulas |
+| `Array3`, `Array3x3` | three values, or a matrix with three rows and three columns |
+| `ArrayM`, `ArrayMxM` | the same with $`M`$, the number of values that the sensor measures |
+| `ArrayN`, `ArrayMxN` | $`N`$ is the number of values in a small change of the state |
+| `np.ndarray` | an array whose shape is open, mostly because the function takes one state or many |
+| `ArrayLike` | whatever can become an array, such as a number, a tuple or a list |
+
+The names with a shape are in [arrays.py](../src/undrift/arrays.py). To Python they are all just arrays.
 
 ## World, robot and sensor
 
@@ -196,7 +208,7 @@ and the numeric derivative takes over, with one column for each direction in whi
 # sensors/base.py
 class Mounted:
     ...
-    def numeric_jacobian(self, x: State) -> np.ndarray:
+    def numeric_jacobian(self, x: State) -> ArrayMxN:
         step = 1e-6
         H = np.empty((self.dim, x.dim))
         d = np.zeros(x.dim)
@@ -232,7 +244,7 @@ All sensors are derived from `Sensor`, and that is where `h` gets them from, by 
 # sensors/base.py
 class Sensor(Mounted):
     ...
-    def expected(self, x: State) -> np.ndarray:
+    def expected(self, x: State) -> ArrayM:
         given = {name: getattr(self, name) for name in self.arguments}
         errors = {name: x[part] for name, part in given.items() if isinstance(part, Vector)}
         return np.atleast_1d(self.h(x, **{**given, **errors}))
@@ -254,7 +266,7 @@ class GPS(Sensor):
     offset = Vector(3, lasts=60)
 
     @staticmethod
-    def h(x: State, at: np.ndarray, offset: np.ndarray) -> np.ndarray:
+    def h(x: State, at: Array3, offset: Array3) -> Array3:
         return x.position_w(at) + offset
     ...
 ```
@@ -299,7 +311,7 @@ class GPS(Sensor):
 
     def read(
         self, value: ArrayLike, covariance: ArrayLike | None = None
-    ) -> tuple[np.ndarray, np.ndarray] | None:
+    ) -> tuple[ArrayM, ArrayMxM] | None:
         if self.frame is None or not np.all(np.isfinite(value)):
             return super().read(value, covariance)
         return super().read(self.frame.from_latlon(*value), covariance)
@@ -329,7 +341,7 @@ class Depth(Sensor):
     noise = 0.05
 
     @staticmethod
-    def h(x: State, at: np.ndarray) -> np.ndarray:
+    def h(x: State, at: Array3) -> Array1:
         return -x.position_w(at)[2:]
 ```
 
@@ -363,7 +375,7 @@ class Pressure(Depth):
 
     def read(
         self, value: ArrayLike, covariance: ArrayLike | None = None
-    ) -> tuple[np.ndarray, np.ndarray] | None:
+    ) -> tuple[ArrayM, ArrayMxM] | None:
         if covariance is not None:
             covariance = np.asarray(covariance, dtype=float) / self.per_metre**2
         depth = (np.asarray(value, dtype=float) - self.surface) / self.per_metre
@@ -397,13 +409,8 @@ class DVL(Sensor):
 
     @staticmethod
     def h(
-        x: State,
-        at: np.ndarray,
-        C_bs: np.ndarray,
-        tilt: np.ndarray,
-        scale: np.ndarray,
-        bias: np.ndarray,
-    ) -> np.ndarray:
+        x: State, at: Array3, C_bs: Array3x3, tilt: Array3, scale: Array1, bias: Array3
+    ) -> Array3:
         v_s = C_bs.T @ x.velocity_b(at)
         return (1 + scale) * (so3_exp(tilt) @ v_s) + bias
 ```
@@ -466,8 +473,8 @@ class Wheels(Sensor):
 
     @staticmethod
     def h(
-        x: State, at: np.ndarray, C_bs: np.ndarray, scale: np.ndarray, yaw_rate: bool = False
-    ) -> np.ndarray:
+        x: State, at: Array3, C_bs: Array3x3, scale: Array1, yaw_rate: bool = False
+    ) -> ArrayM:
         speed = (1 + scale) * (C_bs.T @ x.velocity_b(at))[:1]
         if not yaw_rate:
             return speed
@@ -510,7 +517,7 @@ class NoSideSlip(Sensor):
     every = 0.1
 
     @staticmethod
-    def h(x: State, at: np.ndarray) -> np.ndarray:
+    def h(x: State, at: Array3) -> Array2:
         return x.velocity_b(at)[1:]
 ```
 
@@ -540,7 +547,7 @@ class FlatGround(Sensor):
     gives_level = True
 
     @staticmethod
-    def h(x: State) -> np.ndarray:
+    def h(x: State) -> Array2:
         return x.C_wb[2, :2]  # the forward and left axes point neither up nor down
 ```
 
@@ -569,8 +576,8 @@ class Magnetometer(Sensor):
 
     @staticmethod
     def h(
-        x: State, C_bs: np.ndarray, bias: np.ndarray, field_w: ArrayLike = (0.0, 1.0, 0.0)
-    ) -> np.ndarray:
+        x: State, C_bs: Array3x3, bias: Array3, field_w: ArrayLike = (0.0, 1.0, 0.0)
+    ) -> Array3:
         return C_bs.T @ (x.C_wb.T @ field_w + bias)  # the bias turns with the robot, so it is in b
     ...
 ```
@@ -603,13 +610,13 @@ class Compass(Sensor):
     bias = Vector(1, drift=1e-5)
 
     @staticmethod
-    def h(x: State, bias: np.ndarray) -> np.ndarray:
+    def h(x: State, bias: Array1) -> Array2:
         angle = x.yaw + bias[0]
         return np.array([np.cos(angle), np.sin(angle)])  # so there is no jump at 180 degrees
     ...
     def read(
         self, value: ArrayLike, covariance: ArrayLike | None = None
-    ) -> tuple[np.ndarray, np.ndarray] | None:
+    ) -> tuple[ArrayM, ArrayMxM] | None:
         if covariance is not None:
             covariance = np.eye(2) * float(np.ravel(covariance)[0])
         angle = float(np.ravel(value)[0])
@@ -650,14 +657,14 @@ class IMU(InertialUnit):
 
     @staticmethod
     def without_errors(
-        gyro_b: np.ndarray,
-        accel_b: np.ndarray,
-        gyro_bias: np.ndarray,
-        accel_bias: np.ndarray,
-        gyro_scale: np.ndarray,
-        accel_scale: np.ndarray,
-        gyro_tilt: np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray]:
+        gyro_b: Array3,
+        accel_b: Array3,
+        gyro_bias: Array3,
+        accel_bias: Array3,
+        gyro_scale: Array3,
+        accel_scale: Array3,
+        gyro_tilt: Array3,
+    ) -> tuple[Array3, Array3]:
         turn_rate_b = so3_exp(gyro_tilt).T @ ((gyro_b - gyro_bias) / (1 + gyro_scale))
         return turn_rate_b, (accel_b - accel_bias) / (1 + accel_scale)
 ```
@@ -736,6 +743,7 @@ changes the bias of the gyro quickly, and whose accelerometer is known to be goo
 
 ```python
 from undrift import InertialUnit, Vector
+from undrift.arrays import Array3
 
 
 class WarmIMU(InertialUnit):
@@ -745,8 +753,8 @@ class WarmIMU(InertialUnit):
 
     @staticmethod
     def without_errors(
-        gyro_b: np.ndarray, accel_b: np.ndarray, gyro_bias: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
+        gyro_b: Array3, accel_b: Array3, gyro_bias: Array3
+    ) -> tuple[Array3, Array3]:
         return gyro_b - gyro_bias, accel_b
 
 
@@ -826,7 +834,7 @@ class DistanceTo(Sensor):
     noise = 0.1
 
     @staticmethod
-    def h(x: State, place_w: np.ndarray = BEACON_W) -> float:
+    def h(x: State, place_w: Array3 = BEACON_W) -> float:
         return np.linalg.norm(x.position_w() - place_w)
 
 
@@ -892,7 +900,7 @@ class DistanceOfAntenna(Sensor):
     noise = 0.1
 
     @staticmethod
-    def h(x: State, at: np.ndarray) -> float:
+    def h(x: State, at: Array3) -> float:
         return np.linalg.norm(x.position_w(at) - BEACON_W)
 
 
@@ -903,13 +911,16 @@ DistanceOfAntenna("/beacon", at=(0.5, 0.0, 1.2))
 be too long or too short:
 
 ```python
+from undrift.arrays import Array1, Array2
+
+
 class DistanceWithOffset(Sensor):
     dim = 1
     noise = 0.1
     offset = Vector(1, drift=0.001)
 
     @staticmethod
-    def h(x: State, offset: np.ndarray) -> np.ndarray:
+    def h(x: State, offset: Array1) -> Array1:
         return np.linalg.norm(x.position_w() - BEACON_W) + offset
 
 
@@ -931,7 +942,7 @@ class Direction(Sensor):
     noise = 0.05
 
     @staticmethod
-    def h(x: State) -> np.ndarray:
+    def h(x: State) -> Array2:
         to_beacon_b = x.C_wb.T @ (BEACON_W - x.position_w())
         angle = np.arctan2(to_beacon_b[1], to_beacon_b[0])
         return np.array([np.cos(angle), np.sin(angle)])

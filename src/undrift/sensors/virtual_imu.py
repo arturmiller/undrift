@@ -18,6 +18,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..arrays import Array3, Array6
 from ..parts import Vector, declared_in
 from ..state import skew
 from .base import InertialUnit
@@ -29,14 +30,14 @@ class Reading(NamedTuple):
     """Gyro (3) and accelerometer (3) of the virtual IMU, in the body frame."""
 
     t: float
-    value: np.ndarray
+    value: Array6
 
 
 class Change(NamedTuple):
     """The set of IMUs in use has changed, right after the last reading."""
 
     t: float
-    value: np.ndarray  # the last reading again, from the new set
+    value: Array6  # the last reading again, from the new set
     steps: dict  # name of each error: how much it changes, and how uncertain that is
     setup: InertialUnit
     text: str
@@ -60,7 +61,7 @@ class _Stream:
     def covers(self, t: float) -> bool:
         return bool(self.samples) and self.samples[0][0] <= t <= self.last
 
-    def at(self, t: float) -> np.ndarray:
+    def at(self, t: float) -> Array6:
         """The reading at time ``t``, interpolated."""
         after = self.samples[-1]
         for before in reversed(self.samples):
@@ -75,11 +76,11 @@ class _Stream:
         while len(self.samples) > 1 and self.samples[1][0] <= t:
             self.samples.popleft()
 
-    def learn_offset(self, sample: np.ndarray, dt: float) -> None:
+    def learn_offset(self, sample: Array6, dt: float) -> None:
         self.age += dt
         self.offset += min(1.0, dt / min(self.age, self.AVERAGING_TIME)) * (sample - self.offset)
 
-    def bias_difference(self, name: str) -> tuple[np.ndarray, np.ndarray]:
+    def bias_difference(self, name: str) -> tuple[Array3, Array3]:
         """Best guess of this IMU's bias minus the common bias, and its variance."""
         i, bias = BIASES.index(name), getattr(self.imu, name)
         prior = bias.start**2
@@ -138,7 +139,7 @@ class VirtualIMU:
         """The IMUs in use."""
         return [s.imu.topic for s in self.used]
 
-    def push(self, t: float, topic: str, value: np.ndarray) -> bool:
+    def push(self, t: float, topic: str, value: Array6) -> bool:
         """Add one reading. Returns False if it is older than the previous one."""
         stream = self.streams[topic]
         if t <= stream.last:
@@ -159,7 +160,7 @@ class VirtualIMU:
             if item != "skipped":
                 yield item
 
-    def _average(self, t: float) -> np.ndarray:
+    def _average(self, t: float) -> Array6:
         values = np.array([s.at(t) for s in self.used])
         return np.concatenate(
             [self.weights[:, 0] @ values[:, :3], self.weights[:, 1] @ values[:, 3:]]
@@ -181,7 +182,7 @@ class VirtualIMU:
             s.forget_before(t)
         return Reading(t, value)
 
-    def _learn_offsets(self, t: float, value: np.ndarray) -> None:
+    def _learn_offsets(self, t: float, value: Array6) -> None:
         dt = t - self.t
         W = skew(value[:3])
         lever_term = skew((value[:3] - self._previous[:3]) / dt) + W @ W

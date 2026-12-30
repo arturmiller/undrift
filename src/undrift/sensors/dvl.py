@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import numpy as np
-
+from ..arrays import Array1, Array3, Array3x3
 from ..parts import Vector
 from ..state import State, so3_exp
 from .base import Sensor
@@ -26,12 +25,7 @@ class DVL(Sensor):
 
     @staticmethod
     def h(
-        x: State,
-        at: np.ndarray,
-        C_bs: np.ndarray,
-        tilt: np.ndarray,
-        scale: np.ndarray,
-        bias: np.ndarray,
-    ) -> np.ndarray:
+        x: State, at: Array3, C_bs: Array3x3, tilt: Array3, scale: Array1, bias: Array3
+    ) -> Array3:
         v_s = C_bs.T @ x.velocity_b(at)
         return (1 + scale) * (so3_exp(tilt) @ v_s) + bias

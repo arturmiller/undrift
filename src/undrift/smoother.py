@@ -20,6 +20,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from .arrays import Array3, ArrayM, ArrayMxM, ArrayNxN
 from .filters import Expected
 from .watch import limit
 
@@ -30,22 +31,22 @@ class Predicted(NamedTuple):
     t: float  # before the motion
     motion: Any
     noise: Callable  # state -> Q
-    gyro_b: np.ndarray | None  # afterwards
+    gyro_b: Array3 | None  # afterwards
 
 
 class Corrected(NamedTuple):
     expected: Expected
-    z: np.ndarray
-    R: np.ndarray
+    z: ArrayM
+    R: ArrayMxM
 
 
 class Replaced(NamedTuple):
     """The filter became less sure, or now describes another point of the robot."""
 
     t: float
-    cross: np.ndarray
+    cross: ArrayNxN
     x: Any
-    P_xx: np.ndarray
+    P_xx: ArrayNxN
 
 
 class Recording:
@@ -100,10 +101,10 @@ class Step(NamedTuple):
 
     t: float  # before
     x: Any
-    P_xx: np.ndarray
+    P_xx: ArrayNxN
     how: Any  # the motion, or directly the covariance between before and after
     x_after: Any
-    P_xx_after: np.ndarray
+    P_xx_after: ArrayNxN
 
 
 def _solve(P_xx, columns):

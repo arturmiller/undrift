@@ -24,6 +24,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .arrays import ArrayM
+
 REPEATS = "it repeats the same value"
 LIMIT = 4.5  # as rare as this many standard deviations of a single value
 MIN_READINGS = 4  # before a sensor may overrule the filter
@@ -55,7 +57,7 @@ class Fit(NamedTuple):
     """A sensor that was last believed at time ``t``."""
 
     t: float
-    z: np.ndarray
+    z: ArrayM
     since: float  # it has had this very value
     moved: float = -np.inf  # when the filter last gave in to another sensor
 
@@ -65,11 +67,11 @@ class Dispute(NamedTuple):
 
     since: float
     last: float
-    z: np.ndarray
+    z: ArrayM
     same_since: float
     sudden: bool
     fitted: float | None  # when it was last believed
-    first: np.ndarray  # the first error
+    first: ArrayM  # the first error
     errors: tuple = ()  # normalized by what the filter expects
     verdict: str = ""  # why it is ignored, already reported
     fits: int = 0  # readings in a row that fit
@@ -83,7 +85,7 @@ class Quality(NamedTuple):
     left_out: int = 0
     squares: float = 0.0  # sum of the squared, normalized errors per value
     products: float = 0.0  # the same for each error times the one before
-    last: np.ndarray | None = None
+    last: ArrayM | None = None
 
     @property
     def error(self) -> float:
