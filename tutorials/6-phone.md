@@ -1,4 +1,4 @@
-# 5. Your phone as a robot
+# 6. Your phone as a robot
 
 Your phone has an IMU, a compass, GPS and a camera. Send them to your computer, and watch undrift find out where the phone is.
 There is no app to install, the browser of the phone is enough.

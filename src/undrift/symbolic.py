@@ -1,4 +1,4 @@
-"""Reads formulas and derivatives out of the code of a sensor.
+"""Reads formulas and derivatives out of the code of a sensor or a motion.
 
 A sensor is a function that says what it should measure in a state. Called with
 symbols instead of numbers, that function leaves behind what it computes. From
@@ -17,6 +17,10 @@ itself before it is used.
 
 The derivatives refer to ``State.plus``: a small turn in the world frame, which
 takes the velocity along.
+
+The function of a motion returns a state instead of a vector. Its derivative says how that
+changes, as a difference in the sense of ``State.minus``. There it has further columns, for
+the input ``u`` of the motion.
 """
 
 from __future__ import annotations
@@ -359,6 +363,11 @@ def mat(a, b) -> Expr:
     left = b.args[0] if b.op == "mat" else b
     if _is_rotation(a) and transpose(a).key == left.key:  # a rotation and its inverse
         return b.args[1] if b.op == "mat" else constant(np.eye(a.shape[0]))
+    if a.op == "skew" and a.args[0].op == "mat" and _is_rotation(left):
+        C, r = a.args[0].args
+        if C.key == left.key:  # [C r]x C = C [r]x
+            rest = b.args[1] if b.op == "mat" else constant(np.eye(3))
+            return mat(C, mat(_skew(r), rest))
     return Expr("mat", (a, b), shape=shape)
 
 
@@ -541,6 +550,36 @@ def _map(f, block) -> dict:
     return {name: f(M) for name, M in block.items()}
 
 
+def _turn_derivative(e) -> dict:
+    """The derivative of a rotation, as a small turn in the axes on its left."""
+    if not depends_on_state(e):
+        return {}
+    if e.op == "sym" and e.data[0] == "C_wb":
+        return {"C_wb": constant(np.eye(3))}
+    if e.op == "T":
+        return _map(lambda M: neg(mat(e, M)), _turn_derivative(e.args[0]))
+    if e.op == "mat":
+        A, B = e.args
+        turned = _map(lambda M: mat(A, M), _turn_derivative(B))
+        return _merge(_turn_derivative(A), turned)
+    if e.op == "turn":
+        J = Expr("turn_jacobian", e.args, shape=(3, 3))
+        return _map(lambda M: mat(J, M), derivative(e.args[0]))
+    _refuse("a rotation that is not a product of rotations")
+
+
+def _stack_blocks(sizes, blocks) -> dict:
+    """The derivatives of several values, one below the other."""
+    out = {}
+    for name, width in {n: M.shape[1] for block in blocks for n, M in block.items()}.items():
+        rows = [
+            block.get(name, constant(np.zeros((size, width))))
+            for size, block in zip(sizes, blocks, strict=True)
+        ]
+        out[name] = Expr("blocks", rows, shape=(sum(sizes), width))
+    return out
+
+
 def derivative(e) -> dict:
     """The derivative by each part of the state it uses, as matrices of (rows of e, part)."""
     if e._derivative is None:
@@ -591,16 +630,13 @@ def _derivative(e) -> dict:
               for o, q in zip(_outer(e.data, *a), a, strict=True))
         )  # fmt: skip
     if e.op == "stack":
-        parts = [derivative(q) for q in a]
-        widths = {name: M.shape[1] for block in parts for name, M in block.items()}
-        out = {}
-        for name, width in widths.items():
-            rows = [
-                block.get(name, constant(np.zeros((q.size, width))))
-                for q, block in zip(a, parts, strict=True)
-            ]
-            out[name] = Expr("blocks", rows, shape=(e.size, width))
-        return out
+        return _stack_blocks([q.size for q in a], [derivative(q) for q in a])
+    if e.op == "state":
+        turned = _turn_derivative(a[0])
+        blocks = [turned, *(derivative(q) for q in a[1:])]
+        faster = _map(lambda M: mat(a[1].skew(), M), turned)  # the velocity turns along
+        blocks[1] = _merge(blocks[1], faster)
+        return _stack_blocks([3, *(q.size for q in a[1:])], blocks)
     if e.op == "mat":
         A, b = a
         inner = _map(lambda M: mat(A, M), derivative(b))
@@ -667,11 +703,18 @@ def expand(M) -> Expr:
 def _expand(M) -> Expr:
     if M.op in ("add", "neg"):
         parts = [(sign, t) for sign, e in _terms(M) for sign, t in _signed(expand(e), sign)]
-        return _sum(parts, M.shape)
+        whole = _sum(parts, M.shape)
+        if not any(e.op == "skew" for _, e in parts):
+            return whole
+        split = _sum([(q, t) for s, e in parts for q, t in _split_skew(e, s)], M.shape)
+        return split if len(_terms(split)) < len(_terms(whole)) else whole
     if M.op == "mat":
         A, B = M.args[0], expand(M.args[1])
         if B.op in ("add", "neg"):
-            return _sum([(s, t) for q, e in _terms(B) for s, t in _signed(mat(A, e), q)], M.shape)
+            terms = [(s, t) for q, e in _terms(B) for s, t in _signed(expand(mat(A, e)), q)]
+            return _sum(terms, M.shape)
+        if B.op == "scale" and B.args[0].size == 1:  # numbers to the front
+            return _scale(B.args[0], expand(mat(A, B.args[1])))
         return mat(A, B)
     if M.op in ("rows", "scale"):
         inner = expand(M.args[-1])
@@ -686,6 +729,17 @@ def _expand(M) -> Expr:
     return M
 
 
+def _split_skew(e, sign):
+    """The cross product with a sum, as signed terms: one for each part of the sum."""
+    if e.op != "skew" or e.args[0].op not in ("add", "neg", "mul"):
+        return [(sign, e)]
+    a = e.args[0]
+    if a.op == "mul":
+        factor, vector = a.args if a.args[0].size == 1 else a.args[::-1]
+        return _terms(_scale(factor, _skew(vector)), sign) if factor.size == 1 else [(sign, e)]
+    return [t for s, part in _terms(a, sign) for t in _split_skew(_skew(part), s)]
+
+
 def _signed(e, sign):
     return _terms(e, sign)
 
@@ -696,7 +750,7 @@ def _signed(e, sign):
 class SymbolicState(State):
     """A state made of symbols. It computes like the real one, whose code it shares."""
 
-    __slots__ = ()
+    __slots__ = ("parts",)
 
     def __init__(self, layout, origin_b=None):
         def symbol(name, shape=(3,)):
@@ -709,6 +763,7 @@ class SymbolicState(State):
             symbol("gyro_b"),
             symbol("origin_b") if origin_b is None else constant(origin_b),
         )
+        self.parts = {}  # what is not as it was, by name
 
     @property
     def dim(self) -> int:
@@ -718,23 +773,46 @@ class SymbolicState(State):
         name = getattr(part, "key", part)
         if name is not part and name not in self.layout:
             return constant(np.zeros(part.size))
+        if name in self.parts:
+            return self.parts[name]
         s = self.layout[name]
         return Expr("sym", data=(name,), shape=(s.stop - s.start,))
 
     @property
     def yaw(self) -> Expr:
+        if self.C_wb.op != "sym":
+            return function("arctan2", self.C_wb[1, 0], self.C_wb[0, 0])
         return Expr("sym", data=("yaw",))
+
+    def replace(self, **parts) -> SymbolicState:
+        x = copy.copy(self)
+        x.C_wb = wrap(parts.pop("C_wb", self.C_wb))
+        x.parts = dict(self.parts)
+        for name in self._estimated(parts):
+            value, size = wrap(parts[name]), self[name].shape
+            if value.shape != size:  # one number for each value, if it fits at all
+                value = add(constant(np.zeros(size)), value) if not value.shape else value
+            if value.shape != size or x.C_wb.shape != (3, 3):
+                raise TraceError(f"'{name}' has the shape {size}, not {value.shape}")
+            x.parts[name] = value
+        return x
+
+    def flat(self) -> Expr:
+        """The whole state as one expression."""
+        values = [self[name] for name in self.layout if name != "C_wb"]
+        return Expr("state", [self.C_wb, *values], shape=(6 + self.dim,))
 
 
 def _inputs(sensor) -> dict:
     """What the function reads besides the state: attributes of the sensor and outer variables."""
-    formula = getattr(sensor, "h", None) or getattr(sensor, "without_errors", None)
-    function = formula or type(sensor).expected
+    formulas = (getattr(sensor, name, None) for name in ("h", "without_errors", "f"))
+    function = next(filter(None, formulas), type(sensor).expected)
     code = function.__code__
     outer = {n: function.__globals__[n] for n in code.co_names if n in function.__globals__}
     for name, cell in zip(code.co_freevars, function.__closure__ or (), strict=True):
         outer[name] = cell.cell_contents
-    return {**{f"self.{k}": v for k, v in vars(sensor).items()}, **outer}
+    own = {f"self.{k}": v for k, v in vars(sensor).items() if k not in sensor.readings}
+    return {**own, **outer}
 
 
 def record(sensor, layout, origin_b=None, decide=_decide) -> Expr:
@@ -747,7 +825,10 @@ def record(sensor, layout, origin_b=None, decide=_decide) -> Expr:
     for name, value in vars(sensor).items():
         if isinstance(value, np.ndarray) and value.dtype == float and name not in ("R", "value"):
             known = None if name in sensor.readings else value
-            setattr(twin, name, Expr("param", data=(name, sensor.topic, known), shape=value.shape))
+            symbol = Expr("param", data=(name, sensor.topic, known), shape=value.shape)
+            if name == "u":  # the input of a motion, whose derivative is needed as well
+                symbol = Expr("sym", data=(name,), shape=value.shape)
+            setattr(twin, name, symbol)
     _names.clear()
     _names.update({id(v): n for n, v in _inputs(sensor).items() if isinstance(v, np.ndarray)})
     before, _decide = _decide, decide
@@ -815,6 +896,19 @@ def cases(sensor, layout, origin_b=None, limit=6) -> list:
 # ---------------------------------------------------------------- running
 
 
+def _size(h, sensor, layout) -> tuple:
+    """How many rows and columns the derivative has."""
+    n = max(s.stop for s in layout.values())
+    return (n, n + sensor.dim) if h.op == "state" else (sensor.dim, n)
+
+
+def _columns(name, layout) -> str:
+    """Which columns of the derivative belong to a part of the state, or to the input."""
+    if name == "u":
+        return f"{max(s.stop for s in layout.values())}:"
+    return f"{layout[name].start}:{layout[name].stop}"
+
+
 def _yaw_row(C):
     """Derivative of the yaw by a turn in the world frame."""
     x, y, z = C[:, 0]
@@ -851,7 +945,9 @@ class _Code:
         code = {
             "param": lambda: f"sensor.{e.data[0]}",
             "sym": lambda: (
-                f"x.{e.data[0]}"
+                "sensor.u"
+                if e.data[0] == "u"
+                else f"x.{e.data[0]}"
                 if e.data[0] in ("C_wb", "origin_b", "gyro_b", "yaw")
                 else f"x[{e.data[0]!r}]"
             ),
@@ -869,6 +965,7 @@ class _Code:
             "call": lambda: f"np.{e.data}({', '.join(a)})",
             "index": lambda: f"{a[0]}[{e.data if isinstance(e.data, int) else list(e.data)}]",
             "stack": lambda: f"np.hstack([{', '.join(a)}])",
+            "state": lambda: f"np.hstack([{a[0]}.ravel(), {', '.join(a[1:])}])",
             "compare": lambda: f"1.0 * ({a[0]} {e.data} {a[1]})",
             "scale": lambda: (
                 f"np.where(np.reshape({a[0]}, (-1, 1)), {a[1]}, 0.0)"
@@ -915,16 +1012,16 @@ class _Program(_Code):
         decisions = Decisions(ask)
         self.many, self.error, result = None, None, None
         try:
-            self.h = record(sensor, x.layout, decide=decisions)
+            origin_b = getattr(sensor, "origin_b", None)
+            self.h = record(sensor, x.layout, origin_b, decisions)
             self.blocks = {k: expand(M) for k, M in derivative(self.h).items()}
-            if max(self.h.size, 1) != sensor.dim:
+            if self.h.op != "state" and max(self.h.size, 1) != sensor.dim:
                 raise TraceError(f"it returns {max(self.h.size, 1)} values, not {sensor.dim}")
             result = f"{self.emit(self.h)}, H"
-            self.lines.append(f"H = np.zeros(({sensor.dim}, {x.dim}))")
+            self.lines.append(f"H = np.zeros({_size(self.h, sensor, x.layout)})")
             for name, M in self.blocks.items():
                 if not is_zero(M):
-                    s = x.layout[name]
-                    self.lines.append(f"H[:, {s.start}:{s.stop}] = {self.emit(M)}")
+                    self.lines.append(f"H[:, {_columns(name, x.layout)}] = {self.emit(M)}")
         except (TraceError, RecursionError) as e:
             log.debug("%s: numeric derivative, because %s", sensor.topic, e)
             self.error = e
@@ -1065,12 +1162,11 @@ class _ManyProgram:
         if single.error:
             return
         self.expected = self.compile(sensor, self.emit(single.h))
-        dim = max(s.stop for s in layout.values())
-        self.lines.append(f"H = np.zeros((len(x.vector), {sensor.dim}, {dim}))")
+        size = _size(single.h, sensor, layout)
+        self.lines.append(f"H = np.zeros((len(x.vector), *{size}))")
         for name, M in single.blocks.items():
             if not is_zero(M):
-                s = layout[name]
-                self.lines.append(f"H[..., {s.start}:{s.stop}] = {self.emit(M)}")
+                self.lines.append(f"H[..., {_columns(name, layout)}] = {self.emit(M)}")
         self.jacobian = self.compile(sensor, "H")
 
     def compile(self, sensor, result):
@@ -1095,6 +1191,8 @@ class _ManyProgram:
             "sym": lambda: (
                 "np.arctan2(x.C_wb[:, 1, 0], x.C_wb[:, 0, 0])[:, None]"
                 if e.data[0] == "yaw"
+                else "sensor.u"
+                if e.data[0] == "u"
                 else f"x.{e.data[0]}"
                 if e.data[0] in ("C_wb", "origin_b", "gyro_b")
                 else f"x[{e.data[0]!r}]"
@@ -1113,6 +1211,9 @@ class _ManyProgram:
             "call": lambda: f"np.{e.data}({', '.join(a)})",
             "index": lambda: f"{a[0]}[..., {rows}]",
             "stack": lambda: f"stack({', '.join(a)})",
+            "state": lambda: (
+                f"stack({a[0]}.reshape(*{a[0]}.shape[:-2], 9), {', '.join(a[1:])})"
+            ),
             "compare": lambda: f"1.0 * ({a[0]} {e.data} {a[1]})",
             "scale": lambda: (
                 f"np.where({a[0]}[..., None], {a[1]}, 0.0)"

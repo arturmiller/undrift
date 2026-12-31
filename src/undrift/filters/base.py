@@ -7,7 +7,7 @@ from typing import NamedTuple
 import numpy as np
 
 from ..arrays import ArrayK, ArrayKxN, ArrayM, ArrayMxM, ArrayNxM, ArrayNxN
-from ..motion import Motion
+from ..motion import MotionStep
 from ..state import State, flip, times
 
 
@@ -50,6 +50,6 @@ class Filter:
         P_xx_new = P_xx - K @ S @ flip(K)
         return x.plus(times(K, z - expected.z)), 0.5 * (P_xx_new + flip(P_xx_new))
 
-    def cross(self, x: State, P_xx: ArrayNxN, motion: Motion, after: State) -> ArrayNxN:
+    def cross(self, x: State, P_xx: ArrayNxN, motion: MotionStep, after: State) -> ArrayNxN:
         """Covariance between the state before and after ``motion``, only for smoothing."""
         return P_xx @ motion.jacobian(x).T

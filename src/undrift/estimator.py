@@ -7,13 +7,14 @@ import logging
 from collections import deque
 from functools import partial
 from itertools import count
+from math import ceil
 from typing import NamedTuple
 
 import numpy as np
 
 from .arrays import ArrayM, ArrayMxM, ArrayNxN
 from .filters import EKF, UKF, Particles
-from .motion import CoastingMotion, StrapdownMotion
+from .motion import ModelStep, StrapdownMotion
 from .parts import layout_of, values_of
 from .sensors.virtual_imu import Change, VirtualIMU
 from .smoother import Corrected, Predicted, Replaced
@@ -41,6 +42,12 @@ class _Correction(NamedTuple):
     R: ArrayMxM
 
 
+class _Input(NamedTuple):
+    t: float
+    order: int  # as in a correction
+    u: ArrayM  # what the motion gets from now on
+
+
 def _covariance(x, variances):
     """Covariance for independent errors, as a covariance of ``x.plus``.
 
@@ -58,7 +65,7 @@ class _Estimator:
     Both keep the last ``max_delay`` seconds. If a correction arrives late, they
     go back to the state before it and repeat everything since then.
 
-    ``motion`` is what predicts, the IMUs or :class:`~undrift.Coasting`. Like the sensors
+    ``motion`` is what predicts, the IMUs or a :class:`~undrift.Motion`. Like the sensors
     it brings parts of the state.
     """
 
@@ -319,67 +326,65 @@ class Estimator(_Estimator):
         self._reading = (change.t, change.value)
 
 
-class CoastingEstimator(_Estimator):
-    """For robots without an IMU: between messages the robot carries on as before."""
+class MotionEstimator(_Estimator):
+    """For robots without an IMU: a :class:`~undrift.Motion` says what they do between messages."""
 
     def __init__(self, robot, start, filter="ekf", max_delay=1.0):
-        super().__init__(robot, robot.coasting, start, filter, max_delay)
+        super().__init__(robot, robot.motion, start, filter, max_delay)
         if not any(s.gives_level for s in robot.sensors.values()):
             raise ValueError(
                 "Without an IMU nothing tells roll and pitch. Add an IMU, FlatGround(), "
                 "or your own sensor with gives_level=True."
             )
         self.x, self.P_xx = self._start()
-        self._history = deque()  # (correction, what the state was before it)
+        self._u = np.zeros(robot.motion.dim)  # the input that counts now
+        self._history = deque()  # (correction or input, what the state was before it)
+
+    def _read(self, message) -> _Correction | _Input | None:
+        motion = self.robot.motion
+        if message.topic not in self.robot.inputs:
+            return super()._read(message)
+        u = motion.read(message.value, message.covariance)
+        return None if u is None else _Input(message.t, next(self._order), u)
 
     def process(self, message) -> list[Estimate]:
         """Take one message. Returns the new estimate."""
-        correction = self._read(message)
-        if correction is None:
+        new = self._read(message)
+        if new is None:
             return []
-        if self.t is None or correction.t > self.t - SAME_TIME:
-            self._take(correction)
-        elif self._history[0][0].t <= correction.t + SAME_TIME:
-            repeat = [correction]
-            while self._history[-1][0].t > correction.t + SAME_TIME:
-                item, (self.t, self.x, self.P_xx, known) = self._history.pop()
+        if self.t is None or new.t > self.t - SAME_TIME:
+            self._take(new)
+        elif self._history[0][0].t <= new.t + SAME_TIME:
+            repeat = [new]
+            while self._history[-1][0].t > new.t + SAME_TIME:
+                item, (self.t, self.x, self.P_xx, self._u, known) = self._history.pop()
                 self._recall(known)
                 repeat.append(item)
-            for c in sorted(repeat):
-                self._take(c)
+            for item in sorted(repeat, key=lambda item: item[:2]):
+                self._take(item)
         else:
             self.late_messages += 1
             return []
         return [self._estimate()]
 
-    def _take(self, correction):
-        self._history.append((correction, (self.t, self.x, self.P_xx, self._memory())))
-        while self._history[0][0].t < correction.t - self.max_delay:
+    def _take(self, item):
+        self._history.append((item, (self.t, self.x, self.P_xx, self._u, self._memory())))
+        while self._history[0][0].t < item.t - self.max_delay:
             self._history.popleft()
         if self.t is None:
-            self.t = correction.t
-        self._advance(correction.t)
-        self._correct(self.robot.sensors[correction.topic], correction.z, correction.R)
+            self.t = item.t
+        self._advance(item.t)
+        if isinstance(item, _Input):
+            self._u = item.u
+        else:
+            self._correct(self.robot.sensors[item.topic], item.z, item.R)
         self._apply_knowledge()
 
     def _advance(self, t):
-        dt = t - self.t
-        if dt <= 0:
-            return
-        motion = CoastingMotion(dt, self._fades)
-        self._predict(motion, lambda x: self._noise(motion(x).C_wb, dt), t)
-
-    def _noise(self, C_wb, dt):
-        """Random changes of speed and turn rate, and what they do to position and rotation."""
-        c, eye = self.robot.coasting, np.eye(3)
-        rot, vel, pos, omega = (
-            self.layout[k] for k in ("C_wb", "velocity_w", "position_w", c.angular_velocity_b.key)
-        )
-        Q = np.diag(self._drift**2 * dt)
-        Q[vel, vel] = c.accel_noise**2 * dt * eye
-        Q[pos, pos] = c.accel_noise**2 * dt**3 / 3 * eye
-        Q[pos, vel] = Q[vel, pos] = c.accel_noise**2 * dt**2 / 2 * eye
-        Q[rot, rot] = c.turn_noise**2 * dt**3 / 3 * eye
-        Q[rot, omega] = c.turn_noise**2 * dt**2 / 2 * C_wb
-        Q[omega, rot] = Q[rot, omega].T
-        return Q
+        begin, model = self.t, self.robot.motion
+        n = max(1, ceil((t - begin) / model.max_step - 1e-9))
+        for i in range(1, n + 1):
+            end = begin + (t - begin) * i / n if i < n else t
+            if end > self.t:
+                step = ModelStep(model, end - self.t, self._u, self._fades)
+                self._predict(step, partial(step.noise, drift=self._drift), end)

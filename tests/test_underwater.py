@@ -1,4 +1,4 @@
-"""The vehicle of tutorial 4, and the page that steers it."""
+"""The vehicle of tutorial 5, and the page that steers it."""
 
 import json
 import sys

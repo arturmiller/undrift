@@ -1,4 +1,4 @@
-"""The phone demo of tutorial 5, with a pretended phone."""
+"""The phone demo of tutorial 6, with a pretended phone."""
 
 import json
 import ssl

@@ -1,4 +1,4 @@
-# 6. An underwater world in Gazebo
+# 7. An underwater world in Gazebo
 
 Two windows: in [Gazebo](https://gazebosim.org) you steer a vehicle through the sea, and in
 [PlotJuggler](https://github.com/PlotJuggler/PlotJuggler) you watch what its sensors measure. undrift runs in between, as a ROS 2 node.
@@ -15,7 +15,7 @@ second half it is switched off for a while.*
 | **PlotJuggler** | draws every number in every topic as a curve, live |
 | **undrift** | listens to the sensors and says where the vehicle is |
 
-You do not need to know ROS or Gazebo. If you only want to steer, [tutorial 4](4-underwater.md) is shorter and needs neither.
+You do not need to know ROS or Gazebo. If you only want to steer, [tutorial 5](5-underwater.md) is shorter and needs neither.
 
 ## 1. Install
 

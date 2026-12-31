@@ -67,7 +67,7 @@ If something looks wrong, `print(track.diagnosis())` compares each sensor with w
 
 ## The examples
 
-The examples, and the vehicle of [tutorial 4](4-underwater.md), are in the repository. With uv:
+The examples, and the vehicle of [tutorial 5](5-underwater.md), are in the repository. With uv:
 
 ```
 git clone https://github.com/arturmiller/undrift

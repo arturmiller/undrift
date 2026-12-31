@@ -1,4 +1,4 @@
-"""Draw what box plus and box minus are good for, for tutorials/3-filter.md.
+"""Draw what box plus and box minus are good for, for tutorials/4-filter.md.
 
 uv run examples/boxplus.py
 """

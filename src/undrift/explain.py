@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from . import symbolic
-from .motion import GRAVITY_W
+from .motion import GRAVITY_W, Coasting
 from .parts import CORE, layout_of, values_of
 from .sensors.virtual_imu import VirtualIMU
 from .symbolic import Expr, add, constant, expand, is_identity, is_zero, mat, neg, value_of
@@ -33,6 +33,8 @@ NAMES = {  # LaTeX, plain text. The end of an index is a coordinate system, see 
     "gyro_b": (r"\boldsymbol{\omega}_{m,b}", "ω_m_b"),
     "accel_b": (r"\mathbf{a}_{m,b}", "a_m_b"),
     "origin_b": (r"\mathbf{c}_b", "c_b"),
+    "u": (r"\mathbf{u}", "u"),
+    "dt": (r"\Delta t", "Δt"),
     "yaw": (r"\psi", "ψ"),
     "at": (r"\mathbf{r}_b", "r_b"),
     "C_bs": (r"\mathbf{C}_{bs}", "C_bs"),
@@ -582,11 +584,16 @@ def explain(robot, start=None) -> Explanation:
     robot.sensors = sensors
     with_imu = bool(robot.imus)
     imu = VirtualIMU([_placed(i)[0] for i in robot.imus.values()]).setup if with_imu else None
-    owners = [imu or robot.coasting, *robot.sensors.values()]
+    owners = [imu or robot.motion, *robot.sensors.values()]
     layout = layout_of(owners)
     std, drift, fades = values_of(layout, owners)
     _state(out, robot, layout, start, imu, std)
-    core = (_imu_motion if with_imu else _coasting_motion)(out, robot, layout, imu)
+    if with_imu:
+        core = _imu_motion(out, robot, layout, imu)
+    elif type(robot.motion) is Coasting:
+        core = _coasting_motion(out, robot, layout)
+    else:
+        core = _own_motion(out, robot, layout)
     _noise(out, core, drift, layout, fades)
     for s in robot.sensors.values():
         _correction(out, s, layout, robot.topics[s.topic])
@@ -604,6 +611,11 @@ def _placed(sensor):
 
 
 _MATH_NUMBER = re.compile(r"\d[\d.]*( \\cdot 10\^\{-?\d+\}|\^\{-?\d+\})?")
+
+
+def _dollars(text) -> str:
+    """Text with its numbers set as formulas."""
+    return _MATH_NUMBER.sub(r"$\g<0>$", text)
 
 
 def _state(out, robot, layout, start, imu, brought):
@@ -625,11 +637,11 @@ def _state(out, robot, layout, start, imu, brought):
     for name, part in layout.items():
         topic, _, what = name.rpartition(" ")
         n = part.stop - part.start
-        owner = f"`{robot.topics[topic]}`" if topic else "the IMU"
+        owner = f"`{robot.topics[topic]}`" if topic else "the motion" if imu is None else "the IMU"
         meaning = MEANING.get(name, f"{what} of {owner}")
         value = std.get(name, "from `Start`")
         if name in std:
-            value = _MATH_NUMBER.sub(r"$\g<0>$", value)
+            value = _dollars(value)
             value += f" {UNITS[name]}" if name in UNITS else ""
         rows.append([f"${symbol(name, size=n)}$", meaning, str(n), value])
     out.table(["Symbol", "Meaning", "Size", r"Uncertainty at the start ($\sigma$)"], rows)
@@ -688,10 +700,11 @@ def _matrix(out, layout, A):
 
 
 def _noise(out, core, drift, layout, fades):
-    rows = [[f"${symbol(n)}$", f"${number(v)}$ {UNITS[n]}"] for n, v in core]
+    rows = [[f"${symbol(n)}$", f"{_dollars(_each(np.atleast_1d(v)))} {UNITS.get(n, '')}".strip()]
+            for n, v in core]  # fmt: skip
     for name, part in layout.items():
         if name not in CORE:
-            value = _MATH_NUMBER.sub(r"$\g<0>$", _each(drift[part]))
+            value = _dollars(_each(drift[part]))
             tex = symbol(name, size=part.stop - part.start)
             rows.append([f"${tex}$", f"{value} {UNITS.get(name, '')}".strip()])
     out.text(r"Noise $\mathbf{Q}$, as standard deviation after one second:")
@@ -732,7 +745,7 @@ def _imu_motion(out, robot, layout, imu):
     return [("C_wb", imu.noise[0]), ("velocity_w", imu.noise[1])]
 
 
-def _coasting_motion(out, robot, layout, imu):
+def _coasting_motion(out, robot, layout):
     out.heading("Motion: carries on as before")
     out.text("There is no IMU, so the robot is assumed to keep its speed and turn rate:")
     out.math(
@@ -746,7 +759,85 @@ def _coasting_motion(out, robot, layout, imu):
         ]
     )  # fmt: skip
     _matrix(out, layout, error_dynamics(layout))
-    return [("velocity_w", robot.coasting.accel_noise)]
+    return [("velocity_w", robot.motion.accel_noise)]
+
+
+def _own_motion(out, robot, layout):
+    motion = robot.motion
+    kind, by = type(motion).__name__, f", driven by {motion.input}" if motion.input else ""
+    out.heading(f"Motion: {kind}{by}")
+    doc = (type(motion).__doc__ or "").strip().split("\n\n")[0].split("\n")[0]
+    if doc:
+        out.text(_prose(doc))
+    noise = [("velocity_w", motion.accel_noise)]
+    noise += [("u", motion.noise)] if motion.dim else []
+    try:
+        cases = symbolic.cases(motion, layout, motion.origin_b)
+        cases = [(decisions, y, _blocks(y)) for decisions, y in cases]
+    except symbolic.TooLong as e:
+        out.text(f"The formula is not shown, because {e}. The motion works all the same.")
+        return noise
+    except symbolic.TraceError as e:
+        out.text(f"The formula cannot be shown: {_prose(e)}.")
+        out.text("The motion works, with a numeric derivative where this happens.")
+        return noise
+    out.text(r"The state $\mathbf{x}' = f(\mathbf{x})$ after a short time $\Delta t$, and its "
+             r"derivative $\mathbf{F}$. Parts that are not listed stay as they are, and blocks "
+             "that are not listed are zero.")  # fmt: skip
+    if motion.dim:
+        out.text(r"The input $\mathbf{u}$ counts until the next message. "
+                 r"$\mathbf{G}$ is the derivative by it.")  # fmt: skip
+    if len(cases) > 1:
+        out.text("The function decides from the state, so there is a formula for each case.")
+    for decisions, y, blocks in cases:
+        lines = _condition(decisions)
+        out.math([*lines, *_motion_formulas(y, blocks, layout)])
+    _say_what_J_is(out, [M for *_, blocks in cases for M in blocks.values()])
+    parameters = {}
+    for decisions, y, _ in cases:
+        for e in (y, *(c for c, _ in decisions)):
+            _parameters(e, parameters)
+    parameters.pop(("param", "dt"), None)
+    if parameters:
+        out.table(["Symbol", "Meaning", "Value"],
+                  [[f"${symbol(n)}$", "constant" if op == "const" else "parameter", _numbers(v)]
+                   for (op, n), v in parameters.items()])  # fmt: skip
+    return noise
+
+
+def _motion_formulas(y, blocks, layout) -> list:
+    names, new, lines, changed = list(layout), {}, [], set()
+    for name, value in zip(names, y.args, strict=True):
+        if value.op != "sym" or value.data[0] != name:
+            changed.add(name)
+            tex, plain = _primed(name, value.size)
+            lines.append((f"{tex} &= {LATEX(value)}", f"{plain} = {PLAIN(value)}"))
+            if value.op not in ("sym", "const", "param"):
+                new[value.key] = tex, plain
+    latex, text = _Writer(aliases=new), _Writer(True, new)
+    for i, row in enumerate(names):
+        if row not in changed:
+            continue
+        for column in [*names, "u"]:
+            M = blocks.get(column, constant(np.zeros((max(s.stop for s in layout.values()), 1))))
+            M = M.args[i] if M.op == "blocks" else constant(value_of(M)[layout[row]])
+            if is_zero(M) and row != column:
+                continue
+            where = [symbol(row, size=M.shape[0])], [symbol(row, True)]
+            if column != "u":
+                where[0].append(symbol(column, size=M.shape[1]))
+                where[1].append(symbol(column, True))
+            letter = "G" if column == "u" else "F"
+            lines.append((rf"\mathbf{{{letter}}}_{{{', '.join(where[0])}}} &= {latex(M)}",
+                          f"{letter}[{', '.join(where[1])}] = {text(M)}"))  # fmt: skip
+    return lines
+
+
+def _primed(name, size) -> tuple[str, str]:
+    """The symbol of a part of the state after the motion."""
+    tex = symbol(name, size=size)
+    head, low, rest = tex.partition("_")
+    return f"{head}'{low}{rest}" if name in NAMES else f"{tex}'", f"{symbol(name, True)}'"
 
 
 def _angles(R) -> str:
@@ -808,6 +899,16 @@ def _formulas(h, blocks, layout) -> list:
     return lines if blocks else [*lines, (r"\mathbf{H} &= \mathbf{0}", "H = 0")]
 
 
+def _condition(decisions) -> list:
+    """The line that says when the formulas below it hold, if they do not always."""
+    if not decisions:
+        return []
+    true = [c if so else symbolic.opposite(c) for c, so in decisions]
+    tex = r" \text{ and } ".join(map(LATEX.condition, true))
+    plain = " and ".join(map(PLAIN.condition, true))
+    return [(rf"&\text{{If }} {tex}\text{{:}}", f"If {plain}:")]
+
+
 def _correction(out, sensor, layout, topic):
     kind = type(sensor).__name__
     every = getattr(sensor, "every", None)
@@ -833,12 +934,7 @@ def _correction(out, sensor, layout, topic):
     if len(cases) > 1:
         out.text("The function decides from the state, so there is a formula for each case.")
     for decisions, h, blocks in cases:
-        lines = _formulas(h, blocks, layout)
-        if decisions:
-            true = [c if so else symbolic.opposite(c) for c, so in decisions]
-            tex = r" \text{ and } ".join(map(LATEX.condition, true))
-            plain = " and ".join(map(PLAIN.condition, true))
-            lines.insert(0, (rf"&\text{{If }} {tex}\text{{:}}", f"If {plain}:"))
+        lines = [*_condition(decisions), *_formulas(h, blocks, layout)]
         out.math(lines if decisions else [*lines, _measurement_noise(sensor)])
     if len(cases) > 1:
         out.math([_measurement_noise(sensor)])

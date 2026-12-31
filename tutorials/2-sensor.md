@@ -57,7 +57,7 @@ $`\mathbf{b}`$ whatever else is estimated, such as the errors that the sensors b
 The first three are a fixed core, the same for every robot. Only $`\mathbf{b}`$ depends on the sensors: an IMU brings
 its two biases, a GPS with `offset=5.0` appends [three more values](#gps), and without an IMU the turn rate is in there
 too. All of these are ordinary vectors that are simply added, however many there are. So the two operators below are
-defined once, and fit every robot. That is also why [every filter works with every robot](3-filter.md#what-a-filter-does).
+defined once, and fit every robot. That is also why [every filter works with every robot](4-filter.md#what-a-filter-does).
 
 An orientation is a rotation matrix. It has nine numbers but only three degrees of freedom, and the sum of two
 rotation matrices is not a rotation. So $`\mathbf{x} + \boldsymbol{\delta}`$ makes no sense. Instead, the state has two
@@ -697,50 +697,8 @@ sensors: a DVL, for example, finds its own `tilt` relative to the IMU.
 All these errors only show when the robot turns and accelerates in many ways, and when precise sensors such as RTK GPS
 tell the truth. Otherwise leave them off.
 
-What moves the state is the function $`f`$ of the [system model](3-filter.md#the-underlying-dynamic-system-model) that
-every filter uses. The reading of the IMU, $`\mathbf{u}`$, is given to the motion when it is made, so in the code only
-$`\mathbf{x}`$ is left as an argument:
-
-```py
-# motion.py
-class StrapdownMotion(Motion):
-    ...
-    def __call__(self, x: State) -> State:
-        return self._move(x, *x.layout.imu.corrected(x, self.gyro_b, self.accel_b))
-
-    def _move(self, x: State, turn_rate_b: np.ndarray, accel_b: np.ndarray) -> State:
-        dt = self.dt
-        a_w = times(x.C_wb, accel_b) + GRAVITY_W
-        vector = x.vector.copy()
-        vector[..., 0:3] += a_w * dt
-        vector[..., 3:6] += x["velocity_w"] * dt + 0.5 * a_w * dt**2
-        C_wb = x.C_wb @ so3_exp(turn_rate_b * dt)
-        return State(C_wb, self._faded(vector), x.layout, self.gyro_b, x.origin_b)
-```
-
-```math
-f(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{wb} \exp\left(\left[\boldsymbol{\omega}_b \, \Delta t\right]_\times\right) \\ \mathbf{v}_w + \mathbf{a}_w \, \Delta t \\ \mathbf{p}_w + \mathbf{v}_w \, \Delta t + \tfrac{1}{2} \, \mathbf{a}_w \, \Delta t^2 \\ \mathbf{b} \end{pmatrix}
-\qquad
-\mathbf{a}_w = \mathbf{C}_{wb} \, \mathbf{a}_b + \mathbf{g}_w
-```
-
-- `corrected` calls `without_errors` with the reading and the errors in the state.
-- `a_w`: the acceleration without its errors, turned into the world, plus gravity. At rest an accelerometer shows 9.81
-  upwards, and the sum is zero.
-- The velocity grows by $`\mathbf{a}_w \Delta t`$, the position by the way that belongs to it.
-- `C_wb`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}_{wb}`$, because the
-  gyro measures in the axes of the robot.
-- `_faded` lets errors such as the `offset` of a GPS slowly go to zero. The biases stay.
-
-Again a matrix is needed, and again it follows from the function. Only the minus is now $`\boxminus`$, because $`f`$ gives a
-state and not a plain vector:
-
-```math
-\mathbf{F} = \left. \frac{\partial \, \left(f\left(\mathbf{x} \boxplus \boldsymbol{\delta}\right) \boxminus f(\mathbf{x})\right)}{\partial \boldsymbol{\delta}} \right|_{\boldsymbol{\delta} = \mathbf{0}}
-```
-
-This one is written by hand in [motion.py](../src/undrift/motion.py), and a test compares it with the formula above.
-What a filter does with $`\mathbf{F}`$ and $`\mathbf{H}`$ is the topic of the [next tutorial](3-filter.md).
+What moves the state with this turn rate and acceleration is the topic of the
+[next tutorial](3-motion.md#with-an-imu).
 
 **Message:** turn rate around x, y and z in rad/s, then acceleration in m/s². Several IMUs are averaged into one,
 with one common set of errors in the axes of the robot. They have to be of the same type.
@@ -987,4 +945,4 @@ for estimate in estimator.process(message):
 - Use the functions of NumPy. undrift cannot look into others, such as `math.sqrt`, nor into `int(...)` of the state. The
   sensor still works, but with a numeric derivative, which is slower.
 
-**Next:** [Filters](3-filter.md), or [steer an underwater vehicle](4-underwater.md)
+**Next:** [Motion](3-motion.md), or [steer an underwater vehicle](5-underwater.md)

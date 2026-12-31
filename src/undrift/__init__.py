@@ -3,8 +3,9 @@
 from .estimator import Estimate, Estimator
 from .filters import EKF, UKF, Expected, Filter, Particles
 from .geo import LocalFrame
+from .motion import Coasting, Motion
 from .parts import Vector
-from .robot import Coasting, Message, Robot, Start, Track
+from .robot import Message, Robot, Start, Track
 from .sensors import (
     DVL,
     GPS,
@@ -43,6 +44,7 @@ __all__ = [
     "Magnetometer",
     "Message",
     "MissingMountError",
+    "Motion",
     "NoSideSlip",
     "Particles",
     "Pressure",

@@ -48,7 +48,7 @@ class UndriftNode(Node):
         self._broadcaster = TransformBroadcaster(self) if publish_tf else None
         self._tf = Buffer()
         self._listener = TransformListener(self._tf, self)
-        self._missing = {**robot.imus, **robot.sensors}
+        self._missing = {**robot.imus, **robot.sensors, **robot.inputs}
         for topic, sensor in list(self._missing.items()):
             if hasattr(sensor, "every"):  # knowledge like NoSideSlip has no topic
                 del self._missing[topic]

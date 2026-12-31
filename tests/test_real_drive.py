@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from undrift import GPS, Message, Robot, Start, Vector, Wheels, sim
-from undrift.motion import CoastingMotion, StrapdownMotion
+from undrift.motion import Coasting, ModelStep, StrapdownMotion
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "examples/nclt"))
 import nclt
@@ -100,7 +100,7 @@ def test_offset_and_scale_are_estimated_honestly():
     assert max(scales) < 0.05  # known better than the 0.1 at the start
 
 
-@pytest.mark.parametrize("motion", [StrapdownMotion, CoastingMotion])
+@pytest.mark.parametrize("motion", [StrapdownMotion, ModelStep])
 def test_fading_jacobian_matches_numeric(motion):
     robot = Robot(*rover_sensors(offset=3.0)) if motion is StrapdownMotion else None
     if robot is None:
@@ -110,8 +110,9 @@ def test_fading_jacobian_matches_numeric(motion):
         robot.sensors["/fix"].offset = Vector(3, start=(3.0, 3.0, 6.0), lasts=60.0)
     estimator = robot.estimator(Start(velocity=(1, 2, 3), yaw_deg=40))
     x = estimator.x.plus(np.random.default_rng(0).normal(size=estimator.x.dim) * 0.3)
-    inputs = (np.array([0.3, -0.2, 0.9, 0.5, 1.0, 9.5]),) if motion is StrapdownMotion else ()
-    move = motion(*inputs, 0.01, estimator._fades)
+    reading = np.array([0.3, -0.2, 0.9, 0.5, 1.0, 9.5])
+    how = reading if motion is StrapdownMotion else Coasting()
+    move = motion(how, 0.01, fades=estimator._fades)
     numeric = np.empty((x.dim, x.dim))
     for i, d in enumerate(np.eye(x.dim) * 1e-5):
         numeric[:, i] = move(x.plus(d)).minus(move(x.plus(-d))) / 2e-5

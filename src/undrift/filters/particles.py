@@ -18,7 +18,7 @@ from typing import NamedTuple
 import numpy as np
 
 from ..arrays import ArrayK, ArrayKxNxN, ArrayM, ArrayMxM, ArrayNxM, ArrayNxN
-from ..motion import Motion
+from ..motion import MotionStep
 from ..sensors import Sensor
 from ..state import State, flip, times
 from .base import Expected, mean
@@ -63,7 +63,7 @@ class Particles(EKF):
         self.random = np.random.default_rng(seed)
 
     def predict(
-        self, x: State, P_xx: ArrayNxN, motion: Motion, Q: ArrayNxN
+        self, x: State, P_xx: ArrayNxN, motion: MotionStep, Q: ArrayNxN
     ) -> tuple[State, ArrayNxN]:
         cloud = self._cloud(x, P_xx)
         if len(cloud.weights) == 1 and not self._too_uncertain(cloud, "C_wb"):

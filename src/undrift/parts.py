@@ -86,6 +86,16 @@ class Vector:
         vars(owner)[self.key] = value
 
 
+def switch_on(owner: Any, brings: dict[str, ArrayLike | Vector]) -> None:
+    """Give some of what a type declares a size, for one sensor or motion."""
+    for name, start in brings.items():
+        declared = getattr(type(owner), name, None)
+        if not isinstance(declared, Vector):
+            raise TypeError(f"{type(owner).__name__} has no option '{name}'.")
+        part = start if isinstance(start, Vector) else declared.starting_with(start)
+        setattr(owner, name, part)
+
+
 def declared_in(kind: type) -> dict[str, Vector]:
     """What a type of sensor or motion can add to the state: name -> Vector."""
     found = {n: v for k in reversed(kind.__mro__) for n, v in vars(k).items()}
@@ -105,9 +115,11 @@ class Layout(dict):
     """The name of each part of the state, and the slice of the error vector where it is.
 
     ``imu`` is the one that knows how to get the true turn rate from the reading of the gyro.
+    ``off`` are the names of what could be in the state, but is not on this robot.
     """
 
     imu = None
+    off = frozenset()
 
     def __eq__(self, other: object) -> bool:
         return super().__eq__(other) and self.imu is getattr(other, "imu", None)
@@ -117,10 +129,12 @@ def layout_of(owners: Iterable[Any]) -> Layout:
     """Where each part is in the error vector: the core first, then what the owners bring."""
     owners = list(owners)
     layout, n = Layout(CORE), 9
+    brought = [p for owner in owners for p in brought_by(owner)]
     layout.imu = next((o for o in owners if hasattr(o, "turn_rate_b")), None)
-    for part in (p for owner in owners for p in brought_by(owner) if p.on):
+    for part in (p for p in brought if p.on):
         layout[part.key] = slice(n, n + part.size)
         n += part.size
+    layout.off = frozenset({p.key for p in brought} | {"angular_velocity_b"}) - layout.keys()
     return layout
 
 

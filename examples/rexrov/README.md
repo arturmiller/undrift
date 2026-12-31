@@ -43,7 +43,7 @@ docker run --rm -it --init --shm-size=1g -p 127.0.0.1:8000:8000 -e LIBGL_ALWAYS_
   -v "$PWD":/undrift --entrypoint bash ioeslab/posim:1.2.0 /undrift/examples/rexrov/play.sh
 ```
 
-[Tutorial 4](../../tutorials/4-underwater.md) explains the page, and has a smaller simulation that needs no Docker.
+[Tutorial 5](../../tutorials/5-underwater.md) explains the page, and has a smaller simulation that needs no Docker.
 
 ## Record a new dive
 

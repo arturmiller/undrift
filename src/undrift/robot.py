@@ -7,9 +7,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .estimator import CoastingEstimator, Estimate, Estimator
+from .estimator import Estimate, Estimator, MotionEstimator
 from .explain import Explanation, explain
-from .motion import Coasting
+from .motion import Coasting, Motion
 from .sensors import InertialUnit, MissingMountError, Sensor
 from .smoother import Recording, smooth
 from .watch import diagnosis
@@ -77,14 +77,20 @@ class Robot:
     """A robot is a list of its sensors. The filter state follows from them, see
     :mod:`undrift.parts`.
 
-    ``coasting`` matters only without an IMU. Corrections that arrive up to
-    ``max_delay`` seconds late are still used. Measurements that do not fit are
-    left out. After ``patience`` seconds the filter considers that it may be
-    wrong itself, see :mod:`undrift.watch`. ``None`` turns this check off.
+    ``motion`` says what a robot without an IMU does between messages, see
+    :class:`~undrift.Motion`. If nothing is said, it is :class:`~undrift.Coasting`. With an IMU
+    there is none, because then the IMU tells how the robot moves.
+
+    Corrections that arrive up to ``max_delay`` seconds late are still used. Measurements that do
+    not fit are left out. After ``patience`` seconds the filter considers that it may be wrong
+    itself, see :mod:`undrift.watch`. ``None`` turns this check off.
     """
 
-    def __init__(self, *sensors, coasting=None, max_delay=1.0, patience=5.0):
-        self.coasting = coasting or Coasting()
+    def __init__(self, *sensors, motion=None, max_delay=1.0, patience=5.0):
+        if motion is not None and not isinstance(motion, Motion):
+            raise TypeError(f"motion has to be a Motion, such as Coasting(), not {motion!r}.")
+        self.motion = motion or Coasting()
+        self._own_motion = motion is not None
         self.max_delay = max_delay
         self.patience = patience
         self.imus = {}
@@ -94,17 +100,27 @@ class Robot:
 
     def add(self, sensor: Sensor | InertialUnit) -> Robot:
         sensor.check()
-        if sensor.topic in self.sensors or sensor.topic in self.imus:
+        if isinstance(sensor, InertialUnit) and self._own_motion:
+            raise ValueError(
+                "An IMU already tells how the robot moves, so a robot has either an IMU or a "
+                "motion=. To use both, write what one of them says as the h of a Sensor."
+            )
+        if any(sensor.topic in used for used in (self.sensors, self.imus, self.inputs)):
             raise ValueError(f"Topic '{sensor.topic}' is used twice.")
         group = self.imus if isinstance(sensor, InertialUnit) else self.sensors
         group[sensor.topic] = sensor
         return self
 
+    @property
+    def inputs(self) -> dict[str, Motion]:
+        """The topic with the input of the motion, if it has one."""
+        return {self.motion.input: self.motion} if self.motion.input else {}
+
     def estimator(self, start: Start, filter="ekf") -> Estimator:
         waiting = [s.topic for s in [*self.imus.values(), *self.sensors.values()] if s.at_tf]
         if waiting:
             raise MissingMountError(f"Still waiting for TF: {', '.join(waiting)}")
-        kind = Estimator if self.imus else CoastingEstimator
+        kind = Estimator if self.imus else MotionEstimator
         return kind(self, start, filter, self.max_delay)
 
     def explain(self, start: Start | None = None) -> Explanation:

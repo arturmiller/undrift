@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -11,7 +12,7 @@ from numpy.typing import ArrayLike
 
 from .. import symbolic
 from ..arrays import Array3, Array6, ArrayM, ArrayMxM, ArrayMxN
-from ..parts import Vector, declared_in
+from ..parts import Vector, declared_in, switch_on
 from ..state import State, rotation_from_rpy
 
 
@@ -43,12 +44,7 @@ class Mounted:
         **brings: ArrayLike | Vector,
     ) -> None:
         self.topic = topic
-        for name, start in brings.items():
-            declared = getattr(type(self), name, None)
-            if not isinstance(declared, Vector):
-                raise TypeError(f"{type(self).__name__} has no option '{name}'.")
-            part = start if isinstance(start, Vector) else declared.starting_with(start)
-            setattr(self, name, part)
+        switch_on(self, brings)
         self.at_tf = isinstance(at, str) and at == "tf"
         self.at = None if at is None or self.at_tf else np.asarray(at, dtype=float)
         self.C_bs = rotation_from_rpy(*np.radians(rpy_deg))  # from the sensor to the body frame
@@ -152,7 +148,9 @@ class Sensor(Mounted):
     def __init_subclass__(cls, **options: Any) -> None:
         super().__init_subclass__(**options)
         if cls.h is not None:
-            cls.arguments, cls.uses, cls.settings = _arguments(cls, "h", "the state x")
+            cls.arguments, cls.uses, cls.settings = arguments_of(
+                cls, "h", "the state x", all_used=cls.expected is Sensor.expected
+            )
             cls.needs_mount = bool(cls.uses)
 
     def __init__(
@@ -182,7 +180,7 @@ class Sensor(Mounted):
         if rpy_deg is not None and "C_bs" not in self.uses:
             raise TypeError(f"{kind} does not use how it is turned, so 'rpy_deg' has no effect.")
         for name, value in self.settings.items():
-            setattr(self, name, _numbers(options.pop(name, value)))
+            setattr(self, name, as_numbers(options.pop(name, value)))
         super().__init__(topic, at, (0.0, 0.0, 0.0) if rpy_deg is None else rpy_deg, **options)
         self.fixed_noise = noise is not None
         self.R = np.diag(np.broadcast_to(np.asarray(std, dtype=float), self.dim) ** 2)
@@ -244,7 +242,9 @@ class InertialUnit(Mounted):
     def __init_subclass__(cls, **options: Any) -> None:
         super().__init_subclass__(**options)
         if cls.without_errors is not None:
-            _, uses, settings = _arguments(cls, "without_errors", "gyro and accel")
+            _, uses, settings = arguments_of(
+                cls, "without_errors", "gyro and accel", cls.expected is InertialUnit.expected
+            )
             for name in (*uses, *settings):
                 raise TypeError(f"{cls.__name__}: without_errors cannot have '{name}'.")
             cls.concerns = _concerns(cls)
@@ -300,18 +300,26 @@ class InertialUnit(Mounted):
 _UNKNOWN = np.full(3, np.nan)
 
 
-def _numbers(value: Any) -> Any:
+def as_numbers(value: Any) -> Any:
     """Lists of numbers as an array, to compute with. Everything else stays as it is."""
     if isinstance(value, (list, tuple, np.ndarray)) and np.asarray(value).dtype.kind in "if":
         return np.asarray(value, dtype=float)
     return value
 
 
-def _arguments(
-    kind: type[Mounted], method: str, inputs: str
+def arguments_of(
+    kind: type,
+    method: str,
+    inputs: str,
+    all_used: bool,
+    known: tuple[str, ...] = ("at", "C_bs"),
+    taken: Iterable[str] = (),
 ) -> tuple[tuple[str, ...], tuple[str, ...], dict[str, Any]]:
-    """What the formula of a class wants besides its inputs: all names, which of ``at`` and
-    ``C_bs`` are among them, and the settings with their defaults."""
+    """What the formula of a class wants besides its inputs: all names, which of the ``known``
+    ones are among them, and the settings with their defaults.
+
+    With ``all_used`` it has to want each :class:`~undrift.Vector` of the class.
+    """
     function, name, n = getattr(kind, method), kind.__name__, 1 + inputs.count(" and ")
     arguments = list(inspect.signature(function).parameters.values())
     static = isinstance(inspect.getattr_static(kind, method), staticmethod)
@@ -325,16 +333,16 @@ def _arguments(
         raise TypeError(f"{name}: {method} needs {inputs}, and then arguments with names.")
     arguments, brings = arguments[n:], declared_in(kind)
     names = tuple(a.name for a in arguments)
-    if kind.expected in (Sensor.expected, InertialUnit.expected):  # else it can be used there
+    if all_used:
         for error in brings:
-            if error not in names:
+            if error not in names and error not in taken:
                 raise TypeError(f"{name}: '{error}' is declared but not an argument of {method}.")
     settings = {}
     for a in arguments:
         given = a.default is not a.empty
-        if a.name in ("at", "C_bs"):
+        if a.name in known:
             continue
-        if a.name in _TAKEN:
+        if a.name in (taken or _TAKEN):
             raise TypeError(f"{name}: '{a.name}' already means something else, take another name.")
         if isinstance(a.default, Vector) or (given and hasattr(kind, a.name)):
             raise TypeError(
@@ -349,7 +357,7 @@ def _arguments(
                 f"{a.name} = Vector(...) to the class. If it is a setting, give it a default "
                 f"in the arguments of {method}."
             )
-    return names, tuple(n for n in names if n in ("at", "C_bs")), settings
+    return names, tuple(n for n in names if n in known), settings
 
 
 _TAKEN = {*dir(Sensor), *dir(InertialUnit), "topic", "at_tf", "rpy_deg", "R"}

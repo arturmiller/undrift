@@ -1,4 +1,4 @@
-# 3. Filters
+# 4. Filters
 
 Textbooks need many pages to bring orientations into a Kalman filter. In undrift the filters look like the ones on the
 first page, for plain vectors, because $`\boxplus`$ and $`\boxminus`$ do the rest. This tutorial shows the code of all
@@ -47,9 +47,9 @@ $`\mathbf{z}`$ are all that the filter gets, and from them it works its way back
 | Symbol | What it is | Where it comes from in undrift |
 |---|---|---|
 | $`\mathbf{x}_k`$ | the true state after step $`k`$, with the errors $`\mathbf{b}`$ in it | orientation, velocity and position, and each `Vector` that is switched on |
-| $`\mathbf{u}_k`$ | the input: what is known about the motion | the reading of the [IMU](2-sensor.md#imu), turn rate and acceleration |
-| $`f`$ | the motion | the class `StrapdownMotion`, [shown with the IMU](2-sensor.md#imu) |
-| $`\mathbf{w}_k`$, $`\mathbf{Q}_k`$ | what $`f`$ does not know | `gyro_noise` and `accel_noise` of the IMU, and `drift` of each `Vector` |
+| $`\mathbf{u}_k`$ | the input: what is known about the motion | the reading of the [IMU](2-sensor.md#imu), or the input of [your own motion](3-motion.md#make-your-own) |
+| $`f`$ | the motion | [`StrapdownMotion`](3-motion.md#with-an-imu) with an IMU, otherwise [`Coasting`](3-motion.md#coasting) or your own |
+| $`\mathbf{w}_k`$, $`\mathbf{Q}_k`$ | what $`f`$ does not know | the noise of the IMU or of the [motion](3-motion.md#what-the-formula-does-not-know), and `drift` of each `Vector` |
 | $`\mathbf{z}_k`$ | the measurement | a message of any other sensor |
 | $`h`$ | what the sensor should measure | `h` in the class of the sensor |
 | $`\mathbf{n}_k`$, $`\mathbf{R}_k`$ | what $`h`$ does not know | `noise` of the sensor, or the covariance in the message |
@@ -57,9 +57,10 @@ $`\mathbf{z}`$ are all that the filter gets, and from them it works its way back
 Three things are worth a second look:
 
 - **The IMU is an input, not a measurement.** It is a sensor, but it stands in the first line, as $`\mathbf{u}`$. So it needs
-  no $`h`$, and its noise is part of $`\mathbf{Q}`$ and not of $`\mathbf{R}`$. Without an IMU there is no
-  $`\mathbf{u}`$. Then $`f`$ lets the robot carry on with the same speed and turn rate, and $`\mathbf{Q}`$ says how
-  well that holds. This is `Coasting`.
+  no $`h`$, and its noise is part of $`\mathbf{Q}`$ and not of $`\mathbf{R}`$. Without an IMU,
+  $`\mathbf{u}`$ can be what the motors are told. If nothing is known, there is no $`\mathbf{u}`$: then $`f`$ lets the robot carry
+  on with the same speed and turn rate, and $`\mathbf{Q}`$ says how well that holds. The [tutorial about motion](3-motion.md)
+  has all of this.
 - **Noise has no memory.** The model says that each $`\mathbf{w}_k`$ and each $`\mathbf{n}_k`$ is drawn anew and has nothing to
   do with the one before. A bias is not like that: it is still there in the next reading. So it must not be in
   $`\mathbf{n}`$. It belongs in the state, as a part of $`\mathbf{b}`$ with a very simple motion of its own:
@@ -161,7 +162,7 @@ whole class:
 # filters/ekf.py
 class EKF(Filter):
     def predict(
-        self, x: State, P_xx: ArrayNxN, motion: Motion, Q: ArrayNxN
+        self, x: State, P_xx: ArrayNxN, motion: MotionStep, Q: ArrayNxN
     ) -> tuple[State, ArrayNxN]:
         F = motion.jacobian(x)
         return motion(x), F @ P_xx @ flip(F) + Q
@@ -216,7 +217,7 @@ class UKF(Filter):
         return np.concatenate([L.T, -L.T]), 1.0 / (2 * n)
 
     def predict(
-        self, x: State, P_xx: ArrayNxN, motion: Motion, Q: ArrayNxN
+        self, x: State, P_xx: ArrayNxN, motion: MotionStep, Q: ArrayNxN
     ) -> tuple[State, ArrayNxN]:
         D, w = self._deviations(P_xx)
         Y = motion(x.plus(D))
@@ -522,4 +523,4 @@ Do not store anything about the robot in `self`. When a message arrives late, un
 would not go with it. What you need to remember belongs in `x.cloud`, a free slot of the state. The
 [particle filter](../src/undrift/filters/particles.py) uses it for its particles.
 
-**Next:** [Steer an underwater vehicle](4-underwater.md)
+**Next:** [Steer an underwater vehicle](5-underwater.md)

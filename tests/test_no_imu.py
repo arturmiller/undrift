@@ -15,7 +15,7 @@ from undrift import (
     Wheels,
     sim,
 )
-from undrift.motion import CoastingMotion
+from undrift.motion import Coasting, ModelStep
 
 RATES = {"/fix": 1, "/odom": 20}
 
@@ -32,7 +32,7 @@ def rover(yaw_rate=True):
 def test_coasting_jacobian_matches_numeric():
     x = rover().estimator(Start(velocity=(1, 2, 3), yaw_deg=40)).x
     x = x.plus(np.random.default_rng(0).normal(size=x.dim) * 0.5)
-    motion = CoastingMotion(0.01)
+    motion = ModelStep(Coasting(), 0.01)
     numeric = np.empty((12, 12))
     for i, d in enumerate(np.eye(12) * 1e-5):
         numeric[:, i] = motion(x.plus(d)).minus(motion(x.plus(-d))) / 2e-5
@@ -43,7 +43,7 @@ def test_coasting_keeps_a_circle():
     x = rover().estimator(Start(velocity=(1, 0, 0))).x
     x.vector[6:9] = (0, 0, 0.5)  # radius 2 m
     for _ in range(round(2 * np.pi / 0.5 / 0.01)):
-        x = CoastingMotion(0.01)(x)
+        x = ModelStep(Coasting(), 0.01)(x)
     np.testing.assert_allclose(x.position_w(), 0, atol=0.01)
 
 

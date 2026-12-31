@@ -47,7 +47,13 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
         np.testing.assert_allclose(errors, [16.7, 3.4, 0.7], atol=0.11)
         assert "H[p_w] = dᵀ/‖d‖" in printed
         assert names["Direction"]("/x").dim == 2
-    if page.name == "3-filter.md":
+    if page.name == "3-motion.md":
+        errors = [float(e) for e in re.findall(r": +([\d.]+) m\n", printed)]
+        np.testing.assert_allclose(errors, [4.6, 0.4, 0.7], atol=0.11)
+        assert "drag:           0.39" in printed
+        shown = re.search(r"```\n(v_w'.*?)```", page.read_text("utf-8"), re.S)[1]
+        assert set(shown.splitlines()) <= {line.strip() for line in printed.splitlines()}
+    if page.name == "4-filter.md":
         errors = [float(e) for e in re.findall(r"([\d.]+) m\n", printed)]
         assert errors[3] > 10  # the EKF starts in the wrong direction and stays lost
         del errors[3]
@@ -57,7 +63,7 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
         assert sim.rms(normal, names["truth"]) == pytest.approx(0.28, abs=0.011)
 
 
-@pytest.mark.parametrize("kind, page", [("sensors", "2-sensor.md"), ("filters", "3-filter.md")])
+@pytest.mark.parametrize("kind, page", [("sensors", "2-sensor.md"), ("filters", "4-filter.md")])
 def test_tutorial_covers_all(kind, page):
     """Each sensor and filter has a section of its own."""
     bases = (undrift.sensors.Mounted, undrift.Filter)
@@ -133,7 +139,7 @@ def test_functions_say_their_types(path):
     assert not list(functions_without_types(path.read_text(encoding="utf-8")))
 
 
-@pytest.mark.parametrize("page", ["2-sensor.md", "3-filter.md"])
+@pytest.mark.parametrize("page", ["2-sensor.md", "3-motion.md", "4-filter.md"])
 def test_functions_in_tutorials_say_their_types(page):
     text = (ROOT / "tutorials" / page).read_text(encoding="utf-8")
     blocks = re.findall(r"```py(?:thon)?\n(.*?)```", text, re.S)

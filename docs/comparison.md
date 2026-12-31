@@ -42,6 +42,11 @@ messages, a check for faulty sensors, and ROS 2.
 [FilterPy](https://filterpy.readthedocs.io) are building blocks: good ones, but the localization of a robot is what you
 build with them.
 
+A **motion of your own**, for a robot without an IMU, is [one formula](../tutorials/3-motion.md) in undrift, with an exact
+derivative. navlie has this too, as a class with formula and covariance and a numeric derivative, and MATLAB
+insEKF takes a motion model as well. With an IMU undrift always uses the
+IMU as input, there navlie is more flexible.
+
 ## What else undrift does
 
 We found these three nowhere else:
