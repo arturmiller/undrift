@@ -57,7 +57,7 @@ $`\mathbf{b}`$ whatever else is estimated, such as the errors that the sensors b
 The first three are a fixed core, the same for every robot. Only $`\mathbf{b}`$ depends on the sensors: an IMU brings
 its two biases, a GPS with `offset=5.0` appends [three more values](#gps), and without an IMU the turn rate is in there
 too. All of these are ordinary vectors that are simply added, however many there are. So the two operators below are
-defined once, and fit every robot.
+defined once, and fit every robot. That is also why [every filter works with every robot](3-filter.md#what-a-filter-does).
 
 An orientation is a rotation matrix. It has nine numbers but only three degrees of freedom, and the sum of two
 rotation matrices is not a rotation. So $`\mathbf{x} + \boldsymbol{\delta}`$ makes no sense. Instead, the state has two
