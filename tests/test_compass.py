@@ -7,7 +7,7 @@ from test_robots import AUV_RATES, FRONT, SURFACE_ONLY, auv, drive
 
 from undrift import IMU, Compass, Magnetometer, Robot, Sensor, Start, Vector, sim
 from undrift.parts import CORE
-from undrift.state import State
+from undrift.state import State, rotation_from_rpy
 
 FIELD = (0.2e-6, 18.0e-6, -46.0e-6)  # tesla, about right for Helgoland
 
@@ -28,7 +28,7 @@ def test_jacobian_matches_numeric(make):
 
 def test_magnetometer_points_north():
     s = Magnetometer("/mag", at=(0, 0, 0), field=FIELD)
-    facing_north = State(sim.rotation_from_rpy(0, 0, np.pi / 2), np.zeros(6), CORE)
+    facing_north = State(rotation_from_rpy(0, 0, np.pi / 2), np.zeros(6), CORE)
     x, y, z = s.expected(facing_north)
     assert x > 0.3 and abs(y) < 0.01 and z < -0.9  # ahead, not to the side, and down
     np.testing.assert_allclose(s.read(FIELD)[0], s.field_w)
@@ -36,7 +36,7 @@ def test_magnetometer_points_north():
 
 def test_compass_does_not_jump_at_180_degrees():
     s = Compass("/compass")
-    near = State(sim.rotation_from_rpy(0, 0, np.pi - 0.01), np.zeros(6), CORE)
+    near = State(rotation_from_rpy(0, 0, np.pi - 0.01), np.zeros(6), CORE)
     np.testing.assert_allclose(s.read(-np.pi + 0.01)[0], s.expected(near), atol=0.021)
 
 

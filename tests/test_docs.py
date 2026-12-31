@@ -61,6 +61,23 @@ def test_code_runs(page, tmp_path, monkeypatch, capsys):
         np.testing.assert_allclose(errors, expected, atol=0.011)
         normal = names["rover"]().run(names["messages"], names["start"], names["Careful"]())
         assert sim.rms(normal, names["truth"]) == pytest.approx(0.28, abs=0.011)
+    if page.name == "8-pig.md":
+        shown = re.findall(r"```\n((?:filter|sag).*?)```", page.read_text("utf-8"), re.S)
+        shown = re.findall(r"-?\d+\.\d+", "".join(shown))
+        assert len(shown) == 7
+        found = re.findall(r"-?\d+\.\d+", printed)
+        np.testing.assert_allclose(np.double(found), np.double(shown), atol=0.11)
+        distance = np.array([0.0, 0.05, 0.15])
+        speeds = names["speeds"]("/odometer1", np.array([0.0, 0.05, 0.1]), distance)
+        np.testing.assert_allclose([(m.t, m.value) for m in speeds], [(0.025, 1), (0.075, 2)])
+
+
+def test_pig_in_tutorial_is_the_one_in_the_example():
+    text = (ROOT / "tutorials/8-pig.md").read_text(encoding="utf-8")
+    example = (ROOT / "examples/pig.py").read_text(encoding="utf-8")
+    parts = re.findall(r"^(?:class|def) .*?(?=\n\n\n|\n```)", text, re.S | re.M)
+    parts = [part for part in parts if not part.startswith("def speeds")]
+    assert len(parts) == 4 and all(part in example for part in parts)
 
 
 @pytest.mark.parametrize("kind, page", [("sensors", "2-sensor.md"), ("filters", "4-filter.md")])

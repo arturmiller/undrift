@@ -129,6 +129,7 @@ pip install git+https://github.com/arturmiller/undrift
 | [5. Steer an underwater vehicle](tutorials/5-underwater.md) | with the keyboard, and switch its sensors off |
 | [6. Your phone as a robot](tutorials/6-phone.md) | live, with nothing but its browser |
 | [7. An underwater world in Gazebo](tutorials/7-gazebo.md) | with ROS 2, and the curves of its sensors in a second window |
+| [8. A pig in a pipeline](tutorials/8-pig.md) | find its way afterwards, with GPS only at both ends of 1 km |
 
 ## Read more
 

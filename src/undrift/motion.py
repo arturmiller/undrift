@@ -223,7 +223,8 @@ class StrapdownMotion(MotionStep):
 
     def _move(self, x: State, turn_rate_b: np.ndarray, accel_b: np.ndarray) -> State:
         dt = self.dt
-        a_w = times(x.C_wb, accel_b) + GRAVITY_W
+        halfway = x.C_wb @ so3_exp(0.5 * turn_rate_b * dt)
+        a_w = times(halfway, accel_b) + GRAVITY_W
         vector = x.vector.copy()
         vector[..., 0:3] += a_w * dt
         vector[..., 3:6] += x["velocity_w"] * dt + 0.5 * a_w * dt**2
@@ -235,10 +236,12 @@ class StrapdownMotion(MotionStep):
         rot, vel, pos = L["C_wb"], L["velocity_w"], L["position_w"]
         turn_rate_b, accel_b = x.layout.imu.corrected(x, self.gyro_b, self.accel_b)
         slope = x.layout.imu.derivative(x, self.gyro_b, self.accel_b)  # by the errors of the IMU
-        acc_w, turn_b = times(x.C_wb, accel_b), turn_rate_b * dt
+        turn_b = turn_rate_b * dt
+        halfway = x.C_wb @ so3_exp(0.5 * turn_b)
+        acc_w = times(halfway, accel_b)
         after = self._move(x, turn_rate_b, accel_b)
         turned = after.C_wb @ (eye - 0.5 * skew(turn_b)) * dt @ slope[..., :3, :]
-        faster = x.C_wb @ slope[..., 3:, :]
+        faster = halfway @ (slope[..., 3:, :] - 0.5 * dt * skew(accel_b) @ slope[..., :3, :])
         F = eyes(x)
         F[..., vel, rot] = skew(GRAVITY_W) * dt
         F[..., pos, rot] = -skew(x["velocity_w"]) * dt - 0.5 * skew(acc_w) * dt**2

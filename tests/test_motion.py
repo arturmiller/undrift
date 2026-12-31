@@ -136,9 +136,20 @@ def test_a_turn_of_everything_changes_nothing():
 def test_accelerated_is_what_an_imu_does():
     x = Robot(IMU("/imu", at=(0, 0, 0))).estimator(Start(velocity=(1, 2, 3), yaw_deg=40)).x
     turn_b, accel_b = np.array([0.3, -0.2, 0.9]), np.array([0.5, 1.0, 0.2])
-    reading = np.r_[turn_b, accel_b + x.C_wb.T @ [0, 0, 9.81]]
+    turned = so3_exp(turn_b * 0.005)  # an IMU has the axes of the middle of the step
+    reading = np.r_[turn_b, turned.T @ (accel_b + x.C_wb.T @ [0, 0, 9.81])]
     y = StrapdownMotion(reading, 0.01)(x)
     np.testing.assert_allclose(x.accelerated(turn_b, accel_b, 0.01).minus(y), 0, atol=1e-12)
+
+
+def test_an_imu_that_turns_all_the_time():
+    """Long steps are as good as short ones, although gravity turns around the robot."""
+    x = Robot(IMU("/imu", at=(0, 0, 0))).estimator(Start()).x
+    turn_b = np.array([0.6, 0.0, 0.0])
+    for _ in range(100):  # one second at rest, but rolling
+        middle = x.C_wb @ so3_exp(turn_b * 0.005)
+        x = StrapdownMotion(np.r_[turn_b, middle.T @ [0, 0, 9.81]], 0.01)(x)
+    np.testing.assert_allclose(x.velocity_w(), 0, atol=1e-9)
 
 
 def test_driven_makes_a_circle():
