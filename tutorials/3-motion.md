@@ -54,7 +54,8 @@ class StrapdownMotion(MotionStep):
 
     def _move(self, x: State, turn_rate_b: np.ndarray, accel_b: np.ndarray) -> State:
         dt = self.dt
-        a_w = times(x.C_wb, accel_b) + GRAVITY_W
+        halfway = x.C_wb @ so3_exp(0.5 * turn_rate_b * dt)
+        a_w = times(halfway, accel_b) + GRAVITY_W
         vector = x.vector.copy()
         vector[..., 0:3] += a_w * dt
         vector[..., 3:6] += x["velocity_w"] * dt + 0.5 * a_w * dt**2
@@ -65,12 +66,13 @@ class StrapdownMotion(MotionStep):
 ```math
 f(\mathbf{x}) = \begin{pmatrix} \mathbf{C}_{wb} \exp\left(\left[\boldsymbol{\omega}_b \, \Delta t\right]_\times\right) \\ \mathbf{v}_w + \mathbf{a}_w \, \Delta t \\ \mathbf{p}_w + \mathbf{v}_w \, \Delta t + \tfrac{1}{2} \, \mathbf{a}_w \, \Delta t^2 \\ \mathbf{b} \end{pmatrix}
 \qquad
-\mathbf{a}_w = \mathbf{C}_{wb} \, \mathbf{a}_b + \mathbf{g}_w
+\mathbf{a}_w = \mathbf{C}_{wb} \exp\left(\left[\tfrac{1}{2} \, \boldsymbol{\omega}_b \, \Delta t\right]_\times\right) \mathbf{a}_b + \mathbf{g}_w
 ```
 
 - `corrected` calls [`without_errors`](2-sensor.md#imu) of the IMU, with the reading and the errors in the state.
 - `a_w`: the acceleration without its errors, turned into the world, plus gravity. At rest an accelerometer shows 9.81
   upwards, and the sum is zero.
+- `halfway`: the robot turns while it accelerates, so the attitude in the middle of the step counts.
 - The velocity grows by $`\mathbf{a}_w \Delta t`$, the position by the way that belongs to it.
 - `C_wb`: the robot turns by the angle that the gyro has measured. The turn is on the right of $`\mathbf{C}_{wb}`$, because the
   gyro measures in the axes of the robot.
