@@ -24,7 +24,7 @@ The filter works with small errors instead of differences. A turn $`\boldsymbol{
 ```math
 \begin{aligned}
 \mathbf{C}_{wb} &\to \exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \mathbf{C}_{wb} \\
-\mathbf{v}_w &\to \exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \mathbf{v}_w + \delta\mathbf{v}_w \\
+\mathbf{v}_w &\to \exp\left(\left[\boldsymbol{\theta}_w\right]_\times\right) \left(\mathbf{v}_w + \delta\mathbf{v}_w\right) \\
 \text{everything else: } \mathbf{a} &\to \mathbf{a} + \delta\mathbf{a}
 \end{aligned}
 ```

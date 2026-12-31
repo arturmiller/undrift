@@ -71,6 +71,15 @@ def test_auv_under_water():
     assert np.linalg.norm(error[4000:, :2], axis=1).max() < 3.0  # this can only drift
 
 
+@pytest.mark.parametrize("seed", [1, 5])
+def test_auv_with_a_wrong_start_heading_believes_its_dvl(seed):
+    truth = sim.auv_dive(20)
+    start = sim.uncertain_start(truth, seed, yaw_std_deg=60.0)
+    track = auv().run(sim.record(auv(), truth, AUV_RATES, seed), start)
+    assert track.quality["/dvl"].left_out == 0
+    assert sim.position_error(track, truth)[-1] < 0.6
+
+
 def test_auv_uncertainty_is_honest():
     truth = sim.auv_dive(125)
     tracks = [drive(auv(), truth, AUV_RATES, seed, available=SURFACE_ONLY) for seed in range(8)]

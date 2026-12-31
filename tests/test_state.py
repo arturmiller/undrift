@@ -40,6 +40,17 @@ def test_plus_and_minus_are_inverse():
         np.testing.assert_allclose(back.vector, y.vector, atol=1e-10)
 
 
+def test_a_velocity_seen_from_the_robot_changes_exactly_as_asked_for():
+    # However far the robot is turned. Otherwise a DVL reading would not lead to the velocity it
+    # has measured, and the next one would look like an outlier.
+    rng = np.random.default_rng(2)
+    for _ in range(50):
+        x, d = random_state(rng), rng.normal(size=9)
+        y = x.plus(d)
+        wanted = x.C_wb.T @ (x["velocity_w"] + d[3:6])
+        np.testing.assert_allclose(y.C_wb.T @ y["velocity_w"], wanted, atol=1e-10)
+
+
 def test_rpy_axes():
     # Yaw 90 degrees turns forward into north, positive pitch points the nose down.
     np.testing.assert_allclose(rotation_from_rpy(0, 0, np.pi / 2)[:, 0], [0, 1, 0], atol=1e-12)
