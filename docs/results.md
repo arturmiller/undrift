@@ -116,7 +116,7 @@ is possible, all unknown means in addition that the position is off by 30 m. *Fo
 | Known, GPS | all three | 24 of 24 | 0.20 m | 0.7 |
 | Heading unknown, GPS | EKF | 16 of 24 | 0.26 m | 2.1 |
 | Heading unknown, GPS | UKF | 12 of 24 | 15.81 m | 78.3 |
-| Heading unknown, GPS | Particles | 24 of 24 | 0.21 m | 0.8 |
+| Heading unknown, GPS | Particles | 24 of 24 | 0.20 m | 0.8 |
 | Known, 3 beacons | all three | 24 of 24 | 0.10 m | 0.7 |
 | All unknown, 3 beacons | EKF | 14 of 24 | 0.25 m | 137.3 |
 | All unknown, 3 beacons | UKF | 17 of 24 | 0.18 m | 8.7 |
