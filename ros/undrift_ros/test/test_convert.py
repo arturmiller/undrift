@@ -4,11 +4,24 @@ from types import SimpleNamespace as Namespace
 
 import numpy as np
 import pytest
-from geometry_msgs.msg import TwistWithCovarianceStamped
+from geometry_msgs.msg import Twist, TwistWithCovarianceStamped, WrenchStamped
 from sensor_msgs.msg import FluidPressure, Imu, MagneticField, NavSatFix
+from std_msgs.msg import Float64MultiArray
 from undrift_ros.convert import converter, quaternion, rotation, to_message, to_odometry
 
-from undrift import DVL, GPS, IMU, Compass, Depth, Magnetometer, Pressure, Robot, Start, Wheels
+from undrift import (
+    DVL,
+    GPS,
+    IMU,
+    Compass,
+    Depth,
+    Magnetometer,
+    Motion,
+    Pressure,
+    Robot,
+    Start,
+    Wheels,
+)
 from undrift.state import rotation_from_rpy, so3_exp
 
 
@@ -55,6 +68,30 @@ def test_zero_covariance_means_unknown():
     assert to_message(*args).covariance is None
     msg.variance = 100.0
     assert to_message(*args).covariance == 100.0
+
+
+def test_input_of_a_motion():
+    class Driven(Motion):
+        dim = 6
+        noise = 0.05
+
+        @staticmethod
+        def f(x, u, dt):
+            return x.driven(u[3:], u[:3], dt)
+
+    motion = Driven("/cmd_vel")
+    twist = Twist()
+    twist.linear.x, twist.angular.z = 1.0, 0.2
+    m = to_message("/cmd_vel", "geometry_msgs/msg/Twist", twist, motion, now=3.0)
+    assert m.t == 3.0
+    np.testing.assert_allclose(motion.read(m.value, m.covariance), [1, 0, 0, 0, 0, 0.2])
+    wrench = WrenchStamped()
+    wrench.wrench.force.y, wrench.wrench.torque.x = 5.0, 6.0
+    m = to_message("/cmd_vel", "geometry_msgs/msg/WrenchStamped", wrench, motion)
+    np.testing.assert_allclose(m.value, [0, 5, 0, 6, 0, 0])
+    array = Float64MultiArray(data=[1.0, 2.0])
+    m = to_message("/cmd_vel", "std_msgs/msg/Float64MultiArray", array, motion, now=1.0)
+    np.testing.assert_allclose(m.value, [1, 2])
 
 
 def test_twist_for_wheels_and_dvl():

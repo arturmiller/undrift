@@ -8,6 +8,7 @@ import re
 
 import numpy as np
 import pytest
+from test_motion import Boat, Current, Driven, Unreadable
 
 from undrift import (
     DVL,
@@ -25,7 +26,7 @@ from undrift import (
     Vector,
     Wheels,
 )
-from undrift.motion import GRAVITY_W, CoastingMotion, StrapdownMotion
+from undrift.motion import GRAVITY_W, Coasting, ModelStep, StrapdownMotion
 from undrift.parts import layout_of
 from undrift.sensors.virtual_imu import VirtualIMU
 from undrift.state import State, skew, so3_exp, turn_jacobian
@@ -295,7 +296,7 @@ def sections(robot, start=None):
 
 
 def some_state(robot, rng):
-    motion = VirtualIMU(robot.imus.values()).setup if robot.imus else robot.coasting
+    motion = VirtualIMU(robot.imus.values()).setup if robot.imus else robot.motion
     layout = layout_of([motion, *robot.sensors.values()])
     size = max(s.stop for s in layout.values()) - 3
     x = State(so3_exp(rng.normal(size=3)), rng.normal(size=size), layout, rng.normal(size=3))
@@ -427,7 +428,8 @@ def test_the_shown_equations_of_motion_are_those_of_the_code(errors):
     shown = next(v for k, v in sections(robot).items() if k.startswith("Motion"))
     x, dt = some_state(robot, np.random.default_rng(1)), 1e-6
     accel_b = np.array([0.3, -0.4, 9.0])
-    motion = StrapdownMotion(np.r_[x.gyro_b, accel_b], dt) if robot.imus else CoastingMotion(dt)
+    strapdown = StrapdownMotion(np.r_[x.gyro_b, accel_b], dt)
+    motion = strapdown if robot.imus else ModelStep(Coasting(), dt)
     calculate, after = Calculator({**symbols(x), "a_m_b": accel_b}), motion(x)
     names = {"C_wb": "C_wb", "v_w": "velocity_w", "p_w": "position_w", "b_ω": "gyro_bias",
              "b_a": "accel_bias", "ω_b": "angular_velocity_b", "s_ω": "gyro_scale",
@@ -442,6 +444,42 @@ def test_the_shown_equations_of_motion_are_those_of_the_code(errors):
         row, column = (x.layout[names[n]] for n in left[2:-1].split(", "))
         A[row, column] = calculate(shown[left])
     np.testing.assert_allclose((motion.jacobian(x) - np.eye(x.dim)) / dt, A, atol=1e-4)
+
+
+@pytest.mark.parametrize("kind", [Boat, Driven])
+def test_the_shown_equations_of_an_own_motion_are_those_of_the_code(kind):
+    robot = Robot(GPS("/gps", at=(0, 0, 1)), motion=kind("/thrust"))
+    heading, shown = next((k, v) for k, v in sections(robot).items() if k.startswith("Motion"))
+    assert heading == f"Motion: {kind.__name__}, driven by /thrust"
+    x, u, dt = some_state(robot, np.random.default_rng(1)), np.array([0.7, -0.4]), 0.08
+    step = ModelStep(robot.motion, dt, u)
+    y = step(x)
+    names = {"C_wb": "C_wb", "v_w": "velocity_w", "p_w": "position_w",
+             "ω_b": "angular_velocity_b", "drag": "drag"}  # fmt: skip
+    known = {**symbols(x), "u": u, "u_1": u[0], "u_2": u[1], "Δt": dt}
+    if "drag" in x.layout:
+        known["drag"] = x["drag"][0]
+    after = {f"{n}'": y.C_wb if n == "C_wb" else y[names[n]] for n in names if n in known}
+    calculate = Calculator({**known, **after})
+    J = np.eye(x.dim, x.dim + 2)
+    for left, right in shown.items():
+        if left in after:
+            J[x.layout[names[left[:-1]]]] = 0
+            np.testing.assert_allclose(calculate(right), after[left], atol=1e-12)
+        elif left[0] in "FG":
+            row, *column = left[2:-1].split(", ")
+            columns = x.layout[names[column[0]]] if column else slice(x.dim, None)
+            where = x.layout[names[row]], columns
+            block = calculate(right)
+            J[where] = np.reshape(block, J[where].shape) if np.ndim(block) else block
+    np.testing.assert_allclose(J, robot.motion.numeric_jacobian(x), atol=1e-7)
+
+
+@pytest.mark.parametrize("kind, says", [(Unreadable, "cannot be shown"), (Current, "each case")])
+def test_every_motion_can_be_explained(kind, says):
+    explanation = Robot(GPS("/gps", at=(0, 0, 1)), motion=kind("/thrust")).explain(Start())
+    assert says in str(explanation) and "the motion" in str(explanation)
+    assert explanation.html() and explanation.latex()
 
 
 def full_robot():

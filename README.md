@@ -5,7 +5,7 @@
 ![An underwater vehicle in yellow, and in blue where undrift thinks it is. Without the DVL they drift apart, with it they come together again.](docs/underwater.webp)
 
 *Yellow: where the vehicle is. Blue: where undrift thinks it is. In the middle of the film one sensor is
-switched off, and later on again. [Steer it yourself](tutorials/4-underwater.md).*
+switched off, and later on again. [Steer it yourself](tutorials/5-underwater.md).*
 
 No sensor knows where a robot is. GPS is off by metres and does not work under water or indoors, wheels
 slip, and an IMU (acceleration and turn rate) drifts away within seconds. Together they know quite well. undrift combines
@@ -26,6 +26,8 @@ track = rover.run(messages, start)  # position, orientation, velocity, and how s
 
 - **Any robot, any sensor.** Cars, boats, underwater vehicles. A sensor of your own is
   [one formula](#a-sensor-of-your-own-is-one-formula).
+- **Any motion.** An IMU, or without one [a formula of your own](tutorials/3-motion.md), for example with the commands to
+  the motors.
 - **Any filter.** EKF, UKF and particles are built in, and [your own](#a-filter-of-your-own-is-a-small-class) is a small class.
 - **No matrices to fill in.** undrift derives the equations and
   [shows them to you](docs/guide.md#the-equations).
@@ -91,7 +93,7 @@ class Careful(EKF):
 track = rover.run(messages, start, filter=Careful())
 ```
 
-[Tutorial 3](tutorials/3-filter.md#make-your-own) shows when that helps, and what it costs.
+[Tutorial 4](tutorials/4-filter.md#make-your-own) shows when that helps, and what it costs.
 
 ## Why not something else?
 
@@ -122,10 +124,11 @@ pip install git+https://github.com/arturmiller/undrift
 |---|---|
 | [1. Install undrift](tutorials/1-install.md) | and find your first robot, in 5 minutes |
 | [2. Sensors](tutorials/2-sensor.md) | the code and the formulas of all ten, and how to make your own |
-| [3. Filters](tutorials/3-filter.md) | the code and the formulas of all three, and how to make your own |
-| [4. Steer an underwater vehicle](tutorials/4-underwater.md) | with the keyboard, and switch its sensors off |
-| [5. Your phone as a robot](tutorials/5-phone.md) | live, with nothing but its browser |
-| [6. An underwater world in Gazebo](tutorials/6-gazebo.md) | with ROS 2, and the curves of its sensors in a second window |
+| [3. Motion](tutorials/3-motion.md) | what happens between measurements, and how to use what the motors are told |
+| [4. Filters](tutorials/4-filter.md) | the code and the formulas of all three, and how to make your own |
+| [5. Steer an underwater vehicle](tutorials/5-underwater.md) | with the keyboard, and switch its sensors off |
+| [6. Your phone as a robot](tutorials/6-phone.md) | live, with nothing but its browser |
+| [7. An underwater world in Gazebo](tutorials/7-gazebo.md) | with ROS 2, and the curves of its sensors in a second window |
 
 ## Read more
 

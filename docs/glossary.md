@@ -69,12 +69,14 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | $`\boldsymbol{\omega}_{m,b}`$ | `ω_m_b` | turn rate that the IMU measures, in the axes of the robot | rad/s | `x.gyro_b` |
 | $`\mathbf{a}_{m,b}`$ | `a_m_b` | acceleration that the IMU measures, in the axes of the robot. At rest it shows 9.81 upwards | m/s² | `StrapdownMotion.accel_b` |
 | $`\mathbf{g}_w`$ | `g_w` | gravity, (0, 0, -9.81) | m/s² | `GRAVITY_W` |
-| $`\mathbf{u}`$ | | input of the motion: $`\boldsymbol{\omega}_{m,b}`$ and $`\mathbf{a}_{m,b}`$ together | | `reading` in `StrapdownMotion` |
-| $`f(\mathbf{x}, \mathbf{u})`$ | | the state after $`\Delta t`$, without noise. Often without $`\mathbf{u}`$ in the formulas | | `motion(x)` |
+| $`\mathbf{u}`$ | `u` | input of the motion: with an IMU $`\boldsymbol{\omega}_{m,b}`$ and $`\mathbf{a}_{m,b}`$ together, otherwise what [your own motion](../tutorials/3-motion.md) gets | | `reading` in `StrapdownMotion`, `u` in `f` |
+| $`f(\mathbf{x}, \mathbf{u})`$ | | the state after $`\Delta t`$, without noise. Often without $`\mathbf{u}`$ in the formulas | | `f` in the class of the motion, `motion(x)` in a filter |
 | $`\mathbf{w}`$ | | noise of the motion, with covariance $`\mathbf{Q}`$ | | |
-| $`\Delta t`$ | `Δt` | a short time, usually from one IMU reading to the next | s | `dt` |
+| $`\Delta t`$ | `Δt` | a short time, usually from one message to the next | s | `dt` |
+| $`\mathbf{v}'_w`$ | `v_w'` | a stroke means after $`\Delta t`$ | | |
 | $`\dot{\mathbf{p}}_w`$ | `dp_w/dt` | a dot means change per second | | |
 | $`\mathbf{F}`$ | `F` | transition: what the errors become after $`\Delta t`$ | | `motion.jacobian(x)` |
+| $`\mathbf{G}`$ | `G` | derivative of $`f`$ by $`\mathbf{u}`$: what errors of the input do to the state | | |
 | | `A` | the blocks of $`\mathbf{F} \approx \mathbf{I} + \mathbf{A} \Delta t`$ | | `error_dynamics` |
 | $`\mathbf{Q}`$ | `Q` | covariance that is added in each prediction | | `Q` |
 
@@ -141,7 +143,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **AUV** | Autonomous underwater vehicle. |
 | **base_link** | The zero point of the robot. Mounting positions and results refer to it. |
 | **Bias** | An error that is added to every reading and changes slowly or not at all. The filter always estimates that of gyro and accelerometer, and that of a magnetometer, compass or DVL if you switch it on. |
-| **Coasting** | Without an IMU: the robot is assumed to keep its speed and turn rate between messages. `Coasting` says how well that holds. |
+| **Coasting** | Without an IMU: the robot is assumed to keep its speed and turn rate between messages. `Coasting` says how well that holds. It is the [motion](../tutorials/3-motion.md) of a robot for which nothing else is said. |
 | **Compass** | Here a device that gives a finished heading. See *magnetometer*. |
 | **Consistency** | Squared real error compared with the uncertainty the filter states. 1 is ideal, above 1 means too confident. In the literature NEES, here divided by the number of values. |
 | **Correction** | The step in which a measurement changes the state, in textbooks also *update*. |
@@ -171,6 +173,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **Manifold** | A curved space that looks flat close up, such as that of all orientations. It is why states need ⊞ and ⊟ instead of + and -. |
 | **Message** | One reading of a sensor, with the time of the measurement. |
 | **Mounting position, orientation** | Where a sensor sits on the robot (`at`) and how it is turned (`rpy_deg`). |
+| **Motion** | What the state does between measurements. The IMU tells it, or a formula `f`: `Coasting`, or [one of your own](../tutorials/3-motion.md). In the literature a process model. |
 | **NCLT** | Dataset of the University of Michigan, recorded with a Segway. The test on a real robot. |
 | **No side slip** | Knowledge that a point of the robot, usually the rear axle, moves neither sideways nor up. In the literature a nonholonomic constraint. |
 | **Noise** | Error that is new in every reading and averages out. In the code its standard deviation. |
@@ -181,7 +184,7 @@ example of `/mag`, `/heading`, `/fix` and `/odom`:
 | **Particle** | One of many guesses about the state. Here each one is a small EKF. In the literature a Rao-Blackwellized particle filter, or a mixture of Kalman filters. |
 | **Patience** | Seconds a sensor may disagree before it is either ignored or followed. |
 | **POSIM** | Underwater simulator for ROS 2 and Gazebo, successor of the UUV Simulator. |
-| **Prediction** | The step from one time to the next, with the IMU or by coasting. The uncertainty grows. |
+| **Prediction** | The step from one time to the next, with the IMU or another motion. The uncertainty grows. |
 | **Random walk** | An error that takes a small random step all the time. It grows with the square root of time, so it is given per square root of second. |
 | **RexROV** | The simulated underwater vehicle in the examples. |
 | **RMS** | Root mean square: the root of the mean of the squared errors. Large errors count more than in a plain mean. |

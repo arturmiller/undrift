@@ -17,7 +17,7 @@ from undrift import (
     Wheels,
     sim,
 )  # fmt: skip
-from undrift.motion import CoastingMotion, StrapdownMotion
+from undrift.motion import Coasting, ModelStep, StrapdownMotion
 
 BEACON = np.array([20.0, 5.0, 1.0])
 
@@ -94,7 +94,7 @@ def test_sensors(name):
 def test_motion(robot):
     _, _, many, one_by_one = states(robot)
     reading = np.array([0.1, -0.2, 0.3, 1.0, 2.0, 9.0])
-    motion = StrapdownMotion(reading, 0.01) if robot is ROBOT else CoastingMotion(0.05)
+    motion = StrapdownMotion(reading, 0.01) if robot is ROBOT else ModelStep(Coasting(), 0.05)
     moved = motion(many)
     for i, one in enumerate(one_by_one):
         np.testing.assert_allclose(moved.pick(i).minus(motion(one)), 0, atol=1e-12)

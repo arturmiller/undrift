@@ -38,8 +38,8 @@ auv = Robot(
 track = auv.run(messages, start, filter="ekf")  # or "ukf", "particles"
 ```
 
-[Sensors](../tutorials/2-sensor.md) and [filters](../tutorials/3-filter.md) have a tutorial each: what there is, and how to
-make your own.
+[Sensors](../tutorials/2-sensor.md), [motions](../tutorials/3-motion.md) and [filters](../tutorials/4-filter.md) have a tutorial
+each: what there is, and how to make your own.
 
 ## Conventions
 
@@ -63,6 +63,30 @@ cart = Robot(
     FlatGround(),
 )
 ```
+
+That is only a guess. If you know more, for example what the motors are told, write it as a formula:
+
+```python
+import numpy as np
+
+from undrift import Motion
+
+
+class Commands(Motion):
+    dim = 2  # speed and turn rate
+    noise = (0.03, 0.02)  # per square root of hertz
+
+    @staticmethod
+    def f(x, u, dt):
+        roll_rate, pitch_rate, _ = x.angular_velocity_b
+        return x.driven(np.array([roll_rate, pitch_rate, u[1]]), np.array([u[0], 0, 0]), dt)
+
+
+cart = Robot(GPS("/fix", at=(0.6, 0.0, 0.8)), FlatGround(), motion=Commands("/commands"))
+```
+
+The [tutorial about motion](../tutorials/3-motion.md) shows how it works. In its simulated drive the largest error during
+20 seconds without GPS goes from 4.6 m down to 0.4 m. A robot has either an IMU or a motion, not both.
 
 ## GPS, pressure and delays
 
@@ -206,7 +230,7 @@ GPS from 0.90 m to 0.14 m (24 drives, RMS). [Real drives](results.md#smoothing) 
 
 `explain` shows the filter of a robot as formulas: the state, how it moves, and *h*, **H** and
 **R** of each sensor. They are taken from the code that runs, not written by hand. Only the
-equations of motion are, and a test compares them with the code.
+equations of motion with an IMU and of `Coasting` are, and a test compares them with the code.
 
 ```python
 vessel.explain()  # formulas in Jupyter
@@ -237,7 +261,7 @@ This is where the matrices of a Kalman filter come from:
 | Matrix | Comes from |
 |---|---|
 | **x**, **P_xx** at the start | `Start`, and `start` of each `Vector` that a sensor brings |
-| **F**, **Q** | the IMU, or `Coasting` without one, and `drift` of each `Vector` |
+| **F**, **Q** | the IMU, or without one the formula `f` of the motion and its noise, and `drift` of each `Vector` |
 | *h*, **H** | the formula `h` of each other sensor |
 | **R** | the covariance in the message, or `noise` |
 
@@ -261,13 +285,14 @@ cancel are gone before any number is computed, so a zero is exactly zero. The re
 that takes about 0.03 ms per sensor.
 
 The core of the state is orientation, velocity and position. All else is a `Vector` that somebody
-brings: the IMU its two biases, and more if switched on, `Coasting` the turn rate if there is no
+brings: the IMU its two biases, and more if switched on, the motion the turn rate if there is no
 IMU (so 12 values), and any other sensor what it needs, for example 3 values for the bias of a
 magnetometer.
 
 ## Known limits
 
-- Without an IMU, quick manoeuvres need a larger `Coasting` noise. Fast vehicles such as drones need an IMU.
+- Without an IMU, quick manoeuvres need a larger noise of the motion: `Robot(..., motion=Coasting(accel_noise=2.0))`. Fast
+  vehicles such as drones need an IMU.
 - The turn rate from the wheels is simulated without the scale error and slip of real wheels.
 - A failing IMU is noticed only when it goes silent. Short spikes do little harm, but an IMU that
   keeps sending wrong values is not found.

@@ -23,7 +23,7 @@ def read(path, topics=None):
 
 def replay(robot, path, start, filter="ekf"):
     """The track for a bag. All sensors need a mounting position, TF is not used here."""
-    sensors = {**robot.imus, **robot.sensors}
+    sensors = {**robot.imus, **robot.sensors, **robot.inputs}
     messages = (
         to_message(topic, name, msg, sensors[topic], now)
         for topic, name, msg, now in read(path, sensors)

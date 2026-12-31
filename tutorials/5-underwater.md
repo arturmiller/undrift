@@ -1,4 +1,4 @@
-# 4. Steer an underwater vehicle
+# 5. Steer an underwater vehicle
 
 Drive a simulated vehicle with the keyboard, and watch undrift find out where it is.
 
@@ -58,7 +58,7 @@ SENSORS = {
   with a key of its own.
 - **A lost vehicle:** set `yaw_std_deg=100` and `velocity_std=2` in `start`, and any `yaw_deg` you like. Then run
   `uv run examples/underwater/play.py particles`. The particle filter tries all headings until one fits.
-- **Another filter:** `ekf`, `ukf` and `particles` are built in, or [make your own](3-filter.md).
+- **Another filter:** `ekf`, `ukf` and `particles` are built in, or [make your own](4-filter.md).
 
 ## The same in Gazebo
 
@@ -78,7 +78,7 @@ Then open <http://localhost:8000>. The vehicle appears after about a minute. It 
 one, and on two processor cores the time in the simulation runs at about 70 % of the real one. Append `ukf` or
 `particles` for another filter. More about [the RexROV and what was changed in it](../examples/rexrov/README.md).
 
-The window of Gazebo itself, and the curves of all sensors in a second one, are in [tutorial 6](6-gazebo.md).
+The window of Gazebo itself, and the curves of all sensors in a second one, are in [tutorial 7](7-gazebo.md).
 
 ## If it does not work
 

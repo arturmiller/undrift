@@ -6,7 +6,7 @@ import numpy as np
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 
-from undrift import Compass, Message, Wheels
+from undrift import Compass, Message, Motion, Wheels
 from undrift.state import move_origin
 
 _CONVERTERS = {}
@@ -15,8 +15,8 @@ _CONVERTERS = {}
 def converter(type_name):
     """Teach undrift another message type.
 
-    The function gets the ROS message and the sensor, and returns the value
-    and its covariance, or None for the covariance if it is unknown::
+    The function gets the ROS message and the sensor, or the motion if it is its input. It
+    returns the value and its covariance, or None for the covariance if it is unknown::
 
         @converter("my_msgs/msg/Altitude")
         def altitude(msg, sensor):
@@ -96,12 +96,29 @@ def _number(msg, sensor):
 
 
 def _twist(twist, covariance, sensor):
-    """Speed and turn rate for wheels, otherwise the velocity."""
+    """Speed and turn rate for wheels, all six values for a motion, otherwise the velocity."""
     value = np.array(_xyz(twist.linear) + _xyz(twist.angular))
+    if isinstance(sensor, Motion):
+        return value, None
     axes = ([0, 5] if sensor.yaw_rate else [0]) if isinstance(sensor, Wheels) else [0, 1, 2]
     if covariance is not None:
         covariance = _known(np.reshape(covariance, (6, 6))[np.ix_(axes, axes)], (len(axes),) * 2)
     return value[axes], covariance
+
+
+@converter("std_msgs/msg/Float64MultiArray")
+def _numbers(msg, sensor):
+    return list(msg.data), None
+
+
+@converter("geometry_msgs/msg/WrenchStamped")
+def _wrench_stamped(msg, sensor):
+    return _xyz(msg.wrench.force) + _xyz(msg.wrench.torque), None
+
+
+@converter("geometry_msgs/msg/Twist")
+def _twist_alone(msg, sensor):
+    return _twist(msg, None, sensor)
 
 
 @converter("geometry_msgs/msg/TwistStamped")

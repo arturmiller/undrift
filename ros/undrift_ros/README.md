@@ -39,7 +39,8 @@ They are looked up on the running system, so there is nothing to configure.
 | `geometry_msgs/PointStamped` | `GPS` in local metres, `Depth` |
 | `geometry_msgs/TwistStamped`, `TwistWithCovarianceStamped`, `nav_msgs/Odometry` | `Wheels`, `DVL` |
 | `marine_acoustic_msgs/Dvl`, `posim_interfaces/DVL` | `DVL` |
-| `std_msgs/Float64` | your own sensor, with the time of arrival |
+| `std_msgs/Float64`, `Float64MultiArray` | your own sensor, with the time of arrival |
+| `geometry_msgs/Twist`, `TwistStamped`, `WrenchStamped` | the input of [your own motion](../../tutorials/3-motion.md): six values, forward, left, up, then around these axes |
 
 Any other type takes a function:
 
@@ -62,7 +63,7 @@ cd ~/ros2_ws/src && git clone https://github.com/arturmiller/undrift
 cd .. && colcon build --packages-select undrift_ros
 ```
 
-For a complete example with a simulated vehicle, see [tutorial 6](../../tutorials/6-gazebo.md).
+For a complete example with a simulated vehicle, see [tutorial 7](../../tutorials/7-gazebo.md).
 
 ## Good to know
 

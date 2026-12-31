@@ -20,6 +20,7 @@ Units: metres, seconds, radians.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from math import atan2, cos, sin, sqrt
 
 import numpy as np
@@ -47,6 +48,11 @@ def times(M: np.ndarray, v: np.ndarray) -> np.ndarray:
 def flip(M: np.ndarray) -> np.ndarray:
     """The transpose of a matrix, or of each of many."""
     return M.T if M.ndim == 2 else np.swapaxes(M, -1, -2)
+
+
+def _vector(v: ArrayLike) -> np.ndarray:
+    """Three values to compute with. Symbols stay as they are, see symbolic.py."""
+    return v if hasattr(v, "skew") else np.asarray(v)
 
 
 def _skew_many(w: np.ndarray) -> np.ndarray:
@@ -261,6 +267,59 @@ class State(BaseState):
     def plus(self, d: np.ndarray) -> State:
         x = super().plus(d)
         return State(x.C_wb, x.vector, self.layout, self.gyro_b, self.origin_b)
+
+    def accelerated(self, turn_rate_b: ArrayLike, accel_b: ArrayLike, dt: float) -> State:
+        """The state after ``dt`` seconds with this turn rate and acceleration.
+
+        ``accel_b`` is how the velocity really changes, in the axes of the robot. So it is zero
+        at rest, unlike the reading of an accelerometer.
+        """
+        turn_rate_b = _vector(turn_rate_b)
+        v_w, a_w = self["velocity_w"], self.C_wb @ _vector(accel_b)
+        return self.replace(
+            C_wb=self.C_wb @ so3_exp(turn_rate_b * dt),
+            velocity_w=v_w + a_w * dt,
+            position_w=self["position_w"] + v_w * dt + 0.5 * a_w * dt**2,
+            angular_velocity_b=turn_rate_b,
+        )
+
+    def driven(self, turn_rate_b: ArrayLike, velocity_b: ArrayLike, dt: float) -> State:
+        """The state after ``dt`` seconds with this turn rate and velocity, whatever it was before.
+
+        Both are constant as seen from the robot, so it drives an arc.
+        """
+        turn_rate_b, velocity_b = _vector(turn_rate_b), _vector(velocity_b)
+        C_wb = self.C_wb @ so3_exp(turn_rate_b * dt)
+        before, after = self.C_wb @ velocity_b, C_wb @ velocity_b
+        return self.replace(
+            C_wb=C_wb,
+            velocity_w=after,
+            position_w=self["position_w"] + 0.5 * (before + after) * dt,
+            angular_velocity_b=turn_rate_b,
+        )
+
+    def replace(self, **parts: ArrayLike) -> State:
+        """The same state with other values for some of its parts, given by their names.
+
+        What is switched off stays off.
+        """
+        C_wb = parts.pop("C_wb", self.C_wb)
+        vector = self.vector.copy()
+        for name in self._estimated(parts):
+            s = self.layout[name]
+            vector[..., s.start - 3 : s.stop - 3] = parts[name]
+        return State(C_wb, vector, self.layout, self.gyro_b, self.origin_b)
+
+    def _estimated(self, names: Iterable[str]) -> list[str]:
+        """Those that are in the state. The others have to be switched off, not misspelled."""
+        for name in names:
+            if name not in self.layout and name not in getattr(self.layout, "off", ()):
+                raise KeyError(f"'{name}' is no part of the state. There are {[*self.layout]}.")
+        return [name for name in names if name in self.layout]
+
+    def flat(self) -> np.ndarray:
+        """All numbers of the state in one row, first those of ``C_wb``."""
+        return np.concatenate([np.ravel(self.C_wb), self.vector])
 
 
 def eyes(x: BaseState) -> np.ndarray:

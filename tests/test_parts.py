@@ -44,7 +44,7 @@ def test_only_an_imu_brings_a_bias_unasked():
 
 
 def test_without_an_imu_the_motion_brings_the_turn_rate():
-    robot = Robot(GPS("/fix", at=ORIGIN), FlatGround(), coasting=Coasting(turn_std=0.2))
+    robot = Robot(GPS("/fix", at=ORIGIN), FlatGround(), motion=Coasting(turn_std=0.2))
     estimate = robot.estimator(Start())
     assert list(estimate.x.layout) == [*CORE, "angular_velocity_b"]
     np.testing.assert_allclose(np.diag(estimate.P_xx)[9:], 0.2**2)
