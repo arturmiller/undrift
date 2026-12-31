@@ -9,6 +9,7 @@
 | [5. Steer an underwater vehicle](5-underwater.md) | drive with the keyboard and see where undrift thinks you are | 5 minutes |
 | [6. Your phone as a robot](6-phone.md) | send its sensors to your computer and watch it move, live | 5 minutes |
 | [7. An underwater world in Gazebo](7-gazebo.md) | steer a vehicle in a real robot simulator and see what each sensor measures, with ROS 2 | 30 minutes |
+| [8. A pig in a pipeline](8-pig.md) | find the way of an inspection tool afterwards, with a smoother, wheels on the wall and GPS only at both ends | 20 minutes |
 
 Start with the first one. After that, take them in any order. You need some Python, but you do not have to know
 anything about filters. Unknown words are in the [glossary](../docs/glossary.md).

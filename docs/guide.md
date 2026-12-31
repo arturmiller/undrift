@@ -215,6 +215,7 @@ track = segway.smooth(messages, start)
 That helps most where a sensor was missing: the first GPS fix after a tunnel also tells where the
 robot was inside. It suits maps, evaluations, or a reference for other estimates, not control.
 
+- [A pig in a pipeline](../tutorials/8-pig.md) shows it from start to end, with GPS only at both ends.
 - It works with EKF and UKF, with and without an IMU, and with several IMUs. The uncertainty is smoothed, too.
 - It takes two to three times as long as `run` and needs about twice the memory.
 - An error that lasts as long as the recording, such as a GPS that is off all the time, stays.

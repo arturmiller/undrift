@@ -14,7 +14,7 @@ import numpy as np
 from .motion import GRAVITY_W
 from .parts import CORE, brought_by, declared_in, layout_of, values_of
 from .robot import Message, Start
-from .state import State, move_origin, rotation_from_rpy, so3_log
+from .state import State, flip, move_origin, so3_exp, so3_log
 
 RATE = 2000  # Hz, truth
 IMU_RATE = 200  # Hz, unless given
@@ -49,17 +49,28 @@ class Truth:
 
 def truth_from_motion(t, rpy, velocity_b, start=(0.0, 0.0, 0.0)):
     """Integrate the attitude and the velocity of ``base_link`` in the body frame."""
+    return truth_from_rotations(t, _rotations(*np.transpose(rpy)), velocity_b, start)
+
+
+def truth_from_rotations(t, C_wb, velocity_b, start=(0.0, 0.0, 0.0)):
+    """The same, if the attitude is given as matrices."""
     dt = 1 / RATE
-    C_wb = np.array([rotation_from_rpy(*a) for a in rpy])
     v_w = np.einsum("nij,nj->ni", C_wb, velocity_b)
     p_w = np.zeros_like(v_w)
     p_w[1:] = np.cumsum(0.5 * (v_w[1:] + v_w[:-1]) * dt, axis=0)
     p_w = p_w + np.asarray(start)
     gyro_b = np.zeros_like(v_w)
-    turns_b = [so3_log(C_wb[i - 1].T @ C_wb[i + 1]) for i in range(1, len(t) - 1)]
-    gyro_b[1:-1] = np.array(turns_b) / (2 * dt)
+    gyro_b[1:-1] = so3_log(flip(C_wb[:-2]) @ C_wb[2:]) / (2 * dt)
     gyro_b[0], gyro_b[-1] = gyro_b[1], gyro_b[-2]
     return Truth(t, C_wb, v_w, p_w, gyro_b)
+
+
+def _rotations(roll, pitch, yaw):
+    """Like ``rotation_from_rpy``, for many angles at once."""
+    x, y, z = np.eye(3)
+    turns = (so3_exp(np.multiply.outer(a, axis)) for a, axis in ((yaw, z), (pitch, y), (roll, x)))
+    about_z, about_y, about_x = turns
+    return about_z @ about_y @ about_x
 
 
 def record(robot, truth, rates, seed=0, available=None, delays=None, latency=None) -> list[Message]:
@@ -209,3 +220,54 @@ def auv_dive(duration=300.0) -> Truth:
     drift = 0.15 * np.sin(2 * np.pi * t / 80)  # the current pushes it sideways
     rpy = np.column_stack([roll, pitch, yaw])
     return truth_from_motion(t, rpy, np.column_stack([speed, drift, 0 * t]), start=(0, 0, -0.1))
+
+
+BENDS = (  # metres from the start, degrees to the left, degrees up, radius in metres
+    (60, 45, 0, 16),
+    (150, -90, 0, 2),
+    (260, 0, -20, 16),  # down below a river
+    (330, 0, 20, 16),
+    (360, 0, 20, 16),  # and up again
+    (430, 0, -20, 16),
+    (490, 90, 0, 2),
+    (610, -30, 0, 16),
+    (700, -60, 0, 2),
+    (820, 90, 0, 2),
+    (930, -45, 0, 16),
+)
+
+
+def pipeline_run(length=1000.0, turn_every=100.0, sag_deg=1.0, wobble_deg=0.5, bends=BENDS):
+    """An inspection tool, a pig, that gas pushes through a pipeline at 1 to 5 m/s.
+
+    ``base_link`` is in the middle of the pipe. The tool turns once around its own axis every
+    ``turn_every`` metres. This axis is not quite that of the pipe. Its nose always hangs down by
+    ``sag_deg``. And it is off by another ``wobble_deg`` in a direction that turns with the tool,
+    so the nose moves like a corkscrew.
+    """
+    t = np.arange(0, length, 1 / RATE)  # enough even at 1 m/s
+    speed = 3.0 + 1.5 * np.sin(2 * np.pi * t / 71) + 0.5 * np.sin(2 * np.pi * t / 19)
+    way = np.concatenate([[0.0], np.cumsum(0.5 * (speed[1:] + speed[:-1]) / RATE)])
+    t, speed, way = (values[way <= length] for values in (t, speed, way))
+    left, up = np.zeros((2, len(t)))
+    for at, to_left, to_up, radius in bends:
+        turn = _through_bend(way - at, radius * np.radians(np.hypot(to_left, to_up)))
+        left += np.radians(to_left) * turn
+        up += np.radians(to_up) * turn
+    none = np.zeros(len(t))
+    pipe = _rotations(none, -up, left)  # x along the pipe
+    hanging = _rotations(none, np.radians(sag_deg) * np.cos(up), none)
+    turned = _rotations(2 * np.pi * way / turn_every, none, none)
+    askew = _rotations(none, none + np.radians(wobble_deg), none)
+    C_wb = pipe @ hanging @ turned @ askew
+    velocity_b = np.einsum("nji,nj->ni", C_wb, pipe[:, :, 0] * speed[:, None])
+    return truth_from_rotations(t, C_wb, velocity_b)
+
+
+def _through_bend(way, bend, tool=1.0):
+    """How much of a bend is done, from 0 to 1. Tool and bend have a length, in metres."""
+
+    def summed(s):
+        return np.where(s < bend, np.clip(s, 0, None) ** 2 / (2 * bend), s - bend / 2)
+
+    return (summed(way + tool / 2) - summed(way - tool / 2)) / tool
